@@ -82,9 +82,11 @@ stays between them; on a smooth stretch the update is under-relaxed instead.
 
 import itertools
 import math
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 from typing import Literal
 
 import numpy as np
@@ -97,6 +99,7 @@ from ...models.components import (
     TeeBranch,
     WyeBranch,
 )
+from ...models.project import SolverOptions
 from ...models.results import Flag
 from .branches import BranchGeometry, BranchSolution, branch_solution, crane_k, path_k
 from .budget import check_budget
@@ -106,8 +109,10 @@ from .flags import make_flag
 from .gga import (
     CONTINUITY_ATOL,
     CONTINUITY_RTOL,
+    STEADY_DECLINE_ITERATIONS,
     FloatArray,
     GgaResult,
+    SteadyDecline,
     disconnected_message,
     solve_gga,
 )
@@ -115,6 +120,13 @@ from .network import CLOSED, NORMAL, LinkMode, LinkState, law_of
 
 MAX_OUTER_ITERATIONS = 30
 """Cap on status / branch-loss iterations (build-v1.md §3 decision table)."""
+MAX_ITERATIONS_ALLOWED = next(
+    int(bound)
+    for rule in SolverOptions.model_fields["max_iterations"].metadata
+    if (bound := getattr(rule, "le", None)) is not None
+)
+"""The largest Maximum iterations the schema allows (``SolverOptions.max_iterations``), which a
+message on a solve still converging at its limit names (``_converging_words``)."""
 HTOL = 1.0e-4
 """m. Head tolerance of the status rules (EPANET's Htol; a numerical choice, design §5)."""
 QTOL = 1.0e-8
@@ -1914,7 +1926,13 @@ def run_outer_loop(
             )
             if opened is None:
                 note, named = _over_control_note(built, controls, states, [])
-                return finish(outer, False, note + result.message, named)
+                # No control is active (below the outer cap, the only reason for None): where
+                # the solve stopped at its iteration limit still converging, the words say so
+                # (proposal loose-ends.md §3 CS-3), unless the message also says that no steady
+                # state exists (``_converging``, as below); at the cap they stay the solve's own.
+                decline = _converging(result, note) if counted < MAX_OUTER_ITERATIONS else None
+                tail = f"; {_converging_words(decline, '')}" if decline is not None else ""
+                return finish(outer, False, note + result.message + tail, named)
             if not opened[0]:
                 members = opened[1]
                 what = (
@@ -2005,11 +2023,11 @@ def run_outer_loop(
                     else ""
                 )
                 note, named = _over_control_note(built, controls, states, members, equal=False)
+                words = _returning_words(failed[vector], where, note)
                 return finish(
                     outer,
                     False,
-                    f"{note}{failed[vector].message}; the status and branch-loss updates keep "
-                    f"returning to this state{where}",
+                    f"{note}{failed[vector].message}; {words}",
                     named,
                     failed[vector],  # the solve the message describes, not the last one
                 )
@@ -2328,6 +2346,182 @@ def _open_bad_valves(
             for control in changed:
                 control.status = Status.ACTIVE
     return False, sorted(c.component_id for c in (named or active))
+
+
+def _converging(solve: GgaResult, note: str) -> SteadyDecline | None:
+    """The decline that the words on a failed solve report (``_converging_words``): the solve's
+    ``GgaResult.still_converging``, but None where the same message says that no steady state
+    exists or that controls are over-controlled, which more iterations cannot change (proposal
+    loose-ends.md §3 CS-3): a note from ``_over_control_note`` (``note``: assigned-flow nodes fed
+    only through a control that cannot pass their flow, or controls over-controlled), or a part
+    of the network left out with no steady state (``GgaResult.disconnected_sections``, whose part
+    of the solve's message says so). A solve stopped at its iteration limit has no other such
+    part: its message is ``_solve_gga``'s "not converged after …" and that part alone."""
+    if note or solve.disconnected_sections:
+        return None
+    return solve.still_converging
+
+
+def _returning_words(failed: GgaResult, where: str, note: str) -> str:
+    """Why the outer loop stops at a state whose inner solve failed and to which the status and
+    branch-loss updates keep returning (``run_outer_loop``), after the failed solve's message;
+    ``where``: the elements its fallbacks changed, as " (control valves: V)", or ""; ``note``:
+    the note the message starts with (``_over_control_note``), or "".
+
+    Where that solve stopped at its iteration limit while still converging steadily
+    (``GgaResult.still_converging``, ``gga.steady_decline``), the returning is not a cycle of
+    statuses: the rules lead back to the one state that their solve did not finish (an active
+    PRV on a 0.3 m spool into a tank needs 340 iterations, proposal loose-ends.md §3 CS-3).
+    The words then say so (``_converging_words``); they never say that the updates keep
+    returning. Elsewhere, and where the message says that no steady state exists or that
+    controls are over-controlled (``_converging``), the words are as before."""
+    decline = _converging(failed, note)
+    if decline is None:
+        return f"the status and branch-loss updates keep returning to this state{where}"
+    return _converging_words(
+        decline, f"the status and branch-loss updates lead back to this state{where}"
+    )
+
+
+def _converging_words(decline: SteadyDecline, back: str) -> str:
+    """The words on an inner solve that stopped at its iteration limit while still converging
+    steadily (``gga.steady_decline``; proposal loose-ends.md §3 CS-3), after its message: the
+    decline that shows it, its largest flow change's and, where its energy test failed and that
+    residual fell steadily too, to a value still above its link's tolerance
+    (``SteadyDecline.energies``), its largest energy residual's, saying where the flow change is
+    within its stop tolerance already; where each quantity still outside its tolerance falls at a
+    steady rate, how many further iterations they would need at those rates
+    (``SteadyDecline.further``), naming what the estimate counts (the flow change alone where the
+    energy test was met, both, or the energy residual alone where the flow change is within its
+    stop) and that the residuals it does not count must also meet their tolerances, and no number
+    elsewhere, each last value it says would reach its tolerance printed apart from that tolerance
+    (``_apart``); then ``back`` (the status updates leading back to its state, ``_returning_words``;
+    "" where no control is active) and a suggestion to raise Maximum iterations, at most to the
+    schema's largest, whatever the estimate: where it goes past that largest value the words say so,
+    and still suggest the raise. Where Maximum iterations is that value already, they say so
+    instead."""
+    largest = MAX_ITERATIONS_ALLOWED
+    changes, further = decline.changes, decline.further
+    flow_out = changes[-1] > decline.stop
+    # A last value that the estimate says would reach its tolerance, and that tolerance, print
+    # apart (``_apart``); a flow change within its stop tolerance prints at or below it.
+    last, stop = (
+        _apart(changes[-1], decline.stop)
+        if flow_out and further is not None
+        else (f"{changes[-1]:.3g}", f"{decline.stop:.3g}")
+    )
+    words = (
+        f"the solve{' of this state' if back else ''} was still converging when it reached "
+        f"Maximum iterations ({decline.limit}): its largest flow change fell in each of its last "
+        f"{STEADY_DECLINE_ITERATIONS} iterations, from {changes[0]:.3g} m³/s to {last} m³/s, "
+        f"each time to {_below_one(_largest_ratio(changes))} or less of the one before"
+    )
+    if not flow_out:
+        words += f", ending within its stop tolerance ({stop} m³/s)"
+    energies, energy_tol = decline.energies, decline.energy_tol
+    others = (
+        "the continuity residual and the other links' energy residuals must also meet their "
+        "tolerances"
+    )
+    if energies is not None and energy_tol is not None:  # both or neither (``SteadyDecline``)
+        elast, etol = (
+            _apart(energies[-1], energy_tol)
+            if further is not None
+            else (f"{energies[-1]:.3g}", f"{energy_tol:.3g}")
+        )
+        words += (
+            ", and its largest energy residual fell in each of them too, from "
+            f"{energies[0]:.3g} m to {elast} m, each time to "
+            f"{_below_one(_largest_ratio(energies))} or less of the one before"
+        )
+    if further is not None:
+        about = f"in about {further} further {'iteration' if further == 1 else 'iterations'}"
+        if energies is None:  # an estimate with no energy decline: its energy test was met
+            words += (
+                f"; at that rate it would reach its stop tolerance ({stop} m³/s) {about}, an "
+                "estimate for the flow change alone (the continuity and energy residuals must "
+                "also meet their tolerances)"
+            )
+        elif flow_out:
+            words += (
+                f"; at those rates its flow change would be within its stop tolerance "
+                f"({stop} m³/s) and its energy residual within its tolerance ({etol} m) "
+                f"{about}, an estimate for those two alone ({others})"
+            )
+        else:
+            words += (
+                f"; at that rate its energy residual would reach its tolerance ({etol} m) "
+                f"{about}, an estimate for the energy residual alone ({others})"
+            )
+    if decline.limit >= largest:
+        advice = f"Maximum iterations is already the largest allowed ({largest})"
+    elif further is not None and decline.limit + further > largest:
+        advice = (
+            f"raising Maximum iterations to its largest ({largest}) may let it converge, though "
+            "the estimate goes past it"
+        )
+    else:
+        advice = f"raising Maximum iterations (at most {largest}) may let it converge"
+    return f"{words}; " + ", and ".join(part for part in (back, advice) if part)
+
+
+def _apart(value: float, tolerance: float) -> tuple[str, str]:
+    """A last value above its tolerance, and that tolerance, as the words print them: to three
+    significant digits, or to the fewest more that print the two apart, passing over the prints
+    of the value described below, so that words saying the value would reach its tolerance never
+    print it equal to that tolerance, which the stop test (``≤``) would read as within it already
+    (an energy residual of 1.0014e-7 m against a tolerance of 1e-7 m reads 1e-07 at three: a
+    0.3048 m spool of CS-3 at Tolerance 1e-3 and Maximum iterations 256; round 5's review of CS-3,
+    B1). Rounding is monotone, so the value prints above its tolerance. A print of the value whose
+    figures, trailing zeros aside, are four ending in a 5 is passed over: 3.315e-11 m³/s reads
+    3.32e-11 rounded to three, where the message's first part prints the same value as 3.31e-11
+    (the last flow change of a 0.3146 m spool at Tolerance 1e-9 and Maximum iterations 325,
+    3.3147e-11 m³/s; round 6's review of CS-3, N1), and 12250 is such a print (round 7's review,
+    R1). Any other print of it rounds, half up and half even alike, to its three-digit print: a
+    rounding boundary between the value and its print would be a nearer print. Where no print of
+    15 digits or fewer qualifies, each is the shortest string that reads back as it (``repr``),
+    which can itself be four figures ending in a 5 where the value is the double nearest such a
+    print (0.3125, or the double nearest 1.015e-14; none in any recorded solve; round 7's review,
+    R2). The ``repr`` of distinct doubles reads back as distinct doubles, and so do distinct
+    prints of 15 digits or fewer of normal doubles (above 2.2e-308; the stop tolerances are 1e-14
+    or more): in the subnormals 1e-321 and 9.98e-322 read back as one double (round 8's review,
+    N10), and at 16 digits 1e-11 and the double above it print apart and read back alike (round
+    6's review, N2)."""
+    for digits in range(3, 16):
+        shown = (f"{value:.{digits}g}", f"{tolerance:.{digits}g}")
+        figures = Decimal(shown[0]).normalize().as_tuple().digits
+        if shown[0] != shown[1] and not (len(figures) == 4 and figures[3] == 5):
+            return shown
+    return repr(value), repr(tolerance)
+
+
+def _largest_ratio(window: Sequence[float]) -> Fraction:
+    """The largest ratio of a value of a falling window to the one before, in exact arithmetic:
+    the float quotient ``b / a`` can round below it (0.0005560253060459474 / 0.0007413670747279298
+    is 0.75 as a double, 3.7e-17 below the exact quotient; round 4's review of CS-3, W3)."""
+    return max(Fraction(b) / Fraction(a) for a, b in itertools.pairwise(window))
+
+
+def _below_one(ratio: float | Fraction) -> str:
+    """A ratio below 1 as a bound that is true of it: rounded up to three significant digits, or
+    to as many more as keep it below 1 (0.9996 would read 1 at three), from its exact value
+    (a float's exact binary value, or a ``Fraction``), so that "each time to R or less" holds:
+    R ≥ ratio and R < 1. Its ratio is a falling window's largest quotient (``_largest_ratio``),
+    above 0 and below 1; at 1 or more no bound below 1 exists and it would not return (round 6's
+    review of CS-3, N4)."""
+    exact = Fraction(ratio)
+    if exact <= 0:  # no window's ratio: each value of a falling window is above 0 (``_falling``)
+        return "0"
+    lead = -1
+    while exact < Fraction(10) ** lead:
+        lead -= 1  # 10^lead ≤ exact < 10^(lead + 1)
+    digits = 3
+    while True:
+        places = digits - 1 - lead  # the decimal places of the last digit kept
+        bound = math.ceil(exact * 10**places)
+        if bound < 10**places:
+            return f"{Decimal(bound).scaleb(-places).normalize():f}"
+        digits += 1
 
 
 def _active_controls(controls: dict[str, Control], members: list[str]) -> str:

@@ -315,13 +315,45 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "curve's range and the window between them and is neither one of its evenly spaced "
             "flows nor the duty's flow, solved alone after them from the network's initial "
             "state. This supersedes 1.6.2's 'the group system curve gets no limit points'.",
-            "Apart from these points, every point of every system curve and pump group system "
-            "curve, and every flow, head, pressure, status and flag of a solve, is unchanged, "
-            "bit for bit: the curves by the corpus's /system-curve and pump group system curve "
-            "comparisons; a pump's system curve in a solve, which lists only its points with a "
-            "head, by a unit test (it leaves out an evenly spaced flow exactly at such a limit, "
-            "and its trace note counts that flow among those without a head; no corpus case has "
-            "one); and the solve's values (corpus comparison).",
+            "Apart from these points and the words and flag details below, every point of every "
+            "system curve and pump group system curve, and every flow, head, pressure, status "
+            "and flag of a solve, is unchanged, bit for bit: the curves by the corpus's "
+            "/system-curve and pump group system curve comparisons; a pump's system curve in a "
+            "solve, which lists only its points with a head, by a unit test (it leaves out an "
+            "evenly spaced flow exactly at such a limit, and its trace note counts that flow "
+            "among those without a head; no corpus case has one); and the solve's values "
+            "(corpus comparison).",
+            "PUMP_FLOW_REVERSAL's details say which side of a pump held at no flow is closed "
+            "off (closedOff: 'suction' or 'discharge' where it runs dead-headed at its shutoff "
+            "head, 'both' where both are; absent where the system head across it exceeds its "
+            "shutoff head with both its sides' heads known), as PUMP_SETPOINT_NOT_MET's already "
+            "did; the web app names that side, where before it named the discharge whatever "
+            "side was closed. Messages are unchanged.",
+            "A pump held at no flow where the system head across it exceeds its shutoff head but "
+            "not its curve's highest point at its speed (a curve that rises from zero flow) is "
+            "no longer said to have its flow reverse: PUMP_FLOW_REVERSAL's message and the "
+            "pump's trace note say that a running point may exist where the curve is above its "
+            "shutoff head, which the status rule (EPANET 2.2's, against the shutoff head) does "
+            "not look for, and the flag's details add that point (peakHead, s² × the highest "
+            "point's head, and peakFlow, s × its flow). The end tangent beyond the curve's last "
+            "point is not taken. Words and details only: the status and every value are as "
+            "before.",
+            "A solve that did not converge because an inner solve stopped at Maximum iterations "
+            "while still converging steadily now says so; before, it said that the status and "
+            "branch-loss updates keep returning to this state, as for a cycle of statuses. "
+            "Still converging steadily: its largest flow change fell in each of its last 10 "
+            "iterations, towards zero rather than towards a floor, with little left to fall, "
+            "and was still above its stop tolerance, or, where it was within it, its largest "
+            "energy residual, still above its tolerance, fell in each of those iterations too, "
+            "towards zero and at a steady rate. The words give those declines, an estimate of "
+            "the further iterations that would bring the flow change and the energy residual "
+            "within their tolerances where each falls at a steady rate, and that raising "
+            "Maximum iterations may let it converge, or that Maximum iterations is already the "
+            "largest allowed. A system curve's point that did not converge for this reason "
+            "carries the same words. Where the message also says that no steady state exists, "
+            "or that flow controls are over-controlled, it is as before. Words only: every "
+            "iteration and value is as before (corpus comparison at the projects' own "
+            "settings, at Maximum iterations 25 and at Tolerance 1e-5).",
         ],
     },
 ]

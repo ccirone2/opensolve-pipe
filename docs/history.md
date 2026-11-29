@@ -190,6 +190,28 @@ Session 19 (2026-11-28), loose ends:
 
     The left-out cases are in the roadmap.
   - **Found on the way,** older than this change: `/solve` can report a pump `no_flow` on a tee's zero-flow branch leg that its rule would reopen (roadmap §2).
+- loose ends A2, messages that point the wrong way (branch `claude/kind-wozniak-oui7h9`; API and web; `METHOD_VERSION` unchanged, 1.6.3, words and details only, in 1.6.3's changelog entry; tier 3; `loose-ends.md` §3 CS-1, CS-2, CS-3 and the as-built record; D9, D10, D11).
+  - **CS-1.** `PUMP_FLOW_REVERSAL` names the closed side in `closedOff` (suction, discharge or both), and the web's flag sentence and pump status say which side is closed off.
+  - **CS-2.** EPANET 2.2's status rule stays (the owner's answer, §9 B2). Where the head across a pump held at no flow lies above its shutoff head but not above its curve's highest point, the flag says so, with `peakHead` and `peakFlow`, and no longer says that flow would reverse.
+  - **CS-3.** An inner solve stopped at Maximum iterations while still converging steadily (`gga.steady_decline`: four tests on the last 11 iterates, the energy residual's own fall counted where the flow change is within its stop) says so, with its declines, an estimate where each quantity falls at a steady rate, and the advice to raise Maximum iterations. Before, the message said that the updates keep returning to this state. CS-3's network at 100 iterations: about 240 further, and it converges at 340.
+  - **Proof:**
+    - the `/solve` corpus differs from `f09b252` only by CS-1's `closedOff` at the projects' own settings, and by CS-1 and CS-3's words at Maximum iterations 25 and at Tolerance 1e-5 (with Maximum iterations 15), every CS-3 string checked word for word;
+    - the system curve and group system curve dumps differ only in fuzz_2197's 15 not-converged points' words; the three fuzz profiles are identical;
+    - CS-1: 0 violations over 3,000 random networks; CS-2: 1,329 networks with values identical, 800 random curves with 0 problems;
+    - the reference suite passes, 3,107 tests, with 21 new by a writer who did not read `services/`;
+    - API pytest, Vitest and the pump end-to-end files pass.
+  - **The review, eight rounds**, each finding taken in:
+    - the tester's slow spools, which the first rule left out;
+    - the raise advice beside "no steady state", and a raise withheld where more iterations converged;
+    - the energy residual, which decides when a solve stops at a loose Tolerance;
+    - the largest residual within its own link's tolerance while another link fails, and the ratio's bound taken from the float quotient;
+    - a last value and its tolerance printed alike at three digits, now printed apart, and a false docstring claim;
+    - a printed value whose 4th digit of 5 reads as rounding the other way from the message's first part, now printed with more digits;
+    - a print with placeholder zeros counted as figures (12250), which no solve reaches, now counted without them;
+    - a docstring sentence false for subnormal doubles, which no tolerance reaches, and a test case that could not tell the shortest exact print from a four-digit one.
+
+    The left-out cases are in the roadmap.
+  - **Found on the way,** older than this change: a drooping curve just below its shutoff head ends not converged (roadmap §2).
 
 The branch's own lines, brought in by Session 13 (2026-11-03, written on the branch as its Session 10), three items (per-edit speed on large networks, loss laws that are not finite, export's LibreOffice checks), built on `7fcbdb8` (branch `claude/kind-wozniak-oui7h9`; `METHOD_VERSION` 1.6.1, for TSD §12 item 19's refusals):
 - **per-edit speed on large networks** (web; TSD §12 item 20, §4.7, SDD §3.1.4): an edit no longer re-copies, re-writes, re-checks the schema of or re-formats the whole project; a linear pass remains (about 7–10 ms per edit in Node on a 999-component network, 1.1–1.7 ms at 99 components, measured in the review of 2026-11-17). The draft is a plain-data copy (`utils/sharing.ts` `copyData`), what the edit left equal is put back as the stored, frozen objects (`shareUnchanged`), the canonical JSON of frozen parts is kept (`utils/json.ts`), the schema is checked only for the elements that changed (`validate.ts` `schemaValid`, the same answer as the whole check), the graph lookups are indexed once per stored project (`graph.ts`), a strip builds only its element's result rows (`rowsForElement`), and the link is encoded in tasks of about 8 ms (`encodeProjectSteps`, exactly `encodeProject`'s bytes, D3). On a network near the schema's limit (its exact size not recorded; TSD §12 item 20), with five edits measured 7 times each in Chromium against `7fcbdb8` by a harness that was not committed: on desktop the median edit's long tasks went from 140–405 ms to none (single edits still sometimes one of about 50–90 ms); under 4× throttling the medians went from 0.7–2.5 s to 68–229 ms, single phone runs reaching 329–405 ms. An edit in a scenario case is still over the desktop target (its edit code alone 447 → 135 ms in Node); no real phone, Firefox or Safari was measured;

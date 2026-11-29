@@ -97,6 +97,7 @@ Reference: Todini, E., and S. Pilati, "A gradient algorithm for the analysis of 
 networks", in Computer Applications in Water Supply, Vol. 1, Wiley, 1988, 1-20.
 """
 
+import itertools
 import math
 from collections import defaultdict, deque
 from collections.abc import Sequence
@@ -191,6 +192,305 @@ iteration and other statuses up to MaxCheck = 10 iterations (hydsolver.c:148-187
 input1.c:37), so an active valve whose setting cannot hold leaves its active state early, before
 the iteration diverges; this solver keeps the statuses fixed during an inner solve, and the
 outer loop applies the rules to this early iterate instead (``status._open_bad_valves``)."""
+
+STEADY_DECLINE_ITERATIONS = 10
+"""An inner solve stopped at its iteration limit counts as still converging steadily
+(``steady_decline``; proposal loose-ends.md §3 CS-3) only if its largest flow change fell in
+each of its last STEADY_DECLINE_ITERATIONS iterations, every change finite and above 0: an
+exact cycle of up to this many iterations has, in every period, a change at least as large as
+the one before; an iteration stalled at the round-off of its flows repeats one change (measured:
+two solves repeated one change, 7.05e-11 and 7.92e-11 m³/s, a ratio of exactly 1, from their
+29th and 19th iterations to their 100th, and over the last 30 of 1,000), and changes that differ
+only by round-off, in an order as likely as any other, fall eleven times in a row with chance
+1/11! (one of the 11! orders of eleven distinct values). However slowly a change falls, the
+test holds: the PRV of loose-ends.md §3 CS-3 on a 0.05 m spool from a tank at 1,000 m, whose
+change falls by 0.991 to 0.993 in each of its last iterations before 1,000, converges in 1,842,
+more than Maximum iterations allows. The rule needs eleven flow changes, so it never holds at
+Maximum iterations 10, the schema's smallest value (ten changes). Its fourth test asks the same of
+the largest energy residual of the same iterates (``steady_decline``): fuzz seed 898 at Maximum
+iterations 22, its flow change within its stop tolerance, repeats one residual, 6.12e-5 m, and
+never converges."""
+STEADY_DECLINE_REMAINING = 0.25
+"""…and if the change the decline has still to make, estimated as for a contraction (each
+change at most r times the one before, r the largest of those ratios: at most r / (1 − r) × the
+last change in all), is at most this fraction of the iterate's largest flow: the iterate is
+close to where it converges. Newton's step on a quadratic law far from its root halves the flow
+(r = 0.5, so the estimate is the last change, about the flow itself): measured on three solves
+that came back from flows of 6.3e11 to 5.7e15 m³/s by halving for ten iterations and then
+diverged, estimates of 1.0, 1.0 and 1.5 times their largest flow, four times this bound and
+more. The PRV of loose-ends.md §3 CS-3 on a 0.1 m spool from a tank at 200 m (ratio 0.982) and
+on a 0.08 m spool set to 49,000 Pa (0.984), both converging, give 0.098 and 0.138 at 100
+iterations."""
+STEADY_DECLINE_FLOOR = 0.5
+"""…and if the decline points to zero rather than to a floor: the limit that Aitken's Δ²
+extrapolation gives from the window's first, middle and last changes d₀, d₅ and d₁₀,
+(d₀ d₁₀ − d₅²) / (d₀ − 2 d₅ + d₁₀), is at most this fraction of the last change (0 for a
+geometric decline, below 0 for one that speeds up; where the middle change lies at or above the
+mean of the other two the extrapolation has no floor, and the test holds). A decline towards a
+small cycle has its ratios rising towards 1 and an extrapolated floor near its last change. The
+fourth test of ``steady_decline`` asks the same of the largest energy residual: fuzz seed 898's
+at Maximum iterations 19, its flow change within its stop tolerance, extrapolates to 0.999 of
+its last value, 1.88e-3 m against its link's tolerance of 1.47e-7 m, and the solve then stalls
+with that residual between 6.84e-5 and 1.22e-4 m and never converges (at Maximum iterations 22
+the largest residual, 6.12e-5 m, lies on a link whose tolerance is 5.26e-4 m, while another
+link fails its own)."""
+
+STEADY_DECLINE_SPREAD = 2.0
+"""The estimate of further iterations (``SteadyDecline.further``) counts a quantity only where
+its window's rate is steady: ln r_min / ln r_max at most this value, r_min and r_max the smallest
+and the largest ratio of a value to the one before in the window (r_min ≥ r_max², both below 1),
+so that the iterations the two rates would need from the last value to its tolerance,
+ln(tolerance / last) / ln r, agree within this factor. A flow window that falls by about half in
+each of eight iterations and then to 0.349 and to 0.992 of the one before (fuzz seed 1289 at
+Maximum iterations 12, proposal loose-ends.md §3 CS-3) would give 1,749 at its largest ratio,
+where its solve needed 2; its smallest ratio is far below the square of its largest, and it gets
+none. Beside a flow change within its stop tolerance, the energy residual's fall counts in the
+fourth test of ``steady_decline`` only at a steady rate, so that the words there always give its
+estimate. The requirement leaves out the first inner solve of fuzz seed 2909 at Maximum iterations
+16, whose residual falls to 0.04 to 0.16 of the one before and then to 0.39 (0.04 < 0.39²): it
+stalls at the round-off of heads near 3e9 m, between 1.72e-5 and 2.96e-5 m against its tolerance of
+2.56e-6 m, and never converges. It does not leave out every such solve that never converges: the
+same inner solve at 15, its residual falling to 0.0309 to 0.161 of the one before (0.0309 ≥ 0.161²),
+counts, with an estimate of 5 (round 4's review of CS-3, G1; measured over every limit below,
+``steady_decline``). In the 8,000 projects at the limits measured below it leaves out 20 more at the
+projects' Tolerance of 1e-9 that converged 1 to 4 iterations later, and in 1,200 of them 8, 12 and
+14 at Tolerance 1e-5, 1e-4 and 1e-3 that converged 1 to 13 later."""
+
+
+@dataclass(frozen=True)
+class SteadyDecline:
+    """An inner solve that stopped at its iteration limit while still converging steadily
+    (``steady_decline``)."""
+
+    limit: int
+    """The iteration limit it reached (``max_iterations``)."""
+    changes: tuple[float, ...]
+    """Its largest flow change in each of its last STEADY_DECLINE_ITERATIONS + 1 iterations,
+    m³/s, oldest first (each one, but the first, a fall from the one before)."""
+    ratio: float
+    """The largest ratio of one of those changes to the one before (below 1)."""
+    stop: float
+    """m³/s. The largest flow change its stop test allows at its last iterate, tolerance ×
+    the iterate's largest flow + CONTINUITY_ATOL (``_solve_gga``): below the last change, or at
+    or above it where the energy residual still falls steadily (``energies``)."""
+    further: int | None
+    """The iterations the declines would need at their rates to bring each quantity still
+    outside its tolerance at the last iterate within it, the larger of: for the flow change,
+    where it is above ``stop``, ⌈ln(stop / last) / ln(ratio)⌉; for the largest energy residual,
+    where the energy test failed, ⌈ln(energy_tol / last) / ln(energy_ratio)⌉; each at least 1,
+    and given only where its window's rate is steady (STEADY_DECLINE_SPREAD). None where one of
+    them is needed and not available (that window not a steady fall to a value above its link's
+    tolerance, ``energies``, or its rate not steady). An estimate of those two alone: the stop
+    test also needs the continuity residual within its tolerance and each link's energy residual
+    within its own, and a decline that slows needs more (measured below, ``steady_decline``)."""
+    energies: tuple[float, ...] | None = None
+    """m. Where the energy test failed at the last iterate and the largest energy residual fell
+    steadily (the tests of STEADY_DECLINE_ITERATIONS and STEADY_DECLINE_FLOOR on it) to a last
+    value still above its link's tolerance (``energy_tol``): that residual of the same iterates
+    as ``changes``, each the residual of the iterate its change leads to, oldest first; None
+    elsewhere (the energy test met, its residual not falling steadily, or the largest residual
+    within its own link's tolerance while another link's is not)."""
+    energy_ratio: float | None = None
+    """The largest ratio of one of those residuals to the one before (below 1); None where
+    ``energies`` is None."""
+    energy_tol: float | None = None
+    """m. The energy stop test's tolerance on the link of the largest energy residual at the
+    last iterate (``energy_tolerances``); None where ``energies`` is None."""
+
+
+def steady_decline(
+    changes: Sequence[float],
+    flow_scale: float,
+    limit: int,
+    stop: float,
+    *,
+    energies: Sequence[float],
+    energy_met: bool,
+    energy_tol: float,
+) -> SteadyDecline | None:
+    """Whether an inner solve stopped at its iteration ``limit`` was still converging steadily,
+    from its largest flow change of each iteration (``changes``, oldest first; the last
+    STEADY_DECLINE_ITERATIONS + 1 are used), the largest flow of its last iterate
+    (``flow_scale``, m³/s), the largest flow change its stop test allows there (``stop``, m³/s),
+    its largest energy residual of the same iterates (``energies``, m, one for each change),
+    whether its energy test was met at its last iterate (``energy_met``: the stop test's own
+    comparison on every link) and the tolerance on the link of the largest energy residual
+    there (``energy_tol``, m): the three tests of STEADY_DECLINE_ITERATIONS,
+    STEADY_DECLINE_REMAINING and STEADY_DECLINE_FLOOR on the flow changes, and a fourth
+    (proposal loose-ends.md §3 CS-3): the last change above ``stop``, or the energy test failed
+    and the energy residuals falling steadily (the tests of STEADY_DECLINE_ITERATIONS and
+    STEADY_DECLINE_FLOOR on them) at a steady rate (STEADY_DECLINE_SPREAD) to a last value still
+    above ``energy_tol``. Where the links' tolerances differ (heads above about 1e8 m,
+    ENERGY_ROUNDOFF), the largest residual can lie within its own link's tolerance while a smaller
+    one fails its own; that window then says nothing of the link that fails, and counts neither
+    in the fourth test nor in the estimate (round 4's review of CS-3, G2: words that said the
+    residual would reach a tolerance it was already below; over every limit in the samples
+    below this changes 6, 4 and 4 (solve, limit) pairs at Tolerance 1e-9, 1e-5 and 1e-3, all of
+    which converged 2 to 6 iterations later). Once the change is within its stop tolerance its
+    fall says nothing about the residuals, and only the energy residual's own fall can show that
+    the solve is still converging: at a loose Tolerance the energy residual decides when a solve
+    stops (the 0.3 m spool of CS-3 at Tolerance 1.45e-4 has its change within its stop from 101
+    iterations on, its residual falling to 0.9516 or less of the one before in each, and
+    converges at 261). Where the energy test was met, the solve failed on its continuity
+    residual, of which neither fall says anything. Only the message of the failed solve uses it;
+    the iteration and its values do not.
+
+    Measured on the corpus of TSD §10.4 and the three fuzz profiles' other seeds (9,190
+    projects) at Maximum iterations 10, 25, 50 and 100: 5,435 inner solves stopped at their
+    limit. Each was solved again from the same start with a limit of 1,000, and of 5,000 where it
+    still had not converged and its last six changes fell: 4,840 converged (8 of them after more
+    than 1,000 iterations), 595 did not (283 a singular matrix, 257 diverged, 55 still stopped at
+    their limit, 53 of them at 1,000 with changes that no longer fell and 2 at 5,000, a stall
+    and a wander at round-off). The rule holds for 231, all of which converged (228 within 1,000
+    iterations; largest ratio 0.984, estimated remaining change at most 0.23 of the largest
+    flow, floor at most 0.354 of the last change), and for none of the 595. The four tests leave
+    out, in that order, 592, 3, none and none of the 595, and 4,576, 28, 4 and 1 of the 4,840
+    (the first test leaves out every solve stopped at a limit of 10; the fourth, one whose
+    change is within its stop tolerance and whose energy residual falls towards a floor, which
+    converged 5 iterations later). The three of the 595 that fall ten times are the halving
+    solves of STEADY_DECLINE_REMAINING, at four times its bound and more. At a limit of 1,000 the
+    rule holds for both of the solves still not converged there that fall steadily: one (ratio
+    0.986) converged in 1,095, the other (ratio 0.977, its change within its stop tolerance and
+    its energy residual falling by 0.977) in 1,306. PRV V of loose-ends.md §3 CS-3 on a 0.3 m
+    spool: ratio 0.951, estimated remaining change 0.0029 of the flow, floor 0.0054 of the last
+    change; on a 1 m spool: 0.851, below 1e-7 and 2.6e-7.
+
+    "None of the 595" holds at those four limits, not at every limit. In samples of 8,000 other
+    fuzz projects at Tolerance 1e-9 (round 2's review of CS-3: fuzz seeds 0 to 2999, flow-control
+    10000 to 10999 and assigned-flow 20000 to 20999 at Maximum iterations 11 to 14, 16 to 19, 22
+    and 25; fuzz 6000 to 6999, flow-control 14000 to 14999 and assigned-flow 24000 to 24999 at
+    15, 20, 30 and 50), the rule holds for 3,827 distinct inner solves, 8 of which do not
+    converge: an inner solve of fuzz seed 898 at limits 11 to 14 and 16 to 18, whose flow change
+    goes on to stall below its stop tolerance with its energy residual above its own, and one of
+    flow-control seed 10809 at 13, which ends in a singular matrix. The fourth test leaves out 44
+    there whose change is within its stop tolerance: 39 converged 1 to 6 iterations later, and 5
+    never converge (fuzz seeds 898 at 19 and 22, STEADY_DECLINE_FLOOR and
+    STEADY_DECLINE_ITERATIONS, and 2909 at 16 to 18, STEADY_DECLINE_SPREAD and
+    STEADY_DECLINE_FLOOR). A fourth test of the change alone, above ``stop``, would leave out 79
+    there and 12 on the corpus above (11 at the four limits and one at 1,000); the rule holds for
+    35 and 11 of them, all converging, every one exactly at its estimate but two (1 and 2 further
+    iterations where 2 and 4 were estimated).
+
+    The estimate of further iterations (``SteadyDecline.further``) is given where each quantity
+    it counts falls at a steady rate (STEADY_DECLINE_SPREAD). At the projects' Tolerance, 1e-9:
+    on the corpus above, for 190 of the 233 solves (the 231, and the two at 1,000); against the
+    iterations they needed it was at or above them in 175, below them in 15; where it is 10 or
+    more (131 solves) they needed 20/34 (0.588) to 444/249 (1.78) times the estimate, where it is
+    50 or more (51) 56/92 (0.609) to 1.78 times: the ratio of a slow decline still rises towards
+    its limit. In the samples it is given for 929 of the 3,827 (one of which, flow-control seed
+    10809's at 13, ends in a singular matrix); the 928 that converged needed 2/31 (0.0645) to 6/4
+    (1.5) times it, and where it is 10 or more (547) 0.0645 to 26/18 (1.44) times. The 118
+    overestimates by more than a factor of 2 are at limits 11 to 20, most in windows that fall
+    by about half in each iteration, Newton's rate far from the root of a quadratic law, which
+    ends in quadratic convergence sooner than that rate says; above 20 they needed 77/130
+    (0.592) to 10/7 (1.43) times it. An estimate of the flow change alone would have been given
+    for 216 and 1,263 there, up to 11 times short (an estimate of 1 where 11 were needed, the
+    energy residual far outside its tolerance); the 406 of those the rule does not give are
+    where the energy test failed and its residual does not fall at a steady rate (339 towards a
+    floor, 47 at an unsteady rate, 17 not falling in each iteration) or falls to within its own
+    link's tolerance (3). At looser Tolerances the energy residual decides when a solve stops: on
+    1,200 of the 3,000 seeds (fuzz 6000 to 6399, flow-control 14000 to 14399, assigned-flow 24000
+    to 24399) at Tolerance 1e-5, 1e-4 and 1e-3 (limits 15, 30, 50 and 100) the rule holds for 43,
+    37 and 34 inner solves, all converging, and the estimate is given for 27, 28 and 28, which
+    needed 3/14 (0.214) to 26/13 (2) times it, where the flow change's alone was up to 9.5, 28
+    and 13 times short. The 0.3 m spool of CS-3 at Tolerance 1.45e-4, 3e-5, 1e-5, 1e-6 and 1e-3
+    needs 161 further iterations at 100, as the estimate says, and at every limit up to 260
+    exactly its estimate; at 1e-9, 240.
+
+    Over every limit up to 1,000 (round 4's review of CS-3, G1, G3 and E1: the 8,000 seeds above at
+    Tolerance 1e-9, 1e-5 and 1e-3, each inner solve met at Maximum iterations 11, 20 and 40, or 11
+    and 25, solved again from its start and tested at each limit), the rule holds at 15,308, 11,716
+    and 10,513 (solve, limit) pairs of 1,871, 1,087 and 739 inner solves. Of those pairs 40, 29 and
+    12, in 10, 8 and 6 inner solves, never converge, 5 at each Tolerance with an estimate: fuzz seed
+    1472 at 671, 808 and 996 (38, 42 and 37 at 1e-9, 29, 31 and 28 at 1e-5 and 1e-3, within its stop
+    at 1e-3; an inner solve whose largest flow is 1.2e40 m³/s at iteration 996, 3.3e66 m³/s at 1,000
+    and 3.4e69 m³/s at most, at 921; round 6's review of CS-3, N5), flow-control seed 10809 at 13
+    (28, 23 and 23) and fuzz seed 2909 at 15, within its stop at each Tolerance (5;
+    STEADY_DECLINE_SPREAD). The others are, at 1e-9 (those at 1e-5 and 1e-3 among them), fuzz seeds
+    898 at 11 to 18, 1472 at 335, 809, 810, 911 to 915 and 997 to 999, 513 at 325, 903, 926 and 944,
+    188 at 319 and 2232 at 177, flow-control seed 10830 at 286, and assigned-flow seeds 20431 at 53,
+    223 and 224 and 24296 at 438 to 441, 472 and 473. No project ends not converged with the words
+    of one of these pairs (checked through the API): fuzz seed 898 at 11 to 14 (11 to 13 at 1e-5, 11
+    and 12 at 1e-3) ends with the words of a later inner solve, which converges from the same start
+    at 15 (14 at 1e-5 and 1e-3), as the project does from 15 (14) on, and assigned-flow seed 20431's
+    ends over-controlled, without them (round 5's review of CS-3, B2). The pairs that converged
+    needed 1/24 (0.0417, assigned-flow seed 24093 at 11) to 393/190 (2.07, fuzz seed 2903 at 151),
+    1/13 (0.0769) to 2.98 and 2/18 (0.111) to 2.38 times the estimate at 1e-9, 1e-5 and 1e-3 where
+    the change is above its stop, and 1/2 (0.5) to 350/349 (1.003), 0.5 to 6/1 and 1/11 (0.0909) to
+    6 where it is within it (where the estimate is 10 or more, 0.545 and 0.0909 to 466/153, 3.05,
+    fuzz seed 1043 at 338, at 1e-5 and 1e-3). The 6 is assigned-flow seed 20454 at 19, at 1e-4 too
+    (the 5,000 seeds 0 to 2999, 10000 to 10999 and 20000 to 20999 at limits 11, 13, 16, 19 and 25):
+    its largest residual, 1.16e-3 m, falls to 0.0785 or less of the one before against its link's
+    tolerance of 3.25e-4 m, an estimate of 1, while two other links fail their own tolerances, which
+    the estimate does not follow. A finite window cannot tell a slow geometric decline apart from a
+    slow approach to a cycle much smaller than the flows (ratios near 1 throughout); none was found,
+    and the message says only that more iterations may let the solve converge."""
+    window = _falling(changes)
+    if window is None:
+        return None  # a change of exactly 0 that did not converge is a stall
+    ratios = [b / a for a, b in itertools.pairwise(window)]
+    ratio = max(ratios)
+    last = window[-1]
+    if not last * ratio / (1.0 - ratio) <= STEADY_DECLINE_REMAINING * flow_scale:
+        return None
+    if not _towards_zero(window):
+        return None
+    falling = None if energy_met else _falling(energies)
+    if falling is not None and not (_towards_zero(falling) and falling[-1] > energy_tol):
+        # Towards a floor, a residual that stalls above its tolerance; or the largest residual
+        # already within its own link's tolerance while another link's is not, of which its
+        # window says nothing (an estimate of it would be 1 below its own tolerance).
+        falling = None
+    energy_ratios = [b / a for a, b in itertools.pairwise(falling or ())]
+    energy_further = _further(falling[-1], energy_tol, energy_ratios) if falling else None
+    if not (last > stop or energy_further is not None):
+        return None  # within its stop, and the residual not falling at a steady rate
+    estimates = [_further(last, stop, ratios)] if last > stop else []
+    if not energy_met:  # the energy residual's estimate is needed too
+        estimates.append(energy_further)
+    known = [e for e in estimates if e is not None]
+    return SteadyDecline(
+        limit=limit,
+        changes=tuple(window),
+        ratio=ratio,
+        stop=stop,
+        further=max(known) if len(known) == len(estimates) else None,
+        energies=tuple(falling) if falling else None,
+        energy_ratio=max(energy_ratios) if falling else None,
+        energy_tol=energy_tol if falling else None,
+    )
+
+
+def _falling(values: Sequence[float]) -> list[float] | None:
+    """The last STEADY_DECLINE_ITERATIONS + 1 of ``values`` where they are that many, every one
+    finite and above 0, and each below the one before (``steady_decline``); None elsewhere."""
+    window = [float(v) for v in values][-(STEADY_DECLINE_ITERATIONS + 1) :]
+    if len(window) < STEADY_DECLINE_ITERATIONS + 1 or not all(
+        math.isfinite(v) and v > 0.0 for v in window
+    ):
+        return None
+    if not max(b / a for a, b in itertools.pairwise(window)) < 1.0:
+        return None  # not a fall in each iteration
+    return window
+
+
+def _towards_zero(window: Sequence[float]) -> bool:
+    """Whether a falling window points to zero rather than to a floor (STEADY_DECLINE_FLOOR)."""
+    first, middle, last = window[0], window[STEADY_DECLINE_ITERATIONS // 2], window[-1]
+    curvature = first - 2.0 * middle + last
+    if not curvature > 0.0:
+        return True  # the middle value at or above the mean of the other two: no floor
+    return (first * last - middle * middle) / curvature <= STEADY_DECLINE_FLOOR * last
+
+
+def _further(last: float, target: float, ratios: Sequence[float]) -> int | None:
+    """The iterations a value falling from ``last`` at the largest of ``ratios`` per iteration
+    would need to reach ``target``, ⌈ln(target / last) / ln r⌉ and at least 1, where the rate is
+    steady (STEADY_DECLINE_SPREAD); None elsewhere (``SteadyDecline.further``)."""
+    ratio = max(ratios)
+    if not min(ratios) >= ratio**STEADY_DECLINE_SPREAD:
+        return None
+    return max(1, math.ceil((math.log(target) - math.log(last)) / math.log(ratio)))
 
 
 DIVERGED = "the iteration diverged (non-finite head loss)"
@@ -645,6 +945,15 @@ class GgaResult:
     """EGL per node at the last finite iterate within CHECK_ITERATIONS (None if none)."""
     check_flows: FloatArray | None = None
     """Flow per link at that iterate."""
+
+    still_converging: SteadyDecline | None = None
+    """Where the iteration stopped at its iteration limit while still converging steadily
+    (``steady_decline``; proposal loose-ends.md §3 CS-3): the decline that shows it; None
+    otherwise, and wherever it stopped for another reason. It changes only words: the outer
+    loop's message where it ends on this solve, at a state the status rules keep returning to or
+    with no active control to take out of its active state, unless that message also says that
+    no steady state exists or that controls are over-controlled (``status.run_outer_loop``,
+    ``status._converging``)."""
 
     @property
     def floating_nodes(self) -> list[int]:
@@ -1353,6 +1662,12 @@ def _solve_gga(
     q_prev: FloatArray | None = None
     known = np.zeros(n)
     dq_max = np.inf
+    recent: deque[float] = deque(maxlen=STEADY_DECLINE_ITERATIONS + 1)
+    """The largest flow change of the last iterations, for ``steady_decline`` (words only)."""
+    recent_energy: deque[float] = deque(maxlen=STEADY_DECLINE_ITERATIONS + 1)
+    """The largest energy residual of the same iterates, one for each change in ``recent``: the
+    iterate that change leads to (words only)."""
+    still: SteadyDecline | None = None
     iterations = 0
     converged = False
     message = ""
@@ -1439,6 +1754,7 @@ def _solve_gga(
         q_all = full_flows(q, q_sp)
         if q_prev is not None:
             dq_max = float(np.max(np.abs(q_all - q_prev)))
+            recent.append(dq_max)
         q_prev = q_all
         link_offsets, known = known_heads(q_all)
         h0 = known[e] - known[s]
@@ -1491,9 +1807,12 @@ def _solve_gga(
             )
         )
         max_e = float(np.max(np.abs(energy_all), initial=0.0))
+        if it > 0:
+            recent_energy.append(max_e)  # this iterate's, as ``recent``'s last change above
+        flow_stop = tolerance * q_scale + CONTINUITY_ATOL  # the largest flow change allowed
         if (
             it > 0
-            and dq_max <= tolerance * q_scale + CONTINUITY_ATOL
+            and dq_max <= flow_stop
             and max(max_c, max_component) <= continuity_tol
             and bool(np.all(np.abs(energy_all) <= energy_tol))
         ):
@@ -1505,6 +1824,16 @@ def _solve_gga(
                 f"not converged after {max_iterations} iterations (largest flow change "
                 f"{dq_max:.3g} m³/s, continuity residual {max_c:.3g} m³/s, energy residual "
                 f"{max_e:.3g} m)"
+            )
+            largest_e = int(np.argmax(np.abs(energy_all))) if energy_all.size else None
+            still = steady_decline(
+                recent,
+                q_scale,
+                max_iterations,
+                flow_stop,
+                energies=recent_energy,
+                energy_met=bool(np.all(np.abs(energy_all) <= energy_tol)),  # the stop test's
+                energy_tol=float(energy_tol[largest_e]) if largest_e is not None else ENERGY_TOL,
             )
             break
         extra = np.zeros(nl)
@@ -1583,4 +1912,5 @@ def _solve_gga(
         lost_weights=singular,
         check_heads=check_heads,
         check_flows=check_flows,
+        still_converging=still,
     )

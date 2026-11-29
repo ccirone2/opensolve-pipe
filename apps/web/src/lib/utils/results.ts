@@ -1028,9 +1028,13 @@ export interface PumpStatusParts {
 
 /**
  * A pump's solved status, as its pill and the words after it (docs/proposals/pumps-nits.md item 2).
- * 'no_flow' covers two cases the API tells apart in its PUMP_FLOW_REVERSAL flag (details headRise
- * and shutoffHead): the system head across the pump exceeds its shutoff head, or its discharge is
- * closed off (e.g. behind a closed check valve) and it runs dead-headed at its shutoff head.
+ * 'no_flow' covers cases the API tells apart in its PUMP_FLOW_REVERSAL flag: a side closed off
+ * (details.closedOff 'suction' or 'discharge', e.g. behind a closed foot valve or check valve), so
+ * the pump runs dead-headed at its shutoff head, or both sides ('both'; such a pump has no result,
+ * so only a reader passing one sees it); or the system head across the pump exceeds its shutoff
+ * head (headRise above shutoffHead), with details.peakHead where the curve's peak (its highest
+ * point, above its shutoff head) is not exceeded (loose ends CS-1, CS-2). From an API without
+ * closedOff, a head rise not above the shutoff head is a dead-head on a side it does not name.
  * Without that flag the words stay neutral.
  */
 export function pumpStatusParts(result: PumpResult, flags: readonly Flag[] = []): PumpStatusParts {
@@ -1041,16 +1045,26 @@ export function pumpStatusParts(result: PumpResult, flags: readonly Flag[] = [])
 	if (result.status !== 'no_flow') {
 		return { state: 'unknown', word: humanize(result.status), detail: '' };
 	}
+	return { state: 'no_flow', word: 'No flow', detail: noFlowDetail(flags) };
+}
+
+/** What qualifies a pump held at no flow, from its PUMP_FLOW_REVERSAL flag (pumpStatusParts). */
+function noFlowDetail(flags: readonly Flag[]): string {
 	const reversal = flags.find((f) => f.code === 'PUMP_FLOW_REVERSAL');
+	const closedOff = reversal?.details.closedOff;
+	if (closedOff === 'both') return '(both sides closed off)';
+	if (closedOff === 'suction' || closedOff === 'discharge') {
+		return `(${closedOff} closed off: dead-headed at shutoff head)`;
+	}
 	const rise = reversal?.details.headRise;
 	const shutoff = reversal?.details.shutoffHead;
-	const detail =
-		typeof rise === 'number' && typeof shutoff === 'number'
-			? rise > shutoff
-				? '(system head above shutoff)'
-				: '(discharge closed off: dead-headed at shutoff head)'
-			: '(held at zero by its check)';
-	return { state: 'no_flow', word: 'No flow', detail };
+	if (closedOff !== undefined || typeof rise !== 'number' || typeof shutoff !== 'number') {
+		return '(held at zero by its check)';
+	}
+	if (rise <= shutoff) return '(a side closed off: dead-headed at shutoff head)';
+	return typeof reversal?.details.peakHead === 'number'
+		? "(system head above shutoff, not above the curve's peak)"
+		: '(system head above shutoff)';
 }
 
 /**

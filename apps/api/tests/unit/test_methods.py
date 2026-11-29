@@ -368,7 +368,9 @@ def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
     where every element across the cut passes no flow is now a vertical (SC-3), and the group
     system curve gains its limit points (SC-4), which changes those points and nothing else, so
     it is method 1.6.3, after 1.6.2, with one changelog entry holding an item for each and one
-    saying what is unchanged. The 1.6.2 entry keeps its words: this one supersedes them."""
+    saying what is unchanged. The 1.6.2 entry keeps its words: this one supersedes them. The
+    same entry holds loose ends A2's three items (loose-ends.md §3: CS-1, CS-2 and CS-3), which
+    change words and flag details only, so they join 1.6.3 rather than taking a version."""
     assert METHOD_VERSION == "1.6.3"
     assert [e["version"] for e in METHOD_CHANGELOG] == [
         "1.0.0",
@@ -384,7 +386,7 @@ def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
     ]
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-11-28"
-    vertical, limits, unchanged = entry["changes"]
+    vertical, limits, unchanged, closed_off, peak, converging = entry["changes"]
     assert vertical.startswith("A system curve's point at its flow limit, where every element")
     assert "openHeadBound 'lower'" in vertical
     assert "on a pump group's system curve, whose system duty check then agrees" in vertical
@@ -393,6 +395,25 @@ def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
     assert "This supersedes 1.6.2's 'the group system curve gets no limit points'." in limits
     [previous] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.2"]
     assert any("the group system curve gets no limit points" in c for c in previous["changes"])
-    assert unchanged.startswith("Apart from these points, every point of every system curve")
+    assert unchanged.startswith(
+        "Apart from these points and the words and flag details below, every point of every "
+        "system curve"
+    )
     assert "every flow, head, pressure, status and flag of a solve, is unchanged" in unchanged
     assert unchanged.endswith("(corpus comparison).")
+    # Loose ends A2 (loose-ends.md §3): words and flag details only, every value as before.
+    assert closed_off.startswith("PUMP_FLOW_REVERSAL's details say which side of a pump")
+    assert "'suction' or 'discharge'" in closed_off
+    assert "'both'" in closed_off
+    assert closed_off.endswith("Messages are unchanged.")
+    assert peak.startswith("A pump held at no flow where the system head across it exceeds")
+    assert "is no longer said to have its flow reverse" in peak
+    assert "(peakHead, s² × the highest point's head, and peakFlow, s × its flow)" in peak
+    assert peak.endswith("Words and details only: the status and every value are as before.")
+    assert converging.startswith(
+        "A solve that did not converge because an inner solve stopped at Maximum iterations"
+    )
+    assert "keep returning to this state" in converging  # what it said before
+    assert "its largest energy residual, still above its tolerance" in converging
+    assert "Words only: every iteration and value is as before" in converging
+    assert converging.endswith("at Maximum iterations 25 and at Tolerance 1e-5).")

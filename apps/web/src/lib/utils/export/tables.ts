@@ -50,7 +50,7 @@ import {
 } from '../design-checks';
 import { DIRECTION_NAMES, flowDirection } from '../assigned-flow';
 import { pumpChartData } from '../pump-chart';
-import { systemCurvePoints } from '../system-curve-line';
+import { groupSystemCurvePoints, systemCurvePoints } from '../system-curve-line';
 import {
 	ARRANGEMENT_WORDS,
 	dutyCheckState,
@@ -973,6 +973,7 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 			q('Rise', 'head'),
 			bool('Converged'),
 			bool('At the duty flow'),
+			bool('At a flow limit'),
 			text('Reason code'),
 			text('Reason'),
 			text('Message (as reported, SI)'),
@@ -985,14 +986,19 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 			text('Assigned-flow node ids')
 		],
 		cases,
-		(c) => readyGroups(c).reduce((n, g) => n + (g.system?.systemPoints.length ?? 0), 0),
+		(c) =>
+			readyGroups(c).reduce(
+				(n, g) => n + (g.system ? groupSystemCurvePoints(g.system).length : 0),
+				0
+			),
 		function* (c) {
 			for (const g of readyGroups(c)) {
 				const Y = g.system;
 				if (!Y) continue;
-				// The card's own rows (in flow order), as the System curves sheet reads the chart's.
+				// The card's own rows (in flow order), as the System curves sheet reads the chart's: its
+				// points and its limit points (loose-ends.md SC-4), a limit point marked At a flow limit.
 				const notes = groupSystemRows(Y, u.prefs, { project: c.names, solved: c.structure });
-				const points = [...Y.systemPoints].sort((a, b) => a.flow - b.flow);
+				const points = groupSystemCurvePoints(Y);
 				for (const [i, p] of points.entries()) {
 					yield [
 						g.id,
@@ -1003,6 +1009,7 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 						u.value(p.head, 'head'),
 						p.converged,
 						p.isDuty,
+						p.atLimit,
 						p.reason,
 						notes[i]?.note || null,
 						p.message || null,

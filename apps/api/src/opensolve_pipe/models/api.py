@@ -208,7 +208,15 @@ _REASON_DESCRIPTION = (
     "componentIds[0] sits at its switch (an FCV passing exactly its setpoint, a PRV with its "
     "outlet or a PSV with its inlet at its setting) and could also hold the flow throttled, "
     "with any head across the pump on openHeadBound's side of openHead, and nothing fixes the "
-    "pressure between it and the pump. not_converged: the solve did not converge, and the outer "
+    "pressure between it and the pump (the message says the valve 'could also hold it "
+    "throttled'); or, at the flow limit, every element across the cut passes no flow (check "
+    "valves, and FCVs, PRVs, PSVs, relief valves or pumps against the flow), and componentIds, "
+    "those of them open at zero flow or, a PRV or PSV, at its setting, could also be closed, with "
+    "any head across the pump at or above openHead, the head as they are (openHeadBound "
+    "'lower'), nothing fixing the pressure between them and the pump and nothing that moves with "
+    "it changing its status at any higher head (the message says 'is undetermined: at this flow, "
+    "the flow limit, ' and that they pass no flow). not_converged: "
+    "the solve did not converge, and the outer "
     "loop's own words follow 'not converged: ' in message; componentIds are what /solve reports "
     "for that solve as convergence.oscillatingComponents: the controls and branches the outer "
     "loop names as oscillating, still changing or over-controlled, maybe none. Other elements "
@@ -274,7 +282,9 @@ class SystemCurvePoint(OutputModel):
     open_head: float | None = Field(
         description=(
             "m. valve_at_switch: the head across the pump with the valve fully open, the bound "
-            "of the heads the throttled valve could hold; null otherwise"
+            "of the heads the throttled valve could hold (at the flow limit with every element "
+            "across the cut passing no flow: with them open at zero flow or at their settings, "
+            "the bound of the heads they could hold closed); null otherwise"
         )
     )
     open_head_bound: Literal["lower", "upper"] | None = Field(
@@ -316,8 +326,11 @@ class SystemCurveResponse(OutputModel):
             "and is no requested flow (to within the status rules' and the solver's tolerances, "
             "where a point of points already stands for it); a floor equal to the limit to within "
             "those tolerances is one point, at the limit's flow. There an FCV across the cut "
-            "often sits at its switch (valve_at_switch): the curve is vertical at that flow, from "
-            "openHead. Each is a bound from one cut, not always reached: where the cut is not "
+            "often sits at its switch, or every element across it passes no flow "
+            "(valve_at_switch): the curve is vertical at that flow, from openHead (a point of "
+            "points at the limit says the same), unless a lower head may hold there too, where "
+            "the point keeps the head solved. Each is a bound from one cut, not always reached: "
+            "where the cut is not "
             "the least, no steady state carries that flow either, and the point has no head and "
             "says why. Each is solved alone after points, from the network's initial state (no "
             "warm start), so points are what they are without it; empty otherwise. Not counted "

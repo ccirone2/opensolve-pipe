@@ -50,7 +50,6 @@ import type {
 	Project,
 	PumpGroupCurvePoint,
 	PumpGroupCurveResponse,
-	PumpGroupSystemPoint,
 	PumpResult,
 	StationPort,
 	UnitPreferences
@@ -87,6 +86,7 @@ import {
 } from './results';
 import {
 	boundWords,
+	groupSystemCurvePoints,
 	pointRay,
 	systemLine,
 	verticalCell,
@@ -172,7 +172,7 @@ export const OTHER_CURVES_LABEL = "Other cases' group curves (slate; dashed beyo
  * group system curve are drawn.
  */
 export const DUTY_CLAIM_RULE =
-	"A ring is called a point of the group system curve shown only when its case, as solved, is the same as this one outside the station, its station flow is above zero, the curve has a rise at the computed flows on both sides of it or is vertical at its flow with its rise in the range that holds there, and this case's own duty is on the curve. Its duty is then a steady state of the same rest of the network, so it lies on the curve wherever the rest has one state at its flow; the curve is drawn through sampled points, each the state the system curve's starts find.";
+	"A ring is called a point of the group system curve shown only when its case, as solved, is the same as this one outside the station, its station flow is above zero, the curve has a rise at the computed flows on both sides of it (the foot of a vertical part counting as one) or is vertical at its flow with its rise in the range that holds there, and this case's own duty is on the curve. Its duty is then a steady state of the same rest of the network, so it lies on the curve wherever the rest has one state at its flow; the curve is drawn through sampled points, each the state the system curve's starts find.";
 
 /**
  * The station and its duty the card shows: the group curve's ready response, else the group
@@ -464,9 +464,10 @@ export function groupChartData(
 		}
 	}
 	const duty = response?.duty ?? system?.duty ?? null;
-	// Its vertical parts as the line's feet and rays (open-defects-2.md C1).
+	// Its vertical parts as the line's feet and rays (open-defects-2.md C1), its limit points merged
+	// with its points in flow order, as the pump chart's (loose-ends.md SC-4).
 	const drawnSystem = system?.systemPoints.length
-		? systemLine(system.systemPoints, flowUnit, headUnit)
+		? systemLine(groupSystemCurvePoints(system), flowUnit, headUnit)
 		: null;
 	const groupSystemLine = drawnSystem?.line ?? null;
 	const systemDrawn = !!groupSystemLine?.some((p) => p.y !== null);
@@ -2330,13 +2331,16 @@ export interface GroupSystemRow {
 	note: string;
 	/** The API's sentence, when `note` is told in the browser. */
 	detail?: string;
+	/** A limit point (loose-ends.md SC-4): solved after the others, where a flow limit lies. */
+	atLimit?: true;
 }
 
 /**
  * Every sample of the group system curve, in flow order, with its rise or why it has none: the
- * pump chart's system-curve rows (system-curve-text.ts), in the station's words. `names` tells a
- * reason with element names (the labels project) and each element's rule from the project as
- * solved; without it, a point keeps the API's sentence.
+ * pump chart's system-curve rows (system-curve-text.ts), in the station's words. Its limit points
+ * are rows too, merged in flow order and marked, as the pump chart's (loose-ends.md SC-4). `names`
+ * tells a reason with element names (the labels project) and each element's rule from the project
+ * as solved; without it, a point keeps the API's sentence.
  */
 export function groupSystemRows(
 	response: PumpGroupCurveResponse,
@@ -2346,30 +2350,29 @@ export function groupSystemRows(
 	const flowUnit = displayUnit('flow', prefs);
 	const headUnit = displayUnit('head', prefs);
 	const fmt = (v: number) => formatNumber(v, 4);
-	return [...response.systemPoints]
-		.sort((a, b) => a.flow - b.flow)
-		.map((p: PumpGroupSystemPoint) => {
-			const why =
+	return groupSystemCurvePoints(response).map((p) => {
+		const why =
+			p.head !== null
+				? { text: '' }
+				: names
+					? systemPointNote(p, { ...names, units: prefs, subject: 'station' })
+					: { text: p.message };
+		// A vertical part's point: the range that holds there (open-defects-2.md C1).
+		const ray = pointRay(p);
+		return {
+			flow: fmt(fromSI(p.flow, flowUnit)),
+			rise:
 				p.head !== null
-					? { text: '' }
-					: names
-						? systemPointNote(p, { ...names, units: prefs, subject: 'station' })
-						: { text: p.message };
-			// A vertical part's point: the range that holds there (open-defects-2.md C1).
-			const ray = pointRay(p);
-			return {
-				flow: fmt(fromSI(p.flow, flowUnit)),
-				rise:
-					p.head !== null
-						? fmt(fromSI(p.head, headUnit))
-						: ray
-							? verticalCell(fromSI(ray.from, headUnit), ray.bound)
-							: '—',
-				duty: p.isDuty,
-				note: why.text,
-				...(why.detail ? { detail: why.detail } : {})
-			};
-		});
+					? fmt(fromSI(p.head, headUnit))
+					: ray
+						? verticalCell(fromSI(ray.from, headUnit), ray.bound)
+						: '—',
+			duty: p.isDuty,
+			note: why.text,
+			...(why.detail ? { detail: why.detail } : {}),
+			...(p.atLimit ? { atLimit: true as const } : {})
+		};
+	});
 }
 
 /** The group system curve's duty check in a few words, for the data table's Group duty line. */
@@ -2487,7 +2490,7 @@ export function groupMethods(state: GroupCurveState | undefined): MethodsSection
 	return state?.status === 'ready' ? state.response.methods : null;
 }
 
-/** "Pump group (calculation methods 1.6.2)": the heading the card and the export give a response's methods. */
+/** "Pump group (calculation methods 1.6.3)": the heading the card and the export give a response's methods. */
 export function groupMethodsHeading(r: PumpGroupCurveResponse): string {
 	return `${r.methods.title} (calculation methods ${r.methodVersion})`;
 }

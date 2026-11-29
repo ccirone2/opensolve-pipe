@@ -199,7 +199,11 @@ class PumpControlResult(OutputModel):
 
 class PumpResult(OutputModel):
     status: Literal["running", "off", "no_flow"] = Field(
-        description="no_flow: running but the system head exceeds the shutoff head"
+        description=(
+            "no_flow: on, but held at no flow, because the head across it exceeds its shutoff "
+            "head or because a side is closed off and it runs dead-headed (PUMP_FLOW_REVERSAL's "
+            "details say which)"
+        )
     )
     speed: float = Field(
         description=(

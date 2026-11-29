@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { systemCurvePoint, systemCurveResponse } from '$lib/testing/results';
 import {
+	groupSystemCurvePoints,
 	pointRay,
 	systemCurvePoints,
 	systemLine,
@@ -224,5 +225,59 @@ describe('a system curve’s limit points (open-defects-2.md C3)', () => {
 		const merged = systemCurvePoints(old as typeof curve);
 		expect(merged).toEqual(curve.points.map((p) => ({ ...p, atLimit: false })));
 		expect(systemCurvePoints({ ...curve, limitPoints: [] })).toEqual(merged);
+	});
+});
+
+// docs/proposals/loose-ends.md §2 SC-4: the group system curve's limit points, as /system-curve's
+// (the same SystemCurvePoint and field name), merged with its points as the pump chart merges its
+// own. Synthetic shapes, the API's PumpGroupSystemPoint and SystemCurvePoint; the recorded
+// fcv-outside answer is drawn in pump-group-system.test.ts.
+describe('a group system curve’s limit points (loose-ends.md SC-4)', () => {
+	const grid = (flow: number, head: number | null, isDuty = false) => {
+		const { npshAvailable: _, ...p } = systemCurvePoint({
+			flow,
+			head,
+			converged: head !== null
+		});
+		void _;
+		return { ...p, isDuty };
+	};
+	const systemPoints = [grid(0, 10), grid(0.01, 12, true), grid(0.02, 15), grid(0.03, null)];
+
+	it('merges them into the points in flow order, each marked, as a point of the group curve', () => {
+		const limit = systemCurvePoint({
+			flow: 0.025,
+			reason: 'valve_at_switch',
+			openHead: 17,
+			openHeadBound: 'lower',
+			componentIds: ['FC'],
+			message: 'made-up: FC at its switch'
+		});
+		const merged = groupSystemCurvePoints({ systemPoints, limitPoints: [limit] });
+		expect(merged.map((p) => [p.flow, p.atLimit, p.isDuty])).toEqual([
+			[0, false, false],
+			[0.01, false, true],
+			[0.02, false, false],
+			[0.025, true, false],
+			[0.03, false, false]
+		]);
+		// A limit point is never the duty's (the API leaves out one there), and the group curve has
+		// no NPSHa: the point is the group system curve's shape, every field of the API's kept.
+		const { npshAvailable: _, ...rest } = limit;
+		void _;
+		expect(merged[3]).toEqual({ ...rest, isDuty: false, atLimit: true });
+		expect(merged[3]).not.toHaveProperty('npshAvailable');
+		expect(merged[1]).toEqual({ ...systemPoints[1]!, atLimit: false });
+		// The line takes its foot and ray like any other point's.
+		const drawn = systemLine(merged, 'L/s', 'm');
+		expect(drawn.rays).toEqual([{ x: 25, from: 17, bound: 'lower' }]);
+		expect(drawn.line.map((p) => p.x)).toEqual([0, 10, 20, 25, 30]);
+		expect(drawn.missing).toBe(2);
+	});
+
+	it('takes a response without limitPoints (an API deployed before 1.6.3) as having none', () => {
+		const merged = groupSystemCurvePoints({ systemPoints: [...systemPoints].reverse() });
+		expect(merged).toEqual(systemPoints.map((p) => ({ ...p, atLimit: false })));
+		expect(groupSystemCurvePoints({ systemPoints, limitPoints: [] })).toEqual(merged);
 	});
 });

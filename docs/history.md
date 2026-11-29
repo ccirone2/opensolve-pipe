@@ -164,6 +164,55 @@ Session 18 (2026-11-27), web:
 
     It also found that `main`'s ruleset requires no status check, which `workflow.md` §4 now says (for the owner).
 
+Session 19 (2026-11-28), loose ends:
+- the loose-ends inventory (branch `claude/kind-wozniak-oui7h9`; docs only, tier 1; `METHOD_VERSION` unchanged, 1.6.2; the owner's request of 2026-11-28, "Let's focus on loose ends before we start another major feature. Let's take a structured approach"). `docs/proposals/loose-ends.md` holds all 41 loose ends found on `main` at `da43e96`, each run there with a scratch script or a component test, explained with an example, the options and a recommendation. Six investigators each took a group, one swept every record for the rest, and the key reproductions were run a second time. Nothing is built yet: the owner chooses from its plan (§1).
+  - **The owner's answers** (2026-11-28, `loose-ends.md` §9): A1 to build; the recommendations taken for the decisions; the wye left for future work; the photo resolved; the export works; Safari not testable yet; the record corrections of §7 made (roadmap, `library-facts.md`, `open-defects-2.md`, `pump-groups.md`). The session ran the deploy checks: item 5 (the site) passes; item 3 fails on Cloud Run, two networks counted in one rate-limit bucket, so every user shares one; item 4 and the cause need the owner's project. A 999-component link for the owner's phone test was made and checked on the live site; the owner found no noticeable delay on an Android phone in Chrome, on the base case or in a scenario case (OW-7, closing WEB-3).
+- loose ends A1, the charts' system curves meet the solve (branch `claude/kind-wozniak-oui7h9`; API and web; `METHOD_VERSION` 1.6.2 → 1.6.3; tier 3; `loose-ends.md` §2 SC-3, SC-4 and the as-built record; D10, D21).
+  - **SC-3.** At the flow limit, every element across the cut may pass no flow: a check valve or FCV open at zero flow, or a PRV or PSV at its setting. The point is then the vertical from the head solved ('lower'), where:
+    - closing those elements leaves nothing fixing the pressure;
+    - nothing that moves changes its status;
+    - no lower head may hold too. That last condition is a directional test on the trial's anchored parts, with the case's own duty as a backstop.
+
+    Before, a pump feeding a fixed demand beside a check-valved standby had its operating point 39.8 m above its curve's end.
+  - **SC-4.** The group system curve gets its limit points, merged by the group chart, its data table, the workbook (an `At a flow limit` column) and the ring claims.
+  - **Proof:**
+    - the `/solve` corpus is identical apart from one methods sentence, and the fuzz profiles are identical;
+    - 8 `/system-curve` limit points and 3 one-member group duty points change, every one by the rule;
+    - `pump_group_check` shows 0 violations;
+    - the reference suite passes, 3,086 tests, with 34 new by writers who did not read `services/`;
+    - API pytest, Vitest and the pump end-to-end files pass.
+  - **The review, four skeptic rounds**, each finding taken in:
+    - a PRV or PSV active at its setting was missed;
+    - a range that a PRV feeding the closed-off part bounds is now refused;
+    - points where heads below also hold keep their one head (a floor equal to the limit, a second zero-flow element on the pump's other side, a pocket);
+    - the heads-below test was made directional, so that double checks and standby pumps with their checks stay vertical;
+    - it decides from anchored parts, not from the inner solve's order-dependent check.
+
+    The left-out cases are in the roadmap.
+  - **Found on the way,** older than this change: `/solve` can report a pump `no_flow` on a tee's zero-flow branch leg that its rule would reopen (roadmap §2).
+- loose ends A2, messages that point the wrong way (branch `claude/kind-wozniak-oui7h9`; API and web; `METHOD_VERSION` unchanged, 1.6.3, words and details only, in 1.6.3's changelog entry; tier 3; `loose-ends.md` §3 CS-1, CS-2, CS-3 and the as-built record; D9, D10, D11).
+  - **CS-1.** `PUMP_FLOW_REVERSAL` names the closed side in `closedOff` (suction, discharge or both), and the web's flag sentence and pump status say which side is closed off.
+  - **CS-2.** EPANET 2.2's status rule stays (the owner's answer, §9 B2). Where the head across a pump held at no flow lies above its shutoff head but not above its curve's highest point, the flag says so, with `peakHead` and `peakFlow`, and no longer says that flow would reverse.
+  - **CS-3.** An inner solve stopped at Maximum iterations while still converging steadily (`gga.steady_decline`: four tests on the last 11 iterates, the energy residual's own fall counted where the flow change is within its stop) says so, with its declines, an estimate where each quantity falls at a steady rate, and the advice to raise Maximum iterations. Before, the message said that the updates keep returning to this state. CS-3's network at 100 iterations: about 240 further, and it converges at 340.
+  - **Proof:**
+    - the `/solve` corpus differs from `f09b252` only by CS-1's `closedOff` at the projects' own settings, and by CS-1 and CS-3's words at Maximum iterations 25 and at Tolerance 1e-5 (with Maximum iterations 15), every CS-3 string checked word for word;
+    - the system curve and group system curve dumps differ only in fuzz_2197's 15 not-converged points' words; the three fuzz profiles are identical;
+    - CS-1: 0 violations over 3,000 random networks; CS-2: 1,329 networks with values identical, 800 random curves with 0 problems;
+    - the reference suite passes, 3,107 tests, with 21 new by a writer who did not read `services/`;
+    - API pytest, Vitest and the pump end-to-end files pass.
+  - **The review, eight rounds**, each finding taken in:
+    - the tester's slow spools, which the first rule left out;
+    - the raise advice beside "no steady state", and a raise withheld where more iterations converged;
+    - the energy residual, which decides when a solve stops at a loose Tolerance;
+    - the largest residual within its own link's tolerance while another link fails, and the ratio's bound taken from the float quotient;
+    - a last value and its tolerance printed alike at three digits, now printed apart, and a false docstring claim;
+    - a printed value whose 4th digit of 5 reads as rounding the other way from the message's first part, now printed with more digits;
+    - a print with placeholder zeros counted as figures (12250), which no solve reaches, now counted without them;
+    - a docstring sentence false for subnormal doubles, which no tolerance reaches, and a test case that could not tell the shortest exact print from a four-digit one.
+
+    The left-out cases are in the roadmap.
+  - **Found on the way,** older than this change: a drooping curve just below its shutoff head ends not converged (roadmap §2).
+
 The branch's own lines, brought in by Session 13 (2026-11-03, written on the branch as its Session 10), three items (per-edit speed on large networks, loss laws that are not finite, export's LibreOffice checks), built on `7fcbdb8` (branch `claude/kind-wozniak-oui7h9`; `METHOD_VERSION` 1.6.1, for TSD §12 item 19's refusals):
 - **per-edit speed on large networks** (web; TSD §12 item 20, §4.7, SDD §3.1.4): an edit no longer re-copies, re-writes, re-checks the schema of or re-formats the whole project; a linear pass remains (about 7–10 ms per edit in Node on a 999-component network, 1.1–1.7 ms at 99 components, measured in the review of 2026-11-17). The draft is a plain-data copy (`utils/sharing.ts` `copyData`), what the edit left equal is put back as the stored, frozen objects (`shareUnchanged`), the canonical JSON of frozen parts is kept (`utils/json.ts`), the schema is checked only for the elements that changed (`validate.ts` `schemaValid`, the same answer as the whole check), the graph lookups are indexed once per stored project (`graph.ts`), a strip builds only its element's result rows (`rowsForElement`), and the link is encoded in tasks of about 8 ms (`encodeProjectSteps`, exactly `encodeProject`'s bytes, D3). On a network near the schema's limit (its exact size not recorded; TSD §12 item 20), with five edits measured 7 times each in Chromium against `7fcbdb8` by a harness that was not committed: on desktop the median edit's long tasks went from 140–405 ms to none (single edits still sometimes one of about 50–90 ms); under 4× throttling the medians went from 0.7–2.5 s to 68–229 ms, single phone runs reaching 329–405 ms. An edit in a scenario case is still over the desktop target (its edit code alone 447 → 135 ms in Node); no real phone, Firefox or Safari was measured;
 - **a loss law that is not a finite number** (API and web; D7, D9, D18, D20, D22, TSD §12 item 19): a diverged solve's `NOT_CONVERGED` message names every element whose own law gave a value that is not a finite number, with the flow and its loss coefficient, and the flag's details carry `nonFiniteLawAt`, `nonFiniteLawFlow` and `nonFiniteLawCoefficient`; the convergence card lists and links them (a connection by its piping). A loss coefficient above half the largest double (`SLOPE_COEFFICIENT_MAX`), where the law's slope 2c\|Q\| cannot be a finite number, is refused as a topology issue for valves, fittings on project library entries and a connection's fittings' sum, equipment, and orifice plates (rule `slope`), told in words in the web, wherever the element is: one whose law the solve never evaluates (for example a valve isolated, locked closed or failed closed, or an element in a section that closed valves close off), which converged on `7fcbdb8`, is now a 422 too, so the methods are 1.6.1, with a changelog entry (GOALS §4.3); a plate is tested on its K at the upper bound of its discharge coefficient, so one refused has K past the bound at every flow but zero, up to rounding (the first version took the lower bound, which refused plates with a moved C that converged on `7fcbdb8`; fixed the same day; rule (d)'s older `coefficient` test, at the lower bound since 1.4.0, can still refuse such a plate: recorded in TSD §4.10 and the roadmap);

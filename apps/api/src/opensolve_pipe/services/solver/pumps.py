@@ -100,6 +100,17 @@ class CurveValue:
     """True if the flow at rated speed lies outside this curve's points."""
 
 
+@dataclass(frozen=True)
+class CurvePeak:
+    """A head curve's highest point at speed s, above its shutoff head
+    (``PumpCurveModel.highest_point``)."""
+
+    head: float
+    """s² H₀,max: the highest head of the curve's points at speed s, m."""
+    flow: float
+    """s x_peak: the flow of the first point with that head, at speed s, m³/s."""
+
+
 def _flows(x_min: float, x_max: float, speed: float, count: int) -> list[float]:
     """``count`` evenly spaced flows from x_min × s to x_max × s, m³/s."""
     return [float(q) for q in np.linspace(x_min * speed, x_max * speed, count)]
@@ -145,6 +156,46 @@ class PumpCurveModel:
     def shutoff_head(self, speed: float) -> float:
         """s² H₀(0): the head at zero flow (extrapolated if the curve starts above Q = 0)."""
         return self.head(0.0, speed)[0]
+
+    def highest_point(self, speed: float) -> CurvePeak | None:
+        """The head curve's highest point at speed s, (s² H₀,max, s x_peak): the highest head of
+        the curve's points and the flow of the first point with it, by the affinity laws
+        ``head`` uses, where it lies above the shutoff head s² H₀(0); None where it does not
+        (the curve is highest at zero flow). Whatever the curve does after that point: it may
+        fall to its last point (a drooping curve), rise again, or stay level (loose ends CS-2).
+
+        s² H₀,max is the highest head of the curve over 0 <= Q <= s x_last as ``head``
+        evaluates it, so the peak is the curve's own. Between two consecutive points the PCHIP
+        lies between their heads: SciPy's derivatives at the points (Fritsch & Butland's
+        weighted harmonic mean inside, the one-sided three-point formula limited to 3 × the
+        secant at the ends; 0 where the secants differ in sign or one is 0) have the sign of
+        each adjacent secant, or are 0, and at most 3 times its size, which lies inside Fritsch
+        & Carlson's (1980) region where a cubic Hermite piece is monotone; a piece between
+        equal heads is flat. Below the first point, when it lies above zero flow, the head
+        follows the start tangent, a line whose highest value on [0, x_first] is at an end:
+        H₀(0) or the first point's head. So over [0, x_last] only a point's head can be above
+        the shutoff head, and the highest such head is the curve's highest. Beyond the last
+        point the head follows the end tangent, which on a curve that rises to its last point
+        rises further; that is extrapolation outside the points' range (PUMP_OUTSIDE_CURVE),
+        not the curve's data, and is not taken."""
+        heads = [p.head for p in self.points.points]
+        top = max(heads)
+        peak = CurvePeak(
+            head=speed * speed * top, flow=self.points.points[heads.index(top)].flow * speed
+        )
+        return peak if peak.head > self.shutoff_head(speed) else None
+
+    def peak_not_exceeded(self, head: float, speed: float) -> CurvePeak | None:
+        """The curve's highest point at speed s (``highest_point``) where the head across a
+        pump held at no flow lies above its shutoff head but not above that point's head,
+        s² H₀(0) < head <= s² H₀,max (loose ends CS-2): a running point may exist there, where
+        the curve is above its shutoff head, which EPANET 2.2's status rule (against the
+        shutoff head; ``status.pump_status``) does not look for. None for any other head,
+        including one not above the shutoff head (a pump held at no flow by something else)."""
+        peak = self.highest_point(speed)
+        if peak is None or not self.shutoff_head(speed) < head <= peak.head:
+            return None
+        return peak
 
     def in_range(self, flow: float, speed: float) -> bool:
         return self.head_curve.contains(flow / speed)

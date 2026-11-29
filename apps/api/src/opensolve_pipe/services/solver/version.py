@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.2"
+METHOD_VERSION = "1.6.3"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -273,6 +273,87 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "step is unchanged, so such a solve still does not converge. Apart from these, "
             "flows, heads, pressures, statuses, traces, messages and system curves are "
             "unchanged (corpus comparison).",
+        ],
+    },
+    {
+        "version": "1.6.3",
+        "date": "2026-11-28",
+        "changes": [
+            "A system curve's point at its flow limit, where every element across the cut that "
+            "sets the limit passes nothing that way (check valves, and flow control, pressure "
+            "reducing, pressure sustaining or relief valves or pumps against the flow, so that "
+            "the assigned flows alone set the limit) and passes no flow, open at zero flow or a "
+            "pressure reducing or sustaining valve active at its setting, now has no head where "
+            "closing those of them that are open or at their settings leaves no reservoir or "
+            "reference node fixing the pressure between them and the pump, and nothing that "
+            "pressure moves (up on the discharge's side, down on the suction's) changes its "
+            "status. Closed, they hold any higher head, so every head across the pump at or above "
+            "the one solved holds at that flow, and the curve is vertical from it "
+            "(valve_at_switch, with that head as openHead, openHeadBound 'lower', the elements as "
+            "componentIds and no NPSHa; the message says 'at this flow, the flow limit, ' and "
+            "that they pass no flow, open at zero flow or at their settings). This holds at the "
+            "limit point and at an evenly spaced flow at the limit (to within the status rules' "
+            "and the solver's tolerances), a group's duty point at the limit included, on a "
+            "pump's system curve and on a pump group's system curve, whose system duty check "
+            "then agrees with a duty at that flow, on that vertical (one that still disagrees "
+            "says the duty is off the vertical part). On 1.6.2 such a point gave the head "
+            "solved, the lowest of those that hold, as its only head: a pump feeding an assigned "
+            "flow beside "
+            "a standby supply that a check valve keeps shut had its operating point 39.8 m above "
+            "the end of its system curve. Where something else fixes that pressure, where "
+            "something it moves would change its status (a PRV passing an assigned supply into "
+            "the discharge's side turns active at its setting, so that only a segment of heads "
+            "holds), where heads below the one solved may hold too (a part of the pump's side "
+            "that elements passing no flow, closed, would leave free to move the way that lowers "
+            "the head, as where the limit's floor is the same flow; or a pump group's duty at "
+            "that flow below it), or where the cut holds a "
+            "flow control valve passing its setpoint, the point is as before. The methods "
+            "summary says so.",
+            "A pump group's system curve also gives its limit points (limitPoints, in "
+            "/system-curve's point form), as each pump's system curve has since 1.6.2: one at "
+            "the station's flow limit and one at its floor, each where it lies inside the "
+            "curve's range and the window between them and is neither one of its evenly spaced "
+            "flows nor the duty's flow, solved alone after them from the network's initial "
+            "state. This supersedes 1.6.2's 'the group system curve gets no limit points'.",
+            "Apart from these points and the words and flag details below, every point of every "
+            "system curve and pump group system curve, and every flow, head, pressure, status "
+            "and flag of a solve, is unchanged, bit for bit: the curves by the corpus's "
+            "/system-curve and pump group system curve comparisons; a pump's system curve in a "
+            "solve, which lists only its points with a head, by a unit test (it leaves out an "
+            "evenly spaced flow exactly at such a limit, and its trace note counts that flow "
+            "among those without a head; no corpus case has one); and the solve's values "
+            "(corpus comparison).",
+            "PUMP_FLOW_REVERSAL's details say which side of a pump held at no flow is closed "
+            "off (closedOff: 'suction' or 'discharge' where it runs dead-headed at its shutoff "
+            "head, 'both' where both are; absent where the system head across it exceeds its "
+            "shutoff head with both its sides' heads known), as PUMP_SETPOINT_NOT_MET's already "
+            "did; the web app names that side, where before it named the discharge whatever "
+            "side was closed. Messages are unchanged.",
+            "A pump held at no flow where the system head across it exceeds its shutoff head but "
+            "not its curve's highest point at its speed (a curve that rises from zero flow) is "
+            "no longer said to have its flow reverse: PUMP_FLOW_REVERSAL's message and the "
+            "pump's trace note say that a running point may exist where the curve is above its "
+            "shutoff head, which the status rule (EPANET 2.2's, against the shutoff head) does "
+            "not look for, and the flag's details add that point (peakHead, s² × the highest "
+            "point's head, and peakFlow, s × its flow). The end tangent beyond the curve's last "
+            "point is not taken. Words and details only: the status and every value are as "
+            "before.",
+            "A solve that did not converge because an inner solve stopped at Maximum iterations "
+            "while still converging steadily now says so; before, it said that the status and "
+            "branch-loss updates keep returning to this state, as for a cycle of statuses. "
+            "Still converging steadily: its largest flow change fell in each of its last 10 "
+            "iterations, towards zero rather than towards a floor, with little left to fall, "
+            "and was still above its stop tolerance, or, where it was within it, its largest "
+            "energy residual, still above its tolerance, fell in each of those iterations too, "
+            "towards zero and at a steady rate. The words give those declines, an estimate of "
+            "the further iterations that would bring the flow change and the energy residual "
+            "within their tolerances where each falls at a steady rate, and that raising "
+            "Maximum iterations may let it converge, or that Maximum iterations is already the "
+            "largest allowed. A system curve's point that did not converge for this reason "
+            "carries the same words. Where the message also says that no steady state exists, "
+            "or that flow controls are over-controlled, it is as before. Words only: every "
+            "iteration and value is as before (corpus comparison at the projects' own "
+            "settings, at Maximum iterations 25 and at Tolerance 1e-5).",
         ],
     },
 ]

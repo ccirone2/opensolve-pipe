@@ -860,23 +860,57 @@ describe('connections of several pipes', () => {
 });
 
 describe('pump status', () => {
-	const reversal = (headRise: number, shutoffHead: number) =>
+	const reversal = (
+		headRise: number,
+		shutoffHead: number,
+		extra: Record<string, number | string> = {}
+	) =>
 		flag({
 			code: 'PUMP_FLOW_REVERSAL',
 			severity: 'invalid',
 			message: 'made-up',
 			componentId: 'P1',
-			details: { headRise, shutoffHead }
+			details: { headRise, shutoffHead, ...extra }
 		});
 
 	it('tells a dead-headed pump from one the system head stops, and stays neutral otherwise', () => {
 		const held = pumpResult({ status: 'no_flow', operatingFlow: 0, operatingHead: 30 });
-		expect(pumpStatusLabel(held, [reversal(30, 30)])).toBe(
+		// The side closed off from details.closedOff (loose ends CS-1).
+		expect(pumpStatusLabel(held, [reversal(30, 30, { closedOff: 'discharge' })])).toBe(
 			'No flow (discharge closed off: dead-headed at shutoff head)'
 		);
+		expect(pumpStatusLabel(held, [reversal(30, 30, { closedOff: 'suction' })])).toBe(
+			'No flow (suction closed off: dead-headed at shutoff head)'
+		);
+		// Without closedOff (an API before it) no side is named; this case read 'discharge' before.
+		expect(pumpStatusLabel(held, [reversal(30, 30)])).toBe(
+			'No flow (a side closed off: dead-headed at shutoff head)'
+		);
 		expect(pumpStatusLabel(held, [reversal(35, 30)])).toBe('No flow (system head above shutoff)');
+		// The curve's peak not exceeded (CS-2).
+		expect(pumpStatusLabel(held, [reversal(35, 30, { peakHead: 36, peakFlow: 0.01 })])).toBe(
+			"No flow (system head above shutoff, not above the curve's peak)"
+		);
 		expect(pumpStatusLabel(held)).toBe('No flow (held at zero by its check)');
 		expect(pumpStatusLabel(pumpResult())).toBe('Running');
+	});
+
+	it('names no side for a closedOff value this app does not know (loose ends CS-1)', () => {
+		const held = pumpResult({ status: 'no_flow', operatingFlow: 0, operatingHead: 30 });
+		// Whatever headRise says: a dead-head (30 of 30 m) or a head above the shutoff head (35 m),
+		// with or without a peak, an unknown side is neither guessed nor dropped.
+		for (const flags of [
+			[reversal(30, 30, { closedOff: 'sideways' })],
+			[reversal(35, 30, { closedOff: 'sideways' })],
+			[reversal(35, 30, { closedOff: '', peakHead: 36, peakFlow: 0.01 })]
+		]) {
+			expect(pumpStatusParts(held, flags)).toEqual({
+				state: 'no_flow',
+				word: 'No flow',
+				detail: '(held at zero by its check)'
+			});
+			expect(pumpStatusLabel(held, flags)).toBe('No flow (held at zero by its check)');
+		}
 	});
 
 	it('shows no speed for an off pump', () => {
@@ -1459,13 +1493,17 @@ describe('a note line’s trailing value and unit, one unbreakable span (pumps-n
 });
 
 describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md item 2)', () => {
-	const reversal = (headRise: number, shutoffHead: number) =>
+	const reversal = (
+		headRise: number,
+		shutoffHead: number,
+		extra: Record<string, number | string> = {}
+	) =>
 		flag({
 			code: 'PUMP_FLOW_REVERSAL',
 			severity: 'invalid',
 			message: 'made-up',
 			componentId: 'P1',
-			details: { headRise, shutoffHead }
+			details: { headRise, shutoffHead, ...extra }
 		});
 	// Made-up control results (CLAUDE.md D11): a flow setpoint of 12 L/s.
 	const control = (
@@ -1539,13 +1577,61 @@ describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md 
 		},
 		{
 			result: noFlow,
-			flags: [reversal(30, 30)],
+			flags: [reversal(35, 30, { peakHead: 36, peakFlow: 0.01 })],
+			parts: {
+				state: 'no_flow',
+				word: 'No flow',
+				detail: "(system head above shutoff, not above the curve's peak)"
+			},
+			label: "No flow (system head above shutoff, not above the curve's peak)"
+		},
+		{
+			result: noFlow,
+			flags: [reversal(30, 30, { closedOff: 'discharge' })],
 			parts: {
 				state: 'no_flow',
 				word: 'No flow',
 				detail: '(discharge closed off: dead-headed at shutoff head)'
 			},
 			label: 'No flow (discharge closed off: dead-headed at shutoff head)'
+		},
+		{
+			result: noFlow,
+			flags: [reversal(30, 30, { closedOff: 'suction' })],
+			parts: {
+				state: 'no_flow',
+				word: 'No flow',
+				detail: '(suction closed off: dead-headed at shutoff head)'
+			},
+			label: 'No flow (suction closed off: dead-headed at shutoff head)'
+		},
+		{
+			// A side not named: an API without details.closedOff (loose ends CS-1); this read
+			// 'discharge closed off' before.
+			result: noFlow,
+			flags: [reversal(30, 30)],
+			parts: {
+				state: 'no_flow',
+				word: 'No flow',
+				detail: '(a side closed off: dead-headed at shutoff head)'
+			},
+			label: 'No flow (a side closed off: dead-headed at shutoff head)'
+		},
+		{
+			// Both sides closed off: the API gives the shutoff head alone (such a pump has no
+			// result; a reader that passes one reads this).
+			result: noFlow,
+			flags: [
+				flag({
+					code: 'PUMP_FLOW_REVERSAL',
+					severity: 'invalid',
+					message: 'made-up',
+					componentId: 'P1',
+					details: { shutoffHead: 30, closedOff: 'both' }
+				})
+			],
+			parts: { state: 'no_flow', word: 'No flow', detail: '(both sides closed off)' },
+			label: 'No flow (both sides closed off)'
 		},
 		{
 			result: noFlow,
@@ -1563,8 +1649,8 @@ describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md 
 		}
 	];
 
-	it('gives each of the 11 labels as its state word and the qualifier after it', () => {
-		expect(new Set(LABELS.map((c) => c.label)).size).toBe(11);
+	it('gives each of the 15 labels as its state word and the qualifier after it', () => {
+		expect(new Set(LABELS.map((c) => c.label)).size).toBe(15);
 		for (const { result, flags, parts, label } of LABELS) {
 			expect(pumpStatusParts(result, flags), label).toEqual(parts);
 		}

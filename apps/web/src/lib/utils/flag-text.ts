@@ -362,12 +362,34 @@ export function flagText(flag: Flag, context: FlagTextContext): string {
 			return `The absolute pressure ${where}is ${p}, below ${bound}: the liquid would flash.`;
 		}
 		case 'PUMP_FLOW_REVERSAL': {
-			const rise = number(flag, 'headRise');
+			// closedOff (the API's details, loose ends CS-1): the side or sides closed off, as in
+			// PUMP_SETPOINT_NOT_MET. Without it (an API before it), a pump whose head rise is not
+			// above its shutoff head is dead-headed, its side not named. peakHead and peakFlow (CS-2):
+			// the curve's highest point, where the system head lies above the shutoff head but not
+			// above that point's head; no reverse flow is claimed there.
 			const shutoff = number(flag, 'shutoffHead');
-			if (rise === null || shutoff === null) return fallback();
-			return rise > shutoff
-				? `The system head across it (${f.value(rise, 'head')}) exceeds its shutoff head (${f.value(shutoff, 'head')}): flow would reverse, and the pump's check holds it at zero flow.`
-				: `Its discharge is closed off, so it runs dead-headed at its shutoff head (${f.value(shutoff, 'head')}), held at zero flow by its check.`;
+			const closedOff = flag.details.closedOff;
+			if (shutoff === null) return fallback();
+			const at = f.value(shutoff, 'head');
+			if (closedOff === 'both') {
+				return `Both its sides are closed off: the system head exceeds its shutoff head (${at}), and it is held at zero flow.`;
+			}
+			if (closedOff === 'suction' || closedOff === 'discharge') {
+				return `Its ${closedOff} is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow by its check.`;
+			}
+			const rise = number(flag, 'headRise');
+			if (rise === null || closedOff !== undefined) return fallback();
+			if (rise <= shutoff) {
+				return `One of its sides is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow by its check.`;
+			}
+			const across = `The system head across it (${f.value(rise, 'head')}) exceeds its shutoff head (${at})`;
+			const peak = number(flag, 'peakHead');
+			if (peak === null) {
+				return `${across}: flow would reverse, and the pump's check holds it at zero flow.`;
+			}
+			const peakFlow = number(flag, 'peakFlow');
+			const where = peakFlow === null ? '' : ` at ${f.value(peakFlow, 'flow')}`;
+			return `${across} but not its curve's peak (${f.value(peak, 'head')}${where}): a running point may exist where the curve is above its shutoff head, which the solver's status rule (EPANET 2.2's, against the shutoff head) does not look for, and the pump's check holds it at zero flow.`;
 		}
 		case 'PUMP_OUTSIDE_CURVE': {
 			const q = value('flow', 'flow');

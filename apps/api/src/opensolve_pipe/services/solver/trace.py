@@ -1334,11 +1334,27 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
                 "(EPANET 2.2 pumpstatus; status.zero_flow_openings)."
             )
         else:
-            t.note(
+            held = (
                 "Held at no flow: the system head across the pump exceeds its shutoff head, "
-                f"{_ineq('EGL_d − EGL_s', result.operating_head, '>', 's² H₀(0)', shutoff)}, "
-                "and its integral check stops the reverse flow (EPANET 2.2 pumpstatus)."
+                f"{_ineq('EGL_d − EGL_s', result.operating_head, '>', 's² H₀(0)', shutoff)}"
             )
+            peak = data.curve.peak_not_exceeded(result.operating_head, s)
+            if peak is None:
+                t.note(
+                    f"{held}, and its integral check stops the reverse flow (EPANET 2.2 "
+                    "pumpstatus)."
+                )
+            else:  # loose ends CS-2: the curve's highest head is not below the head across it
+                not_below = _ineq(
+                    "s² H₀,peak", peak.head, "≥", "EGL_d − EGL_s", result.operating_head
+                )
+                t.note(
+                    f"{held} (EPANET 2.2 pumpstatus). The curve's highest head is not below it, "
+                    f"{not_below} (its highest point, at s Q₀,peak = {_num(peak.flow)} {M3S}), "
+                    "so a running point may exist where the curve is above its shutoff head, "
+                    "which this rule does not look for; the pump's integral check holds it at "
+                    "zero flow."
+                )
         if control is not None:
             _speed_control_state_note(t, data, result)
         if result.npsh_available is None:

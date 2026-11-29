@@ -500,6 +500,35 @@ def test_a_relief_valve_result_is_an_element_with_its_quantities() -> None:
         assert (got, judged_as) == ("out", quantity), path
 
 
+def test_a_no_flow_pumps_curve_peak_compares_as_a_head_and_a_flow() -> None:
+    """PUMP_FLOW_REVERSAL's ``peakHead`` and ``peakFlow`` (loose ends CS-2: the curve's highest
+    point where the head across a pump held at no flow does not exceed it) take the tolerances
+    of a head and a flow, as its ``headRise`` and ``shutoffHead`` do; the pump carries no flow,
+    so as "other" numbers they would be round-off and never compared."""
+    a = put(solved(), "pumpResults.P1.operatingFlow", 0.0)
+    flag = {
+        "code": "PUMP_FLOW_REVERSAL",
+        "componentId": "P1",
+        "connectionId": None,
+        "portId": None,
+        "message": "pump 'P1': held at no flow",
+        "details": {"headRise": 30.3, "shutoffHead": 30.0, "peakHead": 31.0, "peakFlow": 0.01},
+    }
+    a = put(a, "flags", [flag])
+    for path, quantity, tol in (
+        ("flags.0.details.headRise", "head", 1.0e-6),
+        ("flags.0.details.shutoffHead", "head", 1.0e-6),
+        ("flags.0.details.peakHead", "head", 1.0e-6),
+        ("flags.0.details.peakFlow", "flow", FLOW_TOL),
+    ):
+        for multiple, kind in ((INSIDE, "in"), (OUTSIDE, "out")):
+            ((got, *_, ratio, judged_as),) = judged(
+                a, put(a, path, at(a, path) + multiple * tol), compare.DEFAULT_SETTINGS
+            )
+            assert (got, judged_as) == (kind, quantity), path
+            assert ratio == pytest.approx(multiple, rel=1e-4), path
+
+
 def test_a_flag_detail_index_compares_exactly_on_a_round_off_element(tmp_path: Path) -> None:
     """``Flag.details`` holds floats, so the index of the pipe or fitting a flag names is a float
     in the dumps (``segmentIndex`` 0.0); it compares exactly, as an integer does, also where its

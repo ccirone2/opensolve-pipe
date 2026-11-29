@@ -81,7 +81,7 @@ import {
 	type PumpStatusParts
 } from './results';
 import type { CaseId } from './scenarios';
-import { pointRay } from './system-curve-line';
+import { groupSystemCurvePoints, pointRay } from './system-curve-line';
 
 export { DUTY_CLAIM_RULE, runningWords } from './pump-group-chart';
 export { addedNotice, memberLabels, offName, offOverride } from './pump-lineups';
@@ -280,10 +280,14 @@ export const DUTY_CLAIM_WORDS: Readonly<Record<DutyClaim, string>> = {
  * open-defects-2.md C1), its rise off that range ('off_vertical'), else on the curve where the
  * shown case's own system duty check agrees and 'vertical' where it does not; otherwise no
  * computed flow of the curve lies at or below it, or at or above it; the nearest of those on
- * either side has no rise; the shown case's own system duty check does not agree; else on. A rise
+ * either side has no rise, nor a vertical part (whose foot the line is drawn to, systemLine); the
+ * shown case's own system duty check does not agree; else on. A rise
  * short of the vertical's foot by no more than D6's allowance (0.5 % of the rise or 0.01 m, the
  * system duty check's) is on its side, as C2 decides the shown case's own duty (open-defects-2.md
  * §3; riseOnVertical, the allowance the rise's since the review of open defects round two, WC-3).
+ * The curve's points are its evenly spaced flows and the duty's with its limit points merged, as
+ * the chart draws them (groupSystemCurvePoints; loose-ends.md §2 SC-4), so a ring at a flow limit
+ * no grid flow lands on is read on the limit point's vertical part.
  */
 export function dutyClaim(input: {
 	shared: boolean;
@@ -295,7 +299,8 @@ export function dutyClaim(input: {
 	if (!system || !system.systemPoints.length) return 'no_curve';
 	const q = dutyFlow(duty.flow);
 	if (q === 0) return 'zero_flow';
-	const points = [...system.systemPoints].sort((a, b) => a.flow - b.flow);
+	// Its points and its limit points, in flow order, as the chart draws them (loose-ends.md SC-4).
+	const points = groupSystemCurvePoints(system);
 	const vertical = points.find((p) => Math.abs(p.flow - q) <= DUTY_CHECK_FLOOR && pointRay(p));
 	const ray = vertical ? pointRay(vertical) : null;
 	if (ray) {
@@ -305,7 +310,10 @@ export function dutyClaim(input: {
 	const below = points.filter((p) => p.flow <= q).at(-1);
 	const above = points.find((p) => p.flow >= q);
 	if (!below || !above) return 'beyond_range';
-	if (below.head === null || above.head === null) return 'gap';
+	// A point with a vertical part is drawn at its foot (systemLine), so the line reaches it: a
+	// rise next to the ring, as a point with a head is (the skeptics' review of 2026-11-28).
+	const drawn = (p: (typeof points)[number]) => p.head !== null || pointRay(p) !== null;
+	if (!drawn(below) || !drawn(above)) return 'gap';
 	if (!system.systemDutyCheck?.agrees) return 'shown_duty';
 	return 'on';
 }

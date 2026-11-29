@@ -506,7 +506,7 @@ The reviewers also found, and recorded as fine: no loosened tolerance, budget, t
 
 Found while planning, not one of the five nits:
 
-- A suction-side dead-head reads "discharge closed off": `PUMP_FLOW_REVERSAL`'s details do not carry the side. An API detail and web words (out of scope of the leftovers, a web-only branch: §11.6).
+- A suction-side dead-head reads "discharge closed off": `PUMP_FLOW_REVERSAL`'s details do not carry the side. An API detail and web words (out of scope of the leftovers, a web-only branch: §11.6). Done in 1.6.3: the details carry `closedOff` and the web names the side (`loose-ends.md` §3 CS-1).
 - Built 2026-11-17, §11.3 (leftover L22): the status pill in the group table's State column and in Running combinations, which use the same helper; after 5a, designed against the narrower name column.
 - A goal-seek target on the NPSH margin ratio (D16; out of scope of the leftovers, §11.6).
 
@@ -638,7 +638,7 @@ Commits on `web/pumps-leftovers`, after group B: `feb1cbd` (L16), `7961f86` (L19
 ### 11.6 Out of scope
 
 - WebKit: only Chromium is installed here; every browser check is Chromium.
-- The suction-side dead-head words (§10 bullet 1): `PUMP_FLOW_REVERSAL`'s details do not carry the side, so this needs an API detail, not a web-only branch.
+- The suction-side dead-head words (§10 bullet 1): `PUMP_FLOW_REVERSAL`'s details do not carry the side, so this needs an API detail, not a web-only branch. Done in 1.6.3 (`loose-ends.md` §3 CS-1).
 - A goal-seek target on the NPSH margin ratio: a D16 feature.
 - "Scenario 3" keeping number 2 after a deletion: the trade-off the owner accepted with Q2.
 - X2: the Summary's pressure and velocity extremes against their links, on the roadmap (fixed since: `open-defects.md` S1).

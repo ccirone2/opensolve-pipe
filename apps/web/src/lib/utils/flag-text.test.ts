@@ -111,19 +111,48 @@ describe('flag text from code and details', () => {
 	});
 
 	it('pump flow reversal: dead-headed or stopped by the system head', () => {
-		const reversal = (headRise: number) =>
+		const reversal = (headRise: number, extra: Record<string, number | string> = {}) =>
 			flag({
 				code: 'PUMP_FLOW_REVERSAL',
 				severity: 'invalid',
 				message: 'made-up',
 				componentId: 'P1',
-				details: { headRise, shutoffHead: 30 }
+				details: { headRise, shutoffHead: 30, ...extra }
 			});
-		expect(flagText(reversal(30), us())).toBe(
-			`Its discharge is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow by its check.`
+		const dead = (side: string) =>
+			`${side} is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow by its check.`;
+		// The side closed off, from details.closedOff (loose ends CS-1).
+		expect(flagText(reversal(30, { closedOff: 'suction' }), us())).toBe(dead('Its suction'));
+		expect(flagText(reversal(30, { closedOff: 'discharge' }), us())).toBe(dead('Its discharge'));
+		// Without closedOff (an API before it), a head rise not above the shutoff head is a dead-head
+		// on a side the words do not name. This replaced 'Its discharge is closed off' for that case.
+		expect(flagText(reversal(30), us())).toBe(dead('One of its sides'));
+		// Both sides closed off: the API gives the shutoff head alone (the pump has no result).
+		const both = flag({
+			code: 'PUMP_FLOW_REVERSAL',
+			severity: 'invalid',
+			message: 'made-up',
+			componentId: 'P1',
+			details: { shutoffHead: 30, closedOff: 'both' }
+		});
+		expect(flagText(both, us())).toBe(
+			`Both its sides are closed off: the system head exceeds its shutoff head (${ft2(30)} ft), and it is held at zero flow.`
 		);
-		expect(flagText(reversal(35), us())).toMatch(
-			new RegExp(`^The system head across it \\(${ft2(35)} ft\\) exceeds its shutoff head`)
+		// A side this app does not know: the API's message (names for ids).
+		expect(flagText(reversal(30, { closedOff: 'sideways' }), us())).toBe('Made-up');
+		const above = `The system head across it (${ft2(35)} ft) exceeds its shutoff head (${ft2(30)} ft)`;
+		expect(flagText(reversal(35), us())).toBe(
+			`${above}: flow would reverse, and the pump's check holds it at zero flow.`
+		);
+		// A curve whose peak the system head does not exceed (CS-2): no reverse flow said, and no
+		// part of the curve named for the running point (it may lie on the rising part).
+		const band = flagText(reversal(35, { peakHead: 36, peakFlow: 0.01 }), us());
+		expect(band).toBe(
+			`${above} but not its curve's peak (${ft2(36)} ft at ${sig4(0.01 / GPM)} gpm): a running point may exist where the curve is above its shutoff head, which the solver's status rule (EPANET 2.2's, against the shutoff head) does not look for, and the pump's check holds it at zero flow.`
+		);
+		expect(band).not.toMatch(/reverse|falling/);
+		expect(flagText(reversal(35, { peakHead: 36 }), us())).toContain(
+			`but not its curve's peak (${ft2(36)} ft): a running point`
 		);
 	});
 

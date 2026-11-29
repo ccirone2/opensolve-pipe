@@ -821,6 +821,51 @@ class _Mapper:
             mode="flow", setpoint=q_set, state=state, setpoint_achieved=achieved
         )
 
+    def no_flow_flag(self, pump: PumpData, s: float, head: float, cut_off: str | None) -> Flag:
+        """PUMP_FLOW_REVERSAL for a pump the status rules hold at no flow, with a result: its
+        head rise (the shutoff head when dead-headed) and shutoff head at speed s, and the side
+        closed off when it is dead-headed (``closedOff``, as PUMP_SETPOINT_NOT_MET's).
+
+        Held by a system head above its shutoff head but not above its curve's highest point
+        (``PumpCurveModel.peak_not_exceeded``: s² H₀(0) < head <= s² H₀,max, whatever the
+        curve does after that point), the pump may still meet the system where its curve is
+        above its shutoff head: EPANET 2.2's rule, which the solver keeps (the owner's decision
+        of 2026-10-23; TSD §12, Open (Later) item 3; CLAUDE.md D11), compares the head with the
+        shutoff head only and does not look for such a running point, so no reverse flow is
+        claimed there, and the details give the peak (``peakHead``, ``peakFlow``; loose ends
+        CS-2)."""
+        comp = pump.component
+        shutoff = pump.curve.shutoff_head(s)
+        details: dict[str, float | str] = {"headRise": head, "shutoffHead": shutoff}
+        peak = None if cut_off is not None else pump.curve.peak_not_exceeded(head, s)
+        if cut_off is not None:
+            details["closedOff"] = cut_off  # the side the message names
+            why = (
+                f"its {cut_off} is closed off, so it runs dead-headed at its shutoff head "
+                f"({shutoff:.6g} m at speed {s:g}); flow would reverse"
+            )
+        elif peak is not None:
+            details["peakHead"], details["peakFlow"] = peak.head, peak.flow
+            why = (
+                f"the system head across it ({head:.6g} m) exceeds its shutoff head "
+                f"({shutoff:.6g} m at speed {s:g}) but not its curve's peak ({peak.head:.6g} m "
+                f"at {peak.flow:.6g} m³/s); the solver's status rule (EPANET 2.2's) compares "
+                "the head with the shutoff head, so it does not look for a running point the "
+                "curve may have above its shutoff head"
+            )
+        else:
+            why = (
+                f"the system head across it ({head:.6g} m) exceeds its shutoff head "
+                f"({shutoff:.6g} m at speed {s:g}); flow would reverse"
+            )
+        return make_flag(
+            "PUMP_FLOW_REVERSAL",
+            "invalid",
+            f"pump '{comp.id}': {why}, and the pump's check holds it at zero",
+            component_id=comp.id,
+            details=details,
+        )
+
     def pump_result(self, pump: PumpData) -> PumpResult | None:
         comp = pump.component
         control = self.outer.controls.get(comp.id)
@@ -850,7 +895,7 @@ class _Mapper:
                         f"({curve.shutoff_head(s):.6g} m at speed {s:g}); it is held at no "
                         "flow, and both its sides are closed off",
                         component_id=comp.id,
-                        details={"shutoffHead": curve.shutoff_head(s)},
+                        details={"shutoffHead": curve.shutoff_head(s), "closedOff": "both"},
                     )
                 )
                 self.pump_control_result(pump, solver_status, 0.0, s, closed_off="both")
@@ -915,22 +960,7 @@ class _Mapper:
                         )
                     )
         elif status == "no_flow":
-            shutoff = curve.shutoff_head(s)
-            across = (
-                f"its {cut_off} is closed off, so it runs dead-headed at its shutoff head"
-                if dead_headed
-                else f"the system head across it ({head:.6g} m) exceeds its shutoff head"
-            )
-            self.flags.append(
-                make_flag(
-                    "PUMP_FLOW_REVERSAL",
-                    "invalid",
-                    f"pump '{comp.id}': {across} ({shutoff:.6g} m at speed {s:g}); flow would "
-                    "reverse, and the pump's check holds it at zero",
-                    component_id=comp.id,
-                    details={"headRise": head, "shutoffHead": shutoff},
-                )
-            )
+            self.flags.append(self.no_flow_flag(pump, s, head, cut_off))
         control_result = self.pump_control_result(pump, solver_status, q, s, head, cut_off)
         hydraulic_power = self.rho * self.g * q * head if running else 0.0
         shaft_power = hydraulic_power / efficiency if efficiency is not None else None

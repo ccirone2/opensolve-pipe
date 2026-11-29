@@ -1150,7 +1150,13 @@
 						<tbody>
 							{#each systemRows as row, i (i)}
 								<tr class="border-t border-slate-100">
-									<td class="px-2 py-1 text-right tabular-nums">{row.flow}</td>
+									<!-- A limit point (loose-ends.md SC-4), in flow order, marked as the pump
+										chart marks its own (open-defects-2.md C3). -->
+									<td class="px-2 py-1 text-right tabular-nums"
+										>{row.atLimit ? `${row.flow} ` : row.flow}{#if row.atLimit}<span
+												class="text-xs text-slate-600">(limit point)</span
+											>{/if}</td
+									>
 									<td class="px-2 py-1 text-right tabular-nums">{row.rise}</td>
 									<td class="px-2 py-1 text-xs text-slate-600"
 										>{[row.duty ? "The duty's flow (the system duty check)." : '', row.note]

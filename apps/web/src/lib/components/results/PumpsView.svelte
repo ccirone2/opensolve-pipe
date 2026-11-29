@@ -1043,7 +1043,7 @@
 	</div>
 	<p class="text-xs text-slate-600">
 		Head is the rise in the energy grade line across the pump; for a pump held at zero flow it is
-		the head across it (its shutoff head when its discharge is closed off). NPSH margin ratio is
+		the head across it (its shutoff head when one of its sides is closed off). NPSH margin ratio is
 		NPSHa ÷ NPSHr, below 1 where the pump would cavitate; it is not given where NPSHr is zero or
 		either is not computed (NPSHa needs the fluid's vapor pressure); where NPSHr is zero the cell
 		gives the NPSH margin instead, and says so where the pump cavitates. An off pump has no speed.

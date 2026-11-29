@@ -64,7 +64,11 @@ converged point, with its retries and reasons; the duty's flow is solved first, 
 solve, and the system duty check compares its rise with the duty's. Where a control valve sits
 at its switch at the duty's flow (``valve_at_switch``), the rise is undetermined there and every
 rise on one side of the open valve's holds: the curve is vertical, and the check agrees when the
-duty's rise lies on that side (open-defects-2.md §3 C2).
+duty's rise lies on that side (open-defects-2.md §3 C2). After the grid come the limit points, as
+each pump's system curve has them (``system_curve.limit_flows`` with the station's forced link,
+open-defects-2.md §3 C3; loose-ends.md §2 SC-4): where the range beyond the station's flow limit,
+or below its floor, begins, at no grid flow and not at the duty's, each solved alone from the
+network's initial state.
 """
 
 import dataclasses
@@ -124,6 +128,7 @@ from .solver.system_curve import (
     SystemCurvePointResult,
     curve_flows,
     first_start,
+    limit_flows,
     system_curve_points,
 )
 from .solver.version import METHOD_VERSION
@@ -1354,6 +1359,9 @@ class GroupCurve:
     system_duty_check: PumpGroupSystemDutyCheck | None = None
     system_points: list[PumpGroupSystemPoint] = dataclasses.field(default_factory=list)
     flow_range: FlowRange | None = None
+    limit_points: list[SystemCurvePointResult] = dataclasses.field(default_factory=list)
+    """curve 'system': the group system curve's limit points (``group_system_curve``), in flow
+    order, in /system-curve's point form (``routers.solve._point``); empty otherwise."""
 
 
 def _close(value: float, ref: float) -> bool:
@@ -1529,7 +1537,7 @@ def _on_vertical(
     allowance = max(DUTY_RTOL * abs(duty.head), DUTY_HEAD_FLOOR)
     if bound == "lower":
         side, other = "above", "below"
-        agrees = duty.head >= open_head - allowance
+        agrees = duty.head >= open_head - allowance  # as ``system_curve``'s ``known`` refuses
     else:
         side, other = "below", "above"
         agrees = duty.head <= open_head + allowance
@@ -1834,6 +1842,10 @@ def group_system_curve(
     flows = curve_flows(low, high, num_points)
     # The group system curve's own network: its branch laws are set by its solves.
     view, forced = system_network(build_network(project, case.fluid), station)
+    # The case's own solve is a steady state at the duty's flow with the duty's rise, so no point
+    # at that flow is read as vertical from a rise above it (loose-ends.md §2 SC-3; D6's
+    # allowance, as ``_on_vertical`` takes it).
+    known = (duty.flow, duty.head, max(DUTY_RTOL * abs(duty.head), DUTY_HEAD_FLOOR))
     [at_duty] = system_curve_points(
         view,
         forced,
@@ -1841,8 +1853,11 @@ def group_system_curve(
         tolerance=tol,
         max_iterations=iters,
         warm=_padded(case.outer, duty.flow),
+        known=known,
     )
-    grid = system_curve_points(view, forced, flows, tolerance=tol, max_iterations=iters)
+    grid = system_curve_points(
+        view, forced, flows, tolerance=tol, max_iterations=iters, known=known
+    )
     within = low <= duty.flow <= high
     added = within and duty.flow not in flows
     points = [
@@ -1868,6 +1883,20 @@ def group_system_curve(
         except SolveDeadlineError:
             first = None
     check = _system_duty_check(duty, at_duty, first)
+    # The limit points, as /system-curve's (``system_curve.system_curve``, open-defects-2.md §3
+    # C3; loose-ends.md §2 SC-4): where the range beyond the station's flow limit, or below its
+    # floor, begins inside the range and the window between them, at no grid flow and not at the
+    # duty's (whose point, solved first, then stands for it), each solved alone last, from
+    # the network's initial state, so every other point and the check are what they were without
+    # them.
+    shown = [*flows, duty.flow] if within else flows
+    limit_points = [
+        point
+        for q in limit_flows(view, forced, shown, low, high)
+        for point in system_curve_points(
+            view, forced, [q], tolerance=tol, max_iterations=iters, known=known
+        )
+    ]
     flow_range = FlowRange(min=low, max=high, unit="m³/s")
     return GroupCurve(
         station,
@@ -1889,6 +1918,7 @@ def group_system_curve(
         system_duty_check=check,
         system_points=points,
         flow_range=flow_range,
+        limit_points=limit_points,
     )
 
 
@@ -2107,7 +2137,18 @@ def methods_section(
             "elements against the flow, with the assigned flows), or below the least flow the "
             "assigned flows need through the station, has no steady state and is not solved "
             "again (Ford and Fulkerson's max-flow min-cut theorem, Gale's condition). A point "
-            "without a rise says why, as each pump's system curve does."
+            "without a rise says why, as each pump's system curve does. Then the limit points, "
+            "as each pump's system curve has them: one at that bound and one at that least flow, "
+            "where either is positive, lies inside the range and in the window between them, and "
+            "is neither one of the flows nor the duty's, each solved alone after them from the "
+            "network's initial state. There an FCV across the cut often passes exactly its "
+            "setpoint, or every element across it passes no flow (open at zero flow, or a PRV or "
+            "PSV at its setting), with nothing fixing the pressure between them and the station "
+            "and nothing that pressure moves changing its status: the rise is undetermined from "
+            "the one solved up, and the curve is vertical at that flow, unless a lower rise may "
+            "hold there too (a part of the station's side bounded only by elements passing no "
+            "flow that it could leave closed, or the case's own duty at that flow below it), "
+            "where the point keeps the rise solved."
         )
         items.append(f"System duty check: {system_check.message}.")
     items.append(

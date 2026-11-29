@@ -1838,11 +1838,13 @@ describe('pump chart data and other cases (pumps-results-layout.md §5.3)', () =
 
 	it('names each Why no head Details for its point, and the other case’s for its case', async () => {
 		withCanvas();
-		// Made-up test inputs: the point at 0.02 m³/s passes an FCV at its switch.
+		// Made-up test inputs: the point at 0.02 m³/s passes an FCV at its switch, in the API's words
+		// for one (system_curve.py _switch_message), which the web tells it by.
 		const curve = systemCurveResponse('P1', [2]);
 		curve.points[2] = systemCurvePoint({
 			flow: 0.02,
-			message: "made-up message about FCV 'V1'",
+			message:
+				"the head across the pump is undetermined: at this flow FCV 'V1' passes exactly its setpoint flow, so the valve could also hold it throttled, with any head across the pump at or above 15.24 m (with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the pump",
 			reason: 'valve_at_switch',
 			componentIds: ['V1'],
 			openHead: 15.24,

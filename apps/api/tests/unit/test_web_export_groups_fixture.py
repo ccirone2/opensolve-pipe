@@ -26,6 +26,11 @@ against what the design states and what the API returns:
   give them again, to round-off (``round_off_differences``);
 - the duty in the file is the case's own solve, bit for bit (About's sign row), and the rows
   marked At the duty rise and At the duty flow hold the duty checks' values (About's claim);
+- the group system curve's limit points (``PumpGroupCurveResponse.limitPoints``, since
+  ``METHOD_VERSION`` 1.6.3) are rows of Group system curves, merged with its ``systemPoints`` in
+  flow order and marked At a flow limit, their numbers the stored limit points' bit for bit
+  (docs/proposals/loose-ends.md §2, "As built (A1 ...)", the paragraph "Export, the Group system
+  curves sheet"; as the pumps' System curves sheet merges its own, docs/proposals/export.md §2.6);
 - Methods ends each case's text with its groups' method sections (§5), and About holds the group
   rows of §4.1.
 
@@ -108,11 +113,14 @@ GROUP_HEADERS: dict[str, list[str]] = {
     ],
     "Group system curves": [
         "Group", f"Flow from {Q}", f"Flow to {Q}", "Point #", f"Station flow {Q}", f"Rise {H}",
-        "Converged", "At the duty flow", "Reason code", "Reason", "Message (as reported, SI)",
+        "Converged", "At the duty flow", "At a flow limit", "Reason code", "Reason",
+        "Message (as reported, SI)",
         f"Limit flow {Q}", f"Passed flow {Q}", f"Open-valve rise {H}", "Open-valve rise bound",
         "Starts tried", "Component ids", "Assigned-flow node ids",
     ],
 }  # fmt: skip
+"""Group system curves: 'At a flow limit' after 'At the duty flow', before 'Reason code', since
+1.6.3 (loose-ends.md §2, As built (A1), "Export, the Group system curves sheet")."""
 
 PINNED_SHEETS = [
     "About", "Flags", "Compare cases", "Nodes", "Links", "Pipes", "Fittings", "Pumps",
@@ -381,7 +389,8 @@ def group_curve_cell(g: Group) -> Any:
 
 
 def group_system_curve_cell(g: Group) -> Any:
-    """Design §3.2, the Group system curve cell of a group with a row."""
+    """Design §3.2, the Group system curve cell of a group with a row; n in 'Included (n
+    points)' is the merged row count, the limit points included (loose-ends.md §2, A1)."""
     entry = g.system_state
     if entry is None:
         group = g.group
@@ -389,7 +398,7 @@ def group_system_curve_cell(g: Group) -> Any:
         return NO_DUTY if group is not None and group["duty"] is None else NOT_COMPUTED
     if entry["status"] == "ready":
         r = entry["response"]
-        return NO_DUTY if r["duty"] is None else f"Included ({len(r['systemPoints'])} points)"
+        return NO_DUTY if r["duty"] is None else f"Included ({len(_system_rows(r))} points)"
     if entry["status"] == "refused":
         return text_with("Not a station: ")
     return _state_cell(entry["status"], entry)
@@ -403,6 +412,19 @@ def _rise_order(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _flow_order(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Design §1: group-system-curve points by flow (a stable sort)."""
     return sorted(points, key=lambda p: p["flow"])
+
+
+def _system_rows(r: dict[str, Any]) -> list[tuple[dict[str, Any], bool]]:
+    """The Group system curves rows of a ready group system curve (loose-ends.md §2, As built
+    (A1), "Export, the Group system curves sheet"): its ``systemPoints`` and its
+    ``limitPoints`` merged in flow order, each with whether it is a limit point. The API never
+    gives a limit point at one of systemPoints' flows (``PumpGroupCurveResponse.limitPoints``:
+    neither an evenly spaced flow nor the duty's), so the merge's order is the flows' own."""
+    system = [(p, False) for p in _flow_order(r["systemPoints"])]
+    limits = [(p, True) for p in _flow_order(r["limitPoints"])]
+    taken = {p["flow"] for p, _ in system}
+    assert not [p for p, _ in limits if p["flow"] in taken], "a limit point at a systemPoints flow"
+    return sorted([*system, *limits], key=lambda row: row[0]["flow"])
 
 
 def _speed(member: dict[str, Any]) -> float | None:
@@ -544,14 +566,17 @@ def _system_reason_words(p: dict[str, Any]) -> Any:
 
 def expected_group_system_curves() -> Iterator[tuple[Any, ...]]:
     """Design §2.5: one row per point of each ready group system curve, in flow order, with
-    the reason's data."""
+    the reason's data; since 1.6.3 its limit points are rows too, merged in flow order, Point #
+    over all the rows, At a flow limit true on a limit point's row only, and a limit point's
+    other cells from the same fields as a system point's (npshAvailable not written)
+    (loose-ends.md §2, As built (A1), "Export, the Group system curves sheet")."""
     for case in cases():
         for g in ready_groups(case):
             r = g.system
             if r is None:
                 continue
             span = r["flowRange"]
-            for i, p in enumerate(_flow_order(r["systemPoints"])):
+            for i, (p, at_limit) in enumerate(_system_rows(r)):
                 yield (
                     *case_columns(case),
                     g.id,
@@ -561,7 +586,9 @@ def expected_group_system_curves() -> Iterator[tuple[Any, ...]]:
                     p["flow"],
                     p["head"],
                     p["converged"],
-                    p["isDuty"],
+                    # A limit point is never at the duty's flow (the API's rule, A1).
+                    False if at_limit else p["isDuty"],
+                    at_limit,
                     p["reason"],
                     _system_reason_words(p),
                     p["message"] or None,
@@ -605,6 +632,17 @@ def test_the_fixture_exercises_what_this_reader_checks() -> None:
     assert all(p["reason"] == "beyond_limit" and p["limitFlow"] is not None for p in reasons)
     assert any(p["isDuty"] for p in g.group["points"])
     assert any(p["isDuty"] for p in g.system["systemPoints"])
+    # The base's group system curve has a limit point (since 1.6.3, loose-ends.md §2 A1), so the
+    # column At a flow limit is exercised: FC's setpoint, a test input, with FC at its switch.
+    fc = next(c for c in data["project"]["components"] if c["id"] == "FC")
+    assert (fc["type"], fc["valveType"]) == ("valve", "fcv")
+    (limit,) = g.system["limitPoints"]
+    assert limit["flow"] == fc["setpoint"]
+    assert limit["reason"] == "valve_at_switch"
+    assert limit["componentIds"] == ["FC"]
+    assert limit["openHead"] is not None
+    assert limit["npshAvailable"] is None  # the column is not written: no group point has one
+    assert [g.group["limitPoints"], h.group["limitPoints"]] == [[], []]  # curve 'group': none
     assert data["goalSeek"] is None
 
 
@@ -647,7 +685,7 @@ def expected_sheet_names() -> list[str]:
         ),
         ("Group curves", any(r["points"] for r in group_curves)),
         ("Group curve members", any(p["members"] for r in group_curves for p in r["points"])),
-        ("Group system curves", any(r["systemPoints"] for r in system_curves)),
+        ("Group system curves", any(_system_rows(r) for r in system_curves)),
         ("Valves", any(s["valveResults"] for s in states)),
         ("Relief valves", relief),
         ("Equipment", any(s["equipmentResults"] for s in states)),
@@ -770,6 +808,58 @@ def test_the_rows_marked_at_the_duty_hold_the_duty_checks_values() -> None:
                 assert rows[0][s_head.index(f"Rise {H}")] == g.system["systemDutyCheck"]["head"]
                 checked += 1
     assert checked == 3  # the base's two checks and S1's duty check
+
+
+def _same(value: Any, api: Any) -> bool:
+    """A cell as openpyxl reads it is the API's value: a number bit for bit (openpyxl reads an
+    integral <v> as an int), a boolean as a boolean, text exactly, null as an empty cell."""
+    if api is None or isinstance(api, bool):
+        return value is api
+    if isinstance(api, float):
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        return number and float(value) == api
+    return type(value) is type(api) and value == api
+
+
+def test_the_rows_marked_at_a_flow_limit_are_the_group_system_curves_limit_points() -> None:
+    """Loose-ends.md §2, As built (A1), "Export, the Group system curves sheet": each ready group
+    system curve's limitPoints are its rows marked At a flow limit, not At the duty flow, in flow
+    order among the other rows with Point # over all of them; their numbers, reason and ids are
+    the stored limit points' bit for bit. Read from the workbook, against the stored responses.
+    The fixture has one, at FC's setpoint (a test input), so the column is exercised."""
+    ws = workbook()["Group system curves"]
+    head = header(ws)
+    col = {name: head.index(name) for name in head}
+    fields = {
+        f"Station flow {Q}": "flow",
+        f"Rise {H}": "head",
+        "Converged": "converged",
+        "Reason code": "reason",
+        f"Limit flow {Q}": "limitFlow",
+        f"Passed flow {Q}": "passedFlow",
+        f"Open-valve rise {H}": "openHead",
+        "Open-valve rise bound": "openHeadBound",
+    }
+    marked_flows: list[Any] = []
+    for case in cases():
+        for g in ready_groups(case):
+            mine = [r for r in data_rows(ws) if r[0] == case["id"] and r[4] == g.id]
+            limits = [] if g.system is None else _flow_order(g.system["limitPoints"])
+            marked = [r for r in mine if r[col["At a flow limit"]] is True]
+            assert all(isinstance(r[col["At a flow limit"]], bool) for r in mine)
+            assert len(marked) == len(limits), (case["id"], g.id)
+            flows = [r[col[f"Station flow {Q}"]] for r in mine]
+            assert flows == sorted(flows), (case["id"], g.id)
+            assert [r[col["Point #"]] for r in mine] == list(range(1, len(mine) + 1))
+            for row, p in zip(marked, limits, strict=True):
+                assert row[col["At the duty flow"]] is False
+                for name, key in fields.items():
+                    assert _same(row[col[name]], p[key]), (case["id"], g.id, name, row[col[name]])
+                assert _same(row[col["Component ids"]], _join(p["componentIds"]))
+                assert _same(row[col["Message (as reported, SI)"]], p["message"] or None)
+                marked_flows.append(row[col[f"Station flow {Q}"]])
+    fc = next(c for c in fixture_input()["project"]["components"] if c["id"] == "FC")
+    assert marked_flows == [fc["setpoint"]]
 
 
 def test_the_duty_in_the_file_is_the_cases_own_solve() -> None:

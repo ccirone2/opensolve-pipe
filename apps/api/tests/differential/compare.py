@@ -295,7 +295,7 @@ as ``DEFAULT_SETTINGS``, since the criterion names none."""
 QUANTITIES = ("flow", "head", "pressure", "speed", "curve_head", "other")
 
 KEYS = {
-    **dict.fromkeys(("flow", "outflow", "operatingFlow"), "flow"),
+    **dict.fromkeys(("flow", "outflow", "operatingFlow", "peakFlow"), "flow"),
     **dict.fromkeys(
         (
             "egl",
@@ -312,6 +312,7 @@ KEYS = {
             "headDifference",
             "headRise",
             "shutoffHead",
+            "peakHead",  # PUMP_FLOW_REVERSAL's curve peak, with peakFlow (loose ends CS-2)
         ),
         "head",
     ),

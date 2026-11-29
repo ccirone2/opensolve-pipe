@@ -557,6 +557,71 @@ describe('readPastedPoints', () => {
 		);
 	});
 
+	// loose-ends.md §4 CS-14: a flow or head column that a sheet may have grouped by points
+	// ("1.000" for one thousand) is read as decimals, as everywhere, and the note warns: never a
+	// refusal, and nothing stored changes. 1 L/s = 0.001 m³/s; 1 m³/h = 1/3600 m³/s.
+	const GROUPED_WARNING = (example: string, read: string, grouped: string, columns: string) =>
+		`Read as decimals: “${example}” is ${read}, not ${grouped}. If the data sheet groups thousands with points, ${columns} 1000 times too small: take the points out and paste again.`;
+
+	it('warns where a flow or head column may group its thousands with points, storing decimals', () => {
+		const flows = ok(readPastedPoints('1.000\n1.500\n2.000', 'x', FLOW, HEAD, SI_UNITS));
+		close(flows.rows[0]?.x, 1e-3);
+		close(flows.rows[1]?.x, 1.5e-3);
+		close(flows.rows[2]?.x, 2e-3);
+		expect(flows.summary).toBe('Pasted 3 values of flow in L/s.');
+		expect(flows.warning).toBe(GROUPED_WARNING('1.000', '1', '1000', 'the flows are'));
+		// A curve's shutoff row and values under a thousand are whole numbers on such a sheet.
+		const table = ok(
+			readPastedPoints('0\t46\n500\t40\n1.000\t30\n1.500\t24', 'x', FLOW, HEAD, SI_UNITS)
+		);
+		expect(table.rows[2]).toEqual({ x: expect.closeTo(1e-3, 15), y: 30 });
+		expect(table.summary).toBe('Pasted 4 points: flow in L/s, head in m.');
+		expect(table.warning).toBe(GROUPED_WARNING('1.000', '1', '1000', 'the flows are'));
+		// Both columns, a head column alone, and one row.
+		expect(
+			ok(readPastedPoints('1.200\t1.100\n1.500\t1.050', 'x', FLOW, HEAD, SI_UNITS)).warning
+		).toBe(GROUPED_WARNING('1.200', '1.2', '1200', 'the flows and heads are'));
+		expect(ok(readPastedPoints('1.250\n1.100', 'y', FLOW, HEAD, SI_UNITS)).warning).toBe(
+			GROUPED_WARNING('1.250', '1.25', '1250', 'the heads are')
+		);
+		expect(ok(readPastedPoints('250.000\t20', 'x', FLOW, HEAD, SI_UNITS)).warning).toBe(
+			GROUPED_WARNING('250.000', '250', '250000', 'the flow is')
+		);
+		// A leading sign, a unit on each cell, a heading's units: the number is what is read.
+		expect(ok(readPastedPoints('+1.000\n+1.500', 'x', FLOW, HEAD, SI_UNITS)).warning).toBe(
+			GROUPED_WARNING('1.000', '1', '1000', 'the flows are')
+		);
+		expect(
+			ok(readPastedPoints('1.000 L/s\t20\n1.500 L/s\t18', 'x', FLOW, HEAD, SI_UNITS)).warning
+		).toBe(GROUPED_WARNING('1.000', '1', '1000', 'the flows are'));
+		const headed = ok(
+			readPastedPoints('Flow (m3/h)\tHead (m)\n1.000\t40\n1.500\t30', 'x', FLOW, HEAD, SI_UNITS)
+		);
+		close(headed.rows[0]?.x, 1 / 3600);
+		expect(headed.summary).toBe('Pasted 2 points: flow in m³/h, head in m.');
+		expect(headed.warning).toBe(GROUPED_WARNING('1.000', '1', '1000', 'the flows are'));
+	});
+
+	it('does not warn where a column shows decimals, or holds what no sheet groups', () => {
+		const warning = (text: string, at: 'x' | 'y' = 'x', y: PasteAxis = HEAD) =>
+			ok(readPastedPoints(text, at, FLOW, y, SI_UNITS)).warning;
+		// A group never starts with 0, nor has other than three digits after its point.
+		expect(warning('0.500\n0.750')).toBeNull();
+		expect(warning('12.5\n1.000')).toBeNull();
+		expect(warning('1.25\n1.500')).toBeNull();
+		expect(warning('1.0000\n1.5000')).toBeNull();
+		expect(warning('1000.000\n2000.000')).toBeNull();
+		// An exponent is decimal notation; a whole thousand or more would be written grouped.
+		expect(warning('1.000e3\n1.500e3')).toBeNull();
+		expect(warning('1500\n1.000')).toBeNull();
+		// No point at all.
+		expect(warning('0\t46\n500\t40\n750\t30')).toBeNull();
+		// NPSHr and efficiency never reach a thousand: three decimals there are decimals.
+		expect(warning('3.250\n3.500', 'y', NPSHR)).toBeNull();
+		expect(warning('Efficiency (-)\n0.750\n0.820', 'y', EFFICIENCY)).toBeNull();
+		expect(warning('75.000\n82.000', 'y', EFFICIENCY)).toBeNull();
+	});
+
 	it('reads a very long paste without failing (the table refuses it by its rows)', () => {
 		const text = Array.from({ length: 130_000 }, (_, i) => `${i}\t${i}`).join('\n');
 		expect(ok(readPastedPoints(text, 'x', FLOW, HEAD, SI_UNITS)).rows).toHaveLength(130_000);

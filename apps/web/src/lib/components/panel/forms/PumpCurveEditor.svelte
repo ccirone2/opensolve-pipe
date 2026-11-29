@@ -281,36 +281,35 @@
 				check (Settings → Design checks); the solve does not use them.
 			</p>
 			<div class="grid gap-3 sm:grid-cols-2">
-				<!-- Keyed by the other end as stored: a refusal against it goes when it changes. No
-					region and an end not given are one key (null), so a field's own first entry, or
-					clearing a draft's only end, does not draw it again and drop its focus
+				<!-- Each end is given the other as stored or drafted (`partner`): a refusal against it
+					goes when it changes, and the field, its focus and its "Converted from" note stay.
+					Each was drawn again, keyed on the other end, which dropped the note
+					(loose-ends.md §4 WEB-1) and, keyed without `?? null`, the focus
 					(proposals/open-defects.md F4). -->
-				{#key region?.flowMax ?? null}
-					<NumberField
-						label="Allowable operating region, lowest flow"
-						value={region?.flowMin}
-						category="flow"
-						units={ws.units}
-						optional
-						placeholder="Not given"
-						bounds={regionBounds('flowMin')}
-						error={regionErrorAt('flowMin')}
-						onchange={(v) => setRegion('flowMin', v)}
-					/>
-				{/key}
-				{#key region?.flowMin ?? null}
-					<NumberField
-						label="Allowable operating region, highest flow"
-						value={region?.flowMax}
-						category="flow"
-						units={ws.units}
-						optional
-						placeholder="Not given"
-						bounds={regionBounds('flowMax')}
-						error={regionErrorAt('flowMax')}
-						onchange={(v) => setRegion('flowMax', v)}
-					/>
-				{/key}
+				<NumberField
+					label="Allowable operating region, lowest flow"
+					value={region?.flowMin}
+					category="flow"
+					units={ws.units}
+					optional
+					placeholder="Not given"
+					bounds={regionBounds('flowMin')}
+					partner={region?.flowMax}
+					error={regionErrorAt('flowMin')}
+					onchange={(v) => setRegion('flowMin', v)}
+				/>
+				<NumberField
+					label="Allowable operating region, highest flow"
+					value={region?.flowMax}
+					category="flow"
+					units={ws.units}
+					optional
+					placeholder="Not given"
+					bounds={regionBounds('flowMax')}
+					partner={region?.flowMin}
+					error={regionErrorAt('flowMax')}
+					onchange={(v) => setRegion('flowMax', v)}
+				/>
 				<NumberField
 					label="Minimum continuous stable flow"
 					value={curve.minimumContinuousStableFlow}

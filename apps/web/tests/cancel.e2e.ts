@@ -273,7 +273,19 @@ test('the system curve: Cancel and the button that computes it again hand the fo
 }) => {
 	await openExample(page);
 	await solveConverged(page);
-	await hold(page, '/api/v1/system-curve');
+	// One route for the system curve's address, installed here and never removed, so the page's
+	// request interception stays on for the whole test; `answer` picks what it does (loose-ends.md
+	// §4 WEB-2). This test used to remove its only route and install another before two of its
+	// Enters, and in Playwright 1.56.1 removing the last route turns the interception off and
+	// installing one turns it on again: most likely (not proven) the window in which a request
+	// reached the real server and its real curve was drawn.
+	let answer: 'hold' | 'fail' = 'hold';
+	await page.route('**/api/v1/system-curve', async (route) => {
+		// Held: unanswered until the page aborts it. Failing: a made-up server error.
+		if (answer === 'fail') {
+			await route.fulfill({ status: 500, contentType: 'application/json', body: '{}' });
+		}
+	});
 	const pumps = await resultsView(page, 'Pumps');
 	const chart = pumps.getByRole('figure', { name: 'Pump and system curves: Transfer pump' });
 	const cancel = chart.getByRole('button', { name: 'Cancel the system curve' });
@@ -288,15 +300,85 @@ test('the system curve: Cancel and the button that computes it again hand the fo
 	// A failure (made-up server error): Try again takes the focus, and gives it back to Cancel.
 	await page.keyboard.press('Enter');
 	await expect(again).toBeFocused();
-	await page.unroute('**/api/v1/system-curve');
-	await page.route('**/api/v1/system-curve', (route) =>
-		route.fulfill({ status: 500, contentType: 'application/json', body: '{}' })
-	);
+	answer = 'fail';
 	await page.keyboard.press('Enter');
 	const retry = chart.getByRole('button', { name: 'Try again' });
 	await expect(retry).toBeFocused();
-	await page.unroute('**/api/v1/system-curve');
-	await hold(page, '/api/v1/system-curve');
+	answer = 'hold';
 	await page.keyboard.press('Enter');
 	await expect(cancel).toBeFocused();
+});
+
+test('the system curve a solve cancelled is asked again once the solve ends; one the user cancelled waits for its button', async ({
+	page
+}) => {
+	// loose-ends.md §4 CS-9: the pump chart's curve follows the Pumps together card's rule. One
+	// route per address for the whole test, never removed (WEB-2): `curves` picks what the system
+	// curve's does, and every solve from here on is held until the page aborts it.
+	await openExample(page);
+	await solveConverged(page);
+	let curves: 'hold' | 'through' = 'hold';
+	await page.route('**/api/v1/system-curve', async (route) => {
+		// Held: unanswered until the page aborts it. Let through: answered by the API.
+		if (curves === 'through') await route.continue();
+	});
+	await hold(page, '/api/v1/solve');
+	const sent: Request[] = [];
+	page.on('request', (r) => {
+		if (r.url().endsWith('/api/v1/system-curve')) sent.push(r);
+	});
+	const first = page.waitForRequest((r) => r.url().endsWith('/api/v1/system-curve'));
+	const pumps = await resultsView(page, 'Pumps');
+	await first;
+	const chart = pumps.getByRole('figure', { name: 'Pump and system curves: Transfer pump' });
+	await expect(chart.getByText('Computing the system curve for this solve…')).toBeVisible();
+
+	// A change, then Solve: the solve cancels the curve, and the chart says so beside its button.
+	await showPane(page, 'Build');
+	await buildPane(page).getByRole('button', { name: /^Next/ }).click();
+	await expect(currentHeading(page)).toHaveText('Transfer pump');
+	await setNumber(buildPane(page), 'Speed (%)', '90');
+	const abort = aborted(page, '/api/v1/system-curve');
+	await solveButton(page).click();
+	expect((await abort).failure()?.errorText).toBe('net::ERR_ABORTED');
+	await showPane(page, 'Results');
+	const again = chart.getByRole('button', { name: 'Compute the system curve' });
+	await expect(again).toHaveAccessibleDescription(
+		'The system curve was not computed: a new solve was started.'
+	);
+
+	// Cancel solve: the earlier results stay, and their curve is asked again by itself.
+	const asked = page.waitForRequest((r) => r.url().endsWith('/api/v1/system-curve'));
+	await cancelSolve(page).click();
+	await asked;
+	await expect(status(page)).toHaveText(
+		'Solve cancelled. Last finished solve: converged, out of date'
+	);
+	const cancel = chart.getByRole('button', { name: 'Cancel the system curve' });
+	await expect(cancel).toBeVisible();
+	await expect(chart.getByText('Computing the system curve for this solve…')).toBeVisible();
+	expect(sent).toHaveLength(2);
+
+	// The user cancels it: a solve started and cancelled after that asks nothing again, and the
+	// button computes it, let through: one request, and the curve is drawn.
+	await cancel.click();
+	await expect(again).toHaveAccessibleDescription(
+		'The system curve was not computed: you cancelled it.'
+	);
+	await solveButton(page).click();
+	await cancelSolve(page).click();
+	await showPane(page, 'Results');
+	await expect(status(page)).toHaveText(
+		'Solve cancelled. Last finished solve: converged, out of date'
+	);
+	await expect(again).toHaveAccessibleDescription(
+		'The system curve was not computed: you cancelled it.'
+	);
+	expect(sent).toHaveLength(2);
+	curves = 'through';
+	const answer = page.waitForResponse((r) => r.url().endsWith('/api/v1/system-curve'));
+	await again.click();
+	expect((await answer).status()).toBe(200);
+	expect(sent).toHaveLength(3);
+	await expect(chart.getByRole('img')).toHaveAccessibleName(/ and system curve; operating point /);
 });

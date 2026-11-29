@@ -902,6 +902,43 @@ const SHOW_TABLE_BELOW_CANVAS: Readonly<Record<string, number>> = {
 	'390x844': 400
 };
 
+/**
+ * The owner's answer B5 (2026-11-28; docs/proposals/loose-ends.md OW-5, option B): the layout
+ * below the pump chart is accepted as built, with a height budget for the pump card, so that it
+ * cannot grow unnoticed. Held where §15 item 44 measured its growth: the one-off at its defaults
+ * (two pumps, Design checks on, so four toggle chips, on two rows and on three at 320×640; the
+ * Pumps together card closed), the area below the pump canvas, which is the pump card below its
+ * canvas, the 16 px between the two cards and the closed card (1,096, 1,308 and 1,488 px after
+ * S1). At most this: today's height in this container, 1,072, 1,268 and 1,464 px (the pump
+ * card's own part 958, 1,138 and 1,318), with no margin, so a card 20 px taller fails at every
+ * size; the file's + 10 % would let 107 to 146 px through. The text is in the system fonts (TSD
+ * §2.1), so another machine draws it at another height: CI's Chromium drew the same code 16, 48
+ * and 32 px shorter (1,056, 1,220 and 1,432 px, the run on da43e96), so the budget holds there,
+ * and a growth smaller than that passes CI and fails here. A change that rightly makes the card
+ * taller raises the budget on purpose, with its measurement.
+ */
+const BELOW_PUMP_CANVAS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+	'1-one-off': { '1280x800': 1_072, '390x844': 1_268, '320x640': 1_464 }
+};
+
+/** B5's budget at the size shown, in a view that has one (soft, so a run reports every size). */
+function pumpCardPart(
+	page: Page,
+	view: string,
+	where: string,
+	data: Awaited<ReturnType<typeof measure>>
+) {
+	const budget = BELOW_PUMP_CANVAS[view]?.[sizeOf(page)];
+	if (budget === undefined) return;
+	console.log(
+		`${where}: ${data.belowChartHeightPx} px below the pump canvas, the pump card's part ` +
+			`${data.pumpChartBelowCanvasPx} (budget ${budget})`
+	);
+	expect
+		.soft(data.belowChartHeightPx, `the area below the pump canvas, the card closed, ${where}`)
+		.toBeLessThanOrEqual(budget);
+}
+
 /** On screen at a size of its own: not hidden, and not sr-only's 1 px box, which toBeVisible accepts. */
 async function seenBox(locator: Locator): Promise<boolean> {
 	return locator.evaluate((el) => {
@@ -4153,6 +4190,7 @@ async function atEachSize(page: Page, info: TestInfo, view: string, extra: objec
 	await pageHolds(page, `${view} at ${size}`);
 	await pumpChartPart(page, `${view} at ${size}`);
 	const data = await measure(page, info, `${view}-${size}`, extra);
+	pumpCardPart(page, view, `${view} at ${size}`, data);
 	await cardPart(page, view, `${view} at ${size}`, data);
 	await groupTablePart(page, `${view} at ${size}`);
 	await navPart(page, `${view} at ${size}`);
@@ -4173,6 +4211,7 @@ async function atEachSize(page: Page, info: TestInfo, view: string, extra: objec
 	await pageHolds(page, `${view} at 320x640`);
 	await pumpChartPart(page, `${view} at 320x640`);
 	const narrow = await measure(page, info, `${view}-320x640`, extra);
+	pumpCardPart(page, view, `${view} at 320x640`, narrow);
 	await cardPart(page, view, `${view} at 320x640`, narrow);
 	await groupTablePart(page, `${view} at 320x640`);
 	await navPart(page, `${view} at 320x640`);

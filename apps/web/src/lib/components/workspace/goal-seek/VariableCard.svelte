@@ -4,7 +4,9 @@
 	the scenario shown, or outside the bounds, said so), and its From and To bounds in display
 	units. Their bounds are the field's own (the schema, a valve type's setpoint bounds, a
 	controlled pump's maximum speed above its minimum) and each other's (x-ordered-fields: From
-	below To); an entry outside them is refused at the field. The defaults are shown while both
+	below To); an entry outside them is refused at the field, and a refusal against the other bound
+	goes when that bound as stored changes (NumberField `partner`; loose-ends.md §4 WEB-1, found in
+	its review). The defaults are shown while both
 	bounds are unchanged. A variable that no longer applies in the case shown says why and blocks
 	Run until it is removed or the case is switched back.
 -->
@@ -97,6 +99,7 @@
 				gauge={!!spec.options.gauge}
 				units={ws.displayUnits}
 				bounds={bounds.lower}
+				partner={variable.upper}
 				onchange={(lower) => {
 					if (lower === null) return false;
 					onchange({ ...variable, lower });
@@ -111,6 +114,7 @@
 				gauge={!!spec.options.gauge}
 				units={ws.displayUnits}
 				bounds={bounds.upper}
+				partner={variable.lower}
 				onchange={(upper) => {
 					if (upper === null) return false;
 					onchange({ ...variable, upper });

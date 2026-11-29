@@ -92,6 +92,14 @@
 		 */
 		reset?: number;
 		/**
+		 * The stored value of the field this one is ordered against, the other end of a pair (a
+		 * lowest and a highest flow, a minimum and a maximum; x-ordered-fields). When it changes,
+		 * the field drops its own refusal and unstored text, which may be about the old value, and
+		 * keeps its "Converted from" note, which is about its own (loose-ends.md §4 WEB-1). Not
+		 * given and null are one value.
+		 */
+		partner?: number | null;
+		/**
 		 * Offered the pasted text first (a table's column or rows, PointsTable): return true when
 		 * it took the paste, and the field then takes nothing.
 		 */
@@ -124,7 +132,8 @@
 		describedby,
 		onpaste,
 		ownUnitOnly = false,
-		reset = 0
+		reset = 0,
+		partner
 	}: Props = $props();
 
 	const mode = useFieldMode();
@@ -179,6 +188,19 @@
 		text = shown;
 		inputError = null;
 		converted = null;
+		enteredText = null;
+	});
+	// The other end of a pair moved (`partner`): a refusal against its old value goes with the
+	// text it refused, and the note stays. `reset` drops the note too; the redraw this replaces
+	// (a {#key} on the other end) dropped the note, and the focus that Tab was moving into the
+	// field (loose-ends.md §4 WEB-1, WEB-1b).
+	let lastPartner = untrack(() => partner ?? null);
+	$effect.pre(() => {
+		const now = partner ?? null;
+		if (now === lastPartner) return;
+		lastPartner = now;
+		text = shown;
+		inputError = null;
 		enteredText = null;
 	});
 	/** The polite line, drawn at the first conversion, and the words it says. */

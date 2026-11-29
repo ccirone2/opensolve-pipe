@@ -241,6 +241,39 @@ describe('setting up a goal seek', () => {
 		expect(runButton()).toHaveAccessibleName('Run goal seek on Winter');
 	});
 
+	it('drops a bound’s refusal against the other bound once that bound as stored moves', async () => {
+		// x-ordered-fields, From below To: the pair's refusal is about the other bound's old value
+		// (NumberField `partner`; loose-ends.md §4 WEB-1, the fourth pair, found in its review).
+		const { ws } = mount();
+		const d = await open();
+		const variable = within(d.getByRole('group', { name: /Transfer pump · Speed/ }));
+		const from = variable.getByRole('textbox', { name: /^From/ });
+		const to = variable.getByRole('textbox', { name: /^To/ });
+		const enter = async (field: HTMLElement, text: string) => {
+			field.focus();
+			await fireEvent.input(field, { target: { value: text } });
+			await fireEvent.keyDown(field, { key: 'Enter' });
+		};
+		await enter(to, '60');
+		await enter(from, '80');
+		expect(from).toHaveAttribute('aria-invalid', 'true');
+		expect(from).toHaveAccessibleDescription(/Must be less than 60 %\./);
+		expect(ws.goalSeekSetup.variables[0]).toMatchObject({ lower: 0.2, upper: 0.6 });
+		await enter(to, '90');
+		expect(ws.goalSeekSetup.variables[0]).toMatchObject({ lower: 0.2, upper: 0.9 });
+		expect(from).not.toHaveAttribute('aria-invalid');
+		expect(from).not.toHaveAccessibleDescription(/Must be less than/);
+		expect(from).toHaveValue('20');
+		// And the other way: To refused against From, then From moves.
+		await enter(from, '50');
+		await enter(to, '40');
+		expect(to).toHaveAttribute('aria-invalid', 'true');
+		expect(to).toHaveAccessibleDescription(/Must be greater than 50 %\./);
+		await enter(from, '30');
+		expect(to).not.toHaveAttribute('aria-invalid');
+		expect(to).toHaveValue('90');
+	});
+
 	it('the Dialog has the xl size', async () => {
 		mount();
 		await open();

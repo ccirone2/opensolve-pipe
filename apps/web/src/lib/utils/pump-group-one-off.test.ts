@@ -310,7 +310,7 @@ describe('the rest of the network and the duty claim', () => {
 				"Not said: this case's own duty is not on the curve (several steady states can exist; the duty is the one the solve found)"
 		});
 		expect(DUTY_CLAIM_RULE).toBe(
-			"A ring is called a point of the group system curve shown only when its case, as solved, is the same as this one outside the station, its station flow is above zero, the curve has a rise at the computed flows on both sides of it or is vertical at its flow with its rise in the range that holds there, and this case's own duty is on the curve. Its duty is then a steady state of the same rest of the network, so it lies on the curve wherever the rest has one state at its flow; the curve is drawn through sampled points, each the state the system curve's starts find."
+			"A ring is called a point of the group system curve shown only when its case, as solved, is the same as this one outside the station, its station flow is above zero, the curve has a rise at the computed flows on both sides of it (the foot of a vertical part counting as one) or is vertical at its flow with its rise in the range that holds there, and this case's own duty is on the curve. Its duty is then a steady state of the same rest of the network, so it lies on the curve wherever the rest has one state at its flow; the curve is drawn through sampled points, each the state the system curve's starts find."
 		);
 	});
 });
@@ -2391,5 +2391,56 @@ describe('a ring on the group system curve’s vertical part (open-defects-2.md 
 		expect(old).toMatchObject({ state: 'ready', number: 2, claim: 'vertical' });
 		expect(old!.words).toBe(DUTY_CLAIM_WORDS.vertical);
 		expect(old!.words).not.toMatch(/no rise next to its flow/);
+	});
+});
+
+// docs/proposals/loose-ends.md §2 SC-4: a ring at a flow limit no grid flow lands on is read on the
+// group system curve's limit point, merged with its points (system-curve-line.ts
+// groupSystemCurvePoints), as the chart draws it. The fcv-outside answer: FC passes at most
+// 60 L/s, its limit point there is FC at its switch, any rise at or above its openHead holding,
+// and the case's own system duty check agrees. The rings are made up, at FC's cap, as a lineup
+// that reaches it puts its duty (loose-ends.md SC-4's duty/standby example).
+describe('a ring at the group system curve’s limit point (loose-ends.md SC-4)', () => {
+	const system = body(named('fcv-outside').systemCurve!);
+	const limit = system.limitPoints[0]!;
+	const at = (head: number, s: PumpGroupCurveResponse = system) =>
+		dutyClaim({ shared: true, duty: { flow: limit.flow, head }, system: s });
+
+	it('is a point of the curve on its vertical part, and off it below the foot', () => {
+		expect(limit).toMatchObject({ reason: 'valve_at_switch', openHeadBound: 'lower' });
+		expect(system.systemPoints.map((p) => p.flow)).not.toContain(limit.flow);
+		expect(system.systemDutyCheck!.agrees).toBe(true);
+		const foot = limit.openHead!;
+		expect(at(foot + 2)).toBe('on');
+		expect(at(foot)).toBe('on');
+		expect(at(foot - 2)).toBe('off_vertical');
+		// An API before 1.6.3, no limit point: the ring lies between a point with a rise and one
+		// beyond the limit, so the curve has no rise next to it.
+		const old = structuredClone(system) as Partial<PumpGroupCurveResponse>;
+		delete old.limitPoints;
+		expect(at(foot + 2, old as PumpGroupCurveResponse)).toBe('gap');
+		expect(at(foot + 2, { ...system, limitPoints: [] })).toBe('gap');
+	});
+
+	// The skeptics' review of 2026-11-28: between the curve's last grid flow and the limit point the
+	// chart draws the line to the vertical's foot (systemLine: a point with a vertical part is drawn
+	// at its openHead), so a ring there has a rise on either side; the curve is not said to have none.
+	it('a ring between the last grid flow and the limit point has the line on either side', () => {
+		const last = system.systemPoints.filter((p) => p.flow < limit.flow).at(-1)!;
+		expect(last.head).not.toBeNull();
+		const next = system.systemPoints.find((p) => p.flow > limit.flow)!;
+		expect(next).toMatchObject({ head: null, reason: 'beyond_limit' });
+		const flow = (last.flow + limit.flow) / 2;
+		const ring = (s: PumpGroupCurveResponse) =>
+			dutyClaim({ shared: true, duty: { flow, head: last.head! + 0.2 }, system: s });
+		expect(ring(system)).toBe('on');
+		// Without the limit point, its neighbour above is beyond the limit: no rise there.
+		expect(ring({ ...system, limitPoints: [] })).toBe('gap');
+		// The case's own check disagreeing says so, as for any ring between two rises.
+		const disagrees = {
+			...system,
+			systemDutyCheck: { ...system.systemDutyCheck!, agrees: false }
+		};
+		expect(ring(disagrees)).toBe('shown_duty');
 	});
 });

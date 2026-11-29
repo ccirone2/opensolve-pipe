@@ -18,7 +18,7 @@ from typing import Any, Literal, Self
 from pydantic import ConfigDict, Field, model_validator
 from pydantic.config import JsonDict
 
-from .api import SystemCurveReason, SystemCurveStart
+from .api import SystemCurvePoint, SystemCurveReason, SystemCurveStart
 from .base import CamelModel, Identifier, OutputModel
 from .project import Project
 from .results import MethodsSection
@@ -390,6 +390,24 @@ class PumpGroupCurveResponse(OutputModel):
     )
     flow_range: FlowRange | None = Field(
         description="curve 'system': the flows the points span; null otherwise"
+    )
+    limit_points: list[SystemCurvePoint] = Field(
+        description=(
+            "curve 'system': the group system curve's limit points, as /system-curve's "
+            "limitPoints (docs/proposals/open-defects-2.md §3 C3) with the station's inlet S and "
+            "outlet D in place of the pump's suction and discharge and its rise in place of the "
+            "head: one at the flow limit, above which no steady state carries the station's flow "
+            "(every way from D back to S passes a cut of FCVs at their setpoints and one-way "
+            "elements against the flow, with the assigned flows), and one at its floor, below "
+            "which none does, each where it is positive and finite, lies inside the flows the "
+            "points span and inside the window between the two, and is neither one of "
+            "systemPoints' evenly spaced flows nor the duty's flow (to within the status rules' "
+            "and the solver's tolerances, where a point of systemPoints already stands for it). "
+            "There the curve is often vertical (valve_at_switch: openHead and openHeadBound). Each "
+            "is solved alone after systemPoints, from the network's initial state, so those are "
+            "what they are without it; npshAvailable is null (no NPSHa along a group curve). In "
+            "flow order; empty for curve 'group' and otherwise"
+        )
     )
     methods: MethodsSection = Field(description="How the station and its curve are computed")
     method_version: str

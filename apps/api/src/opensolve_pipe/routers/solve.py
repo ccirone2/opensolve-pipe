@@ -119,7 +119,8 @@ async def pump_group_curve_endpoint(
     inlet S and outlet D held a rise apart, every element inside on its own law and rules, from
     the duty's rise outward. curve 'system': the rest of the network with the station's flow
     forced from S to D, every element inside held closed (each pump's system curve with the
-    whole station in place of one pump).
+    whole station in place of one pump), then its limit points, as /system-curve's
+    (limitPoints).
 
     Checks in order: the request (400), the scenario (404, then 400 for its values), the case's
     fluid (400), pump ids that name no pump (404, all listed), the case's topology (422), whether
@@ -155,6 +156,7 @@ async def pump_group_curve_endpoint(
         system_duty_check=curve.system_duty_check,
         system_points=curve.system_points,
         flow_range=curve.flow_range,
+        limit_points=[_point(p) for p in curve.limit_points],
         methods=curve.methods,
         method_version=METHOD_VERSION,
         scenario=scenario,

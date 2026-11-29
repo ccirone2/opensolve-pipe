@@ -18,6 +18,14 @@
  * A pump group's system curve (CLAUDE.md D21, slice 4b) has the same points and reasons, with the
  * station's inlet and outlet in place of the pump's suction and discharge and its rise in place
  * of the pump's head (`subject: 'station'`), as the API words them.
+ *
+ * `valve_at_switch` holds two cases with the same data (componentIds, openHead, openHeadBound),
+ * so the API's sentence says which, in the words the published reason states for each
+ * (docs/proposals/loose-ends.md §2 SC-3, since 1.6.3): a control valve at its switch, which
+ * "could also hold it throttled" (`AT_SWITCH`); or, at the flow limit, every element across the
+ * cut passing no flow (a check valve, an FCV with nothing to pass, a pump, open at zero flow; a
+ * PRV or PSV at its setting), which could also be closed, any head at or above `openHead` holding
+ * (`AT_LIMIT`). A sentence in neither's words is kept as the API's.
  */
 import type { Component, Project, SystemCurveResponse, UnitPreferences } from '../api/types';
 import { readableText } from './flag-text';
@@ -85,6 +93,18 @@ const STARTS: Readonly<Record<string, string>> = {
 	initial: "the network's initial state",
 	initial_open: 'that state with its control valves open'
 };
+
+/**
+ * The API's words for a `valve_at_switch` point at the flow limit where every element across the
+ * cut passes no flow (system_curve.py `_closed_at_limit`; loose-ends.md §2 SC-3): "… is
+ * undetermined: at this flow, the flow limit, check valve 'V1' passes no flow …". Its data is that
+ * of a valve at its switch (`_switch_message`: "… is undetermined: at this flow FCV 'V1' passes
+ * exactly its setpoint flow, so the valve could also hold it throttled …", `AT_SWITCH`), so only
+ * its sentence tells the two apart: the published reason (SystemCurvePoint.reason's description)
+ * states both cases' words, and the API's tests hold every message of each to them.
+ */
+const AT_LIMIT = / is undetermined: at this flow, the flow limit, /;
+const AT_SWITCH = /could also hold it throttled/;
 
 const way = (w: Words) =>
 	`a side of the ${w.noun} reaches no reservoir or reference node, nor the ${w.noun}'s other side, ` +
@@ -212,10 +232,42 @@ function told(point: SystemCurvePoint, context: SystemCurveTextContext): string 
 			);
 		}
 		case 'valve_at_switch': {
+			const head = point.openHead;
+			if (AT_LIMIT.test(point.message)) {
+				// Every element across the cut passes no flow at the limit, and closed could hold any
+				// higher head (SC-3): always 'lower', each element's rule in the API's order.
+				const ruled = ids.length ? rules(ids) : null;
+				if (ruled === null || point.openHeadBound !== 'lower' || !finite(head)) return null;
+				const one = ids.length === 1;
+				const [passes, it, them] = one ? ['passes', 'it', 'it'] : ['pass', 'they', 'them'];
+				// As solved, as the API's sentence ends: all open at zero flow, or all PRVs and PSVs at
+				// their settings; a mix, which it names one by one, keeps its sentence.
+				const open = `with ${them} open at zero flow`;
+				const setting = one
+					? 'with it at its setting, passing no flow'
+					: 'with them at their settings, passing no flow';
+				const atSettings = ids.every((id) => {
+					const kind = ruleKind(componentById(solved, id));
+					return kind === 'prv' || kind === 'psv';
+				});
+				const state = point.message.includes(`(${open})`)
+					? open
+					: point.message.includes(`(${setting})`) && atSettings
+						? setting
+						: null;
+				if (state === null) return null;
+				return (
+					`The ${w.head} across the ${w.noun} is undetermined: at this flow, the flow limit, ` +
+					`${names(ids)} ${passes} no flow (${ruled}), so ${it} could also be closed, with any ` +
+					`${w.head} across the ${w.noun} at or above ${formatValue(head, 'head', units)} ` +
+					`(${state}), and no reservoir or reference node fixes the pressure between ${them} ` +
+					`and the ${w.noun}.`
+				);
+			}
+			if (!AT_SWITCH.test(point.message)) return null;
 			const valveId = ids.length === 1 ? ids[0] : undefined;
 			const valve = valveId === undefined ? undefined : componentById(solved, valveId);
 			const kind = valve?.type === 'valve' ? valve.valveType : null;
-			const head = point.openHead;
 			const side =
 				point.openHeadBound === 'lower'
 					? 'above'

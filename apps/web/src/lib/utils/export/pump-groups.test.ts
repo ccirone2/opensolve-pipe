@@ -40,6 +40,7 @@ import {
 } from '../pump-group-chart';
 import { refusalWords, wordsText } from '../pump-groups';
 import { flagsForElement, pumpStatusLabel } from '../results';
+import { groupSystemCurvePoints } from '../system-curve-line';
 import { displayUnit, fromSI, type UnitCategory } from '../units';
 import { fixtureInput, readSheet, sheetIds, type ReadSheet } from './export-testing.testing';
 import { buildExport, type CellValue, type ExportBundle, type ExportInput } from './model';
@@ -129,7 +130,8 @@ function pointOf(input: ExportInput, t: ReadSheet, row: readonly CellValue[]) {
 
 function systemPointOf(input: ExportInput, t: ReadSheet, row: readonly CellValue[]) {
 	const { system } = rowGroup(input, t, row);
-	const points = [...system!.systemPoints].sort((a, b) => a.flow - b.flow);
+	// Its points and its limit points in flow order, as the card lists them (loose-ends.md SC-4).
+	const points = groupSystemCurvePoints(system!);
 	return { system: system!, point: points[(t.get(row, 'Point #') as number) - 1]! };
 }
 
@@ -300,6 +302,7 @@ function expectedHeaders(units: 'si' | 'display'): Record<string, string[]> {
 			`Rise [${h}]`,
 			'Converged',
 			'At the duty flow',
+			'At a flow limit',
 			'Reason code',
 			'Reason',
 			'Message (as reported, SI)',
@@ -362,8 +365,9 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 			expect(readSheet(bundle, 'group-curve-members').rows).toHaveLength(
 				count(group) + count(offGroup)
 			);
+			// The group system curve's points and its limit points (loose-ends.md SC-4).
 			expect(readSheet(bundle, 'group-system-curves').rows).toHaveLength(
-				system.systemPoints.length
+				groupSystemCurvePoints(system).length
 			);
 			for (const id of IDS) {
 				const sheet = bundle.sheets.find((s) => s.id === id)!;
@@ -398,7 +402,7 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 			).toEqual(members);
 			const y = readSheet(bundle, 'group-system-curves');
 			expect(y.rows.map((r) => [y.get(r, 'Case id'), y.get(r, 'Point #')])).toEqual(
-				system.systemPoints.map((_, i) => [null, i + 1])
+				groupSystemCurvePoints(system).map((_, i) => [null, i + 1])
 			);
 			const g = readSheet(bundle, 'pump-group-members');
 			expect(g.rows.map((r) => [g.get(r, 'Case id'), g.get(r, 'Pump id')])).toEqual([
@@ -464,7 +468,7 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 				system.systemDutyCheck!.message
 			);
 			expect(t.get(b!, 'Group system curve')).toBe(
-				`Included (${system.systemPoints.length} points)`
+				`Included (${groupSystemCurvePoints(system).length} points)`
 			);
 			expect(t.get(s!, 'Duty check')).toBe(dutyCheckState(offGroup));
 			expect(t.get(s!, 'Duty check (as reported, SI)')).toBe(offGroup.dutyCheck!.message);
@@ -499,19 +503,56 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 			expect(t.get(offPb, 'Lost on its way')).toBeNull();
 		});
 
+		// docs/proposals/loose-ends.md §2 SC-4: the base case's group system curve has a limit point
+		// at FC's 60 L/s, no grid flow there (FC at its switch), solved after the grid. It is a row
+		// in flow order, marked At a flow limit, as the System curves sheet writes a pump's (§2.6).
+		it('writes the group system curve’s limit point as a row in flow order, marked At a flow limit', () => {
+			const y = readSheet(bundle, 'group-system-curves');
+			expect(system.limitPoints).toHaveLength(1);
+			const limit = system.limitPoints[0]!;
+			const before = system.systemPoints.filter((p) => p.flow < limit.flow).length;
+			const marked = y.rows.filter((r) => y.get(r, 'At a flow limit') === true);
+			expect(marked).toHaveLength(1);
+			const row = marked[0]!;
+			expect(y.rows.indexOf(row)).toBe(before);
+			expect(y.get(row, 'Point #')).toBe(before + 1);
+			expect(y.get(row, 'Station flow')).toBe(
+				units === 'si' ? limit.flow : fromSI(limit.flow, displayUnit('flow', input.prefs))
+			);
+			expect(y.get(row, 'Rise')).toBeNull();
+			expect(y.get(row, 'Open-valve rise')).toBe(
+				units === 'si' ? limit.openHead : fromSI(limit.openHead!, displayUnit('head', input.prefs))
+			);
+			expect(y.get(row, 'Open-valve rise bound')).toBe('lower');
+			expect(y.get(row, 'Converged')).toBe(false);
+			expect(y.get(row, 'At the duty flow')).toBe(false);
+			expect(y.get(row, 'Reason code')).toBe('valve_at_switch');
+			expect(y.get(row, 'Component ids')).toBe('FC');
+			expect(y.get(row, 'Message (as reported, SI)')).toBe(limit.message);
+			expect(y.get(row, 'Reason')).toMatch(
+				/^The rise across the station is undetermined: at this flow Control valve FC passes exactly its flow setpoint/
+			);
+			// Every other row is one of the grid's, unmarked, in its order.
+			const grid = y.rows.filter((r) => r !== row);
+			expect(grid.map((r) => y.get(r, 'At a flow limit'))).toEqual(
+				system.systemPoints.map(() => false)
+			);
+		});
+
 		it('every reason is the card’s data table’s, with the server’s code, message and data', () => {
 			const y = readSheet(bundle, 'group-system-curves');
 			const notes = groupSystemRows(system, prefs, {
 				project: input.project,
 				solved: base!.inputs!
 			});
-			const points = [...system.systemPoints].sort((a, b) => a.flow - b.flow);
+			const points = groupSystemCurvePoints(system);
 			expect(y.column('Reason')).toEqual(notes.map((n) => n.note || null));
 			let beyond = 0;
 			for (const [i, row] of y.rows.entries()) {
 				const p = points[i]!;
 				expect(y.get(row, 'Converged')).toBe(p.converged);
 				expect(y.get(row, 'At the duty flow')).toBe(p.isDuty);
+				expect(y.get(row, 'At a flow limit')).toBe(p.atLimit);
 				expect(y.get(row, 'Reason code')).toBe(p.reason);
 				expect(y.get(row, 'Message (as reported, SI)')).toBe(p.message || null);
 				expect(y.get(row, 'Open-valve rise bound')).toBe(p.openHeadBound);
@@ -720,7 +761,7 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 			const offTail = ['', 'Pumps together: PA+PB, group curve', ...groupMethodsLines(offGroup)];
 			expect(tail(null, baseTail.length)).toEqual(baseTail);
 			expect(tail('S1', offTail.length)).toEqual(offTail);
-			expect(groupMethodsLines(group)[0]).toBe('Pump group (calculation methods 1.6.2)');
+			expect(groupMethodsLines(group)[0]).toBe('Pump group (calculation methods 1.6.3)');
 			expect(groupMethodsLines(group)).toContain('References:');
 			// Before them, the case's own methods text, as without groups.
 			const plain = readSheet(buildExport(withoutGroups(input)), 'methods');

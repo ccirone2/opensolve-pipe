@@ -83,6 +83,8 @@ const FCV_RULE = 'an FCV passes neither reverse flow nor more than its flow setp
 const CHECK_RULE = 'a check valve passes no reverse flow';
 const PRV_RULE =
 	'a PRV passes no reverse flow, and no flow while the pressure its outlet side needs is above its setting';
+const PSV_RULE =
+	'a PSV passes no reverse flow, and no flow while the pressure at its inlet would fall below its setting';
 const NO_WAY =
 	"the flow has no way through: a side of the pump reaches no reservoir or reference node, nor the pump's other side, through elements that can open (every element but those closed by a status the user set)";
 
@@ -338,6 +340,174 @@ describe('an undetermined head', () => {
 		expect(systemPointNote(psv, SI).text).toContain(
 			'Back-pressure valve has the pressure at its inlet at its setting'
 		);
+	});
+});
+
+// docs/proposals/loose-ends.md §2 SC-3: at the flow limit, every element across the cut passes
+// no flow (a check valve, an FCV with nothing to pass), and closed it could hold any higher head.
+// The API reuses valve_at_switch with the same data as a valve at its switch (one id, openHead,
+// openHeadBound 'lower'), so its sentence says which (system_curve.py _closed_at_limit). The
+// messages are the API's wording for each case, as `_closed_at_limit` and `_switch_message` write
+// it; the first pair is the API's answer for one FCV at both of its limit points
+// (tests/unit/test_system_curve_limit_points.py `_floor`: V1 at its setpoint at the floor, 15 L/s,
+// and passing nothing at the limit, 20 L/s), with V1 renamed V here.
+describe('at the flow limit, every element across the cut passing no flow (loose-ends.md SC-3)', () => {
+	const API = {
+		check:
+			"the head across the pump is undetermined: at this flow, the flow limit, check valve 'CV' passes no flow (a check valve passes no reverse flow), so it could also be closed, with any head across the pump at or above 1.20091 m (with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump",
+		fcvNothing:
+			"the head across the pump is undetermined: at this flow, the flow limit, FCV 'V' passes no flow (an FCV passes neither reverse flow nor more than its setpoint), so it could also be closed, with any head across the pump at or above 1.20091 m (with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump",
+		fcvSetpoint:
+			"the head across the pump is undetermined: at this flow FCV 'V' passes exactly its setpoint flow, so the valve could also hold it throttled, with any head across the pump at or below 0.604656 m (with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the pump",
+		two: "the head across the pump is undetermined: at this flow, the flow limit, check valve 'CV' and FCV 'V' pass no flow (an FCV passes neither reverse flow nor more than its setpoint; a check valve passes no reverse flow), so they could also be closed, with any head across the pump at or above 1.20091 m (with them open at zero flow), and no reservoir or reference node fixes the pressure between them and the pump",
+		pump: "the head across the pump is undetermined: at this flow, the flow limit, pump 'P2' passes no flow (a pump passes no reverse flow, nor any flow against more than its shutoff head), so it could also be closed, with any head across the pump at or above 46.2009 m (with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump",
+		station:
+			"the rise across the station is undetermined: at this flow, the flow limit, check valve 'CV' passes no flow (a check valve passes no reverse flow), so it could also be closed, with any rise across the station at or above 1.20091 m (with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the station"
+	};
+	const head = 1.2009147309991164;
+	const atLimit = (componentIds: string[], message: string, openHead = head) =>
+		systemCurvePoint({
+			flow: 0.02,
+			reason: 'valve_at_switch',
+			componentIds,
+			openHead,
+			openHeadBound: 'lower',
+			message
+		});
+
+	it('a check valve: it passes no flow, so it could also be closed, any head at or above the open head holding', () => {
+		const point = atLimit(['CV'], API.check);
+		expect(systemPointNote(point, SI)).toEqual({
+			text:
+				'The head across the pump is undetermined: at this flow, the flow limit, Non-return valve passes no flow ' +
+				`(${CHECK_RULE}), so it could also be closed, with any head across the pump at or above 1.201 m ` +
+				'(with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump.',
+			detail: API.check
+		});
+		expect(systemPointNote(point, US).text).toContain(`at or above ${sig4(head / FT)} ft`);
+		// A stop-check valve is a check valve to the rules (status.RULES).
+		expect(systemPointNote(atLimit(['SC'], API.check), SI).text).toContain(
+			`Stop check passes no flow (${CHECK_RULE}), so it could also be closed`
+		);
+	});
+
+	it('an FCV passing nothing at the limit is told apart from the same FCV at its setpoint by the API’s sentence', () => {
+		const nothing = systemPointNote(atLimit(['V'], API.fcvNothing), SI);
+		expect(nothing).toEqual({
+			text:
+				'The head across the pump is undetermined: at this flow, the flow limit, Flow limiter passes no flow ' +
+				`(${FCV_RULE}), so it could also be closed, with any head across the pump at or above 1.201 m ` +
+				'(with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump.',
+			detail: API.fcvNothing
+		});
+		expect(nothing.text).not.toContain('passes exactly its flow setpoint');
+		// The same valve at its setpoint, the floor's point: the data alike but for the bound.
+		const setpoint = systemCurvePoint({
+			flow: 0.015,
+			reason: 'valve_at_switch',
+			componentIds: ['V'],
+			openHead: 0.6046563085535155,
+			openHeadBound: 'upper',
+			message: API.fcvSetpoint
+		});
+		expect(systemPointNote(setpoint, SI).text).toBe(
+			'The head across the pump is undetermined: at this flow Flow limiter passes exactly its flow setpoint, so it could also hold the flow throttled, ' +
+				'with any head across the pump at or below 0.6047 m (its head with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the pump.'
+		);
+	});
+
+	it('several elements, or a pump: the plural, and each kind’s rule in the API’s order', () => {
+		expect(systemPointNote(atLimit(['CV', 'V'], API.two), SI).text).toBe(
+			'The head across the pump is undetermined: at this flow, the flow limit, Non-return valve and Flow limiter pass no flow ' +
+				`(${FCV_RULE}; ${CHECK_RULE}), so they could also be closed, with any head across the pump at or above 1.201 m ` +
+				'(with them open at zero flow), and no reservoir or reference node fixes the pressure between them and the pump.'
+		);
+		expect(systemPointNote(atLimit(['P2'], API.pump, 46.2009), SI).text).toBe(
+			'The head across the pump is undetermined: at this flow, the flow limit, Loop pump passes no flow ' +
+				'(a pump passes no reverse flow, nor any flow against more than its shutoff head), so it could also be closed, ' +
+				'with any head across the pump at or above 46.2 m (with it open at zero flow), and no reservoir or reference node ' +
+				'fixes the pressure between it and the pump.'
+		);
+	});
+
+	it('in a station’s words: its rise, and the station', () => {
+		expect(systemPointNote(atLimit(['CV'], API.station), { ...SI, subject: 'station' }).text).toBe(
+			'The rise across the station is undetermined: at this flow, the flow limit, Non-return valve passes no flow ' +
+				`(${CHECK_RULE}), so it could also be closed, with any rise across the station at or above 1.201 m ` +
+				'(with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the station.'
+		);
+	});
+
+	it("keeps the API's sentence when the data is not as the case needs", () => {
+		for (const point of [
+			// Not the bound the case states ('lower' always), no open head, an element of no rule.
+			{ ...atLimit(['CV'], API.check), openHeadBound: 'upper' as const },
+			atLimit(['CV'], API.check, null as unknown as number),
+			atLimit(['G'], API.check),
+			atLimit(['X9'], API.check),
+			atLimit([], API.check)
+		]) {
+			expect(systemPointNote(point, SI)).toEqual({ text: API.check });
+		}
+	});
+
+	// A PRV or PSV active at its setting, passing no flow, is one of the elements too (the skeptics'
+	// review of 2026-11-28): the API says so in its sentence's last words, as system_curve.py
+	// `_closed_at_limit` writes them (tests/unit/test_system_curve_closed_at_limit.py `_at_setting`),
+	// with the open head the head as solved. The first is the API's answer for the skeptics' network
+	// B, its PRV renamed PR.
+	const SETTING = {
+		prv: "the head across the pump is undetermined: at this flow, the flow limit, PRV 'PR' passes no flow (a PRV passes no reverse flow, and no flow while the pressure its outlet side needs is above its setting), so it could also be closed, with any head across the pump at or above -8.58149 m (with it at its setting, passing no flow), and no reservoir or reference node fixes the pressure between it and the pump",
+		two: "the head across the pump is undetermined: at this flow, the flow limit, PRV 'PR' and PSV 'PS' pass no flow (a PRV passes no reverse flow, and no flow while the pressure its outlet side needs is above its setting; a PSV passes no reverse flow, and no flow while the pressure at its inlet would fall below its setting), so they could also be closed, with any head across the pump at or above 7.34537 m (with them at their settings, passing no flow), and no reservoir or reference node fixes the pressure between them and the pump",
+		mixed:
+			"the head across the pump is undetermined: at this flow, the flow limit, check valve 'CV' and PRV 'PR' pass no flow (a PRV passes no reverse flow, and no flow while the pressure its outlet side needs is above its setting; a check valve passes no reverse flow), so they could also be closed, with any head across the pump at or above 7.34537 m (with check valve 'CV' open at zero flow and PRV 'PR' at its setting, passing no flow), and no reservoir or reference node fixes the pressure between them and the pump"
+	};
+
+	it('a PRV or PSV at its setting, passing no flow: told so, the open head the head as solved', () => {
+		const prv = atLimit(['PR'], SETTING.prv, -8.581487944572743);
+		expect(systemPointNote(prv, SI)).toEqual({
+			text:
+				'The head across the pump is undetermined: at this flow, the flow limit, Pressure reducer passes no flow ' +
+				`(${PRV_RULE}), so it could also be closed, with any head across the pump at or above -8.581 m ` +
+				'(with it at its setting, passing no flow), and no reservoir or reference node fixes the pressure between it and the pump.',
+			detail: SETTING.prv
+		});
+		expect(systemPointNote(atLimit(['PR', 'PS'], SETTING.two, 7.345365407568966), SI).text).toBe(
+			'The head across the pump is undetermined: at this flow, the flow limit, Pressure reducer and Back-pressure valve pass no flow ' +
+				`(${PRV_RULE}; ${PSV_RULE}), so they could also be closed, with any head across the pump at or above 7.345 m ` +
+				'(with them at their settings, passing no flow), and no reservoir or reference node fixes the pressure between them and the pump.'
+		);
+		// Some open at zero flow and some at their settings: the API's sentence, which names each.
+		expect(systemPointNote(atLimit(['CV', 'PR'], SETTING.mixed, 7.345365407568966), SI)).toEqual({
+			text: SETTING.mixed
+		});
+		// At its setting, by the API's words, but an element of another kind in the project: the
+		// API's sentence.
+		const check = SETTING.prv.replace("PRV 'PR'", "check valve 'CV'");
+		expect(systemPointNote(atLimit(['CV'], check, -8.581487944572743), SI)).toEqual({
+			text: check
+		});
+	});
+
+	it("keeps the API's sentence when it says neither case's words (the published reason states them)", () => {
+		// The skeptics' rewording of the first 1.6.3 build: an FCV passing nothing at the limit, in
+		// words that are neither the limit case's nor a valve at its switch's, is not told as a valve
+		// passing exactly its flow setpoint (which it does not); the API's sentence is kept.
+		const reworded = API.fcvNothing.replace(
+			'at this flow, the flow limit, ',
+			'at this flow (the flow limit), '
+		);
+		expect(systemPointNote(atLimit(['V'], reworded), SI)).toEqual({ text: reworded });
+		const switchWords = API.fcvSetpoint.replace('could also hold it throttled', 'may throttle');
+		const atSwitch = systemCurvePoint({
+			flow: 0.015,
+			reason: 'valve_at_switch',
+			componentIds: ['V'],
+			openHead: 0.6046563085535155,
+			openHeadBound: 'upper',
+			message: switchWords
+		});
+		expect(systemPointNote(atSwitch, SI)).toEqual({ text: switchWords });
 	});
 });
 

@@ -784,11 +784,15 @@ def methods_summary(
                     "its setpoint, is also solved with each such FCV held open, to find whether "
                     "it sits at its switch. A point has no head where no "
                     "steady state carries its flow, where its head is undetermined (a side of "
-                    "the pump with no fixed pressure, or a control valve in series at its "
-                    "switch, which could also hold the flow throttled with any higher head) or "
-                    "where its solve does not converge; its message says which."
-                    + system_curve_control
-                    + system_curve_assigned,
+                    "the pump with no fixed pressure, a control valve in series at its "
+                    "switch, which could also hold the flow throttled with any higher head, or, "
+                    "at that limit, every element across the cut passing no flow, open at zero "
+                    "flow or a PRV or PSV at its setting, which could also be closed with any "
+                    "higher head where nothing else fixes the pressure between them and the "
+                    "pump and nothing that pressure moves changes its status; where heads below "
+                    "the one solved may hold too, or something bounds that move, the point keeps "
+                    "the head as solved) or where its solve does not converge; its message says "
+                    "which." + system_curve_control + system_curve_assigned,
                     *speed_control_items,
                 ],
                 references=[

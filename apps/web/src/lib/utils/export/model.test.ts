@@ -18,7 +18,7 @@ import { canonicalJson } from '../json';
 import { fittingFallbackName, portLabel } from '../labels';
 import { groupKey } from '../../state/project.svelte';
 import { pumpChartData } from '../pump-chart';
-import { systemCurvePoints } from '../system-curve-line';
+import { groupSystemCurvePoints, systemCurvePoints } from '../system-curve-line';
 import {
 	assignedFlowTable,
 	boundaryTable,
@@ -531,7 +531,9 @@ describe('number cells are the API values (items 1 and 2)', () => {
 				system,
 				(_s, r, caseId) => {
 					const y = groupOf(system, r, caseId).system!;
-					const points = [...y.systemPoints].sort((a, b) => a.flow - b.flow);
+					// Its points and its limit points, in flow order, as the sheet writes them (loose-ends.md
+					// SC-4), as the System curves oracle above reads systemCurvePoints.
+					const points = groupSystemCurvePoints(y);
 					return { y, point: points[(system.get(r, 'Point #') as number) - 1]! };
 				},
 				[

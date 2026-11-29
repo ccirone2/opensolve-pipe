@@ -29,6 +29,7 @@ import { CASE_STATUS_LABELS, fittingFallbackName, portLabel } from '../labels';
 import { hasLibrary } from '../project-library';
 import { pressureControlOnly, refusalWords, wordsText } from '../pump-groups';
 import { scenariosOf } from '../scenarios';
+import { groupSystemCurvePoints } from '../system-curve-line';
 import { localIso } from './filename';
 import type { ExportCase, ExportInput, SheetSpec } from './model';
 import { ExportUnitSystem } from './units';
@@ -539,7 +540,7 @@ export function groupSystemCurveCell(c: CaseView, g: ExportGroup): string {
 	switch (state.status) {
 		case 'ready':
 			return state.response.duty !== null
-				? `Included (${state.response.systemPoints.length} points)`
+				? `Included (${groupSystemCurvePoints(state.response).length} points)`
 				: NO_DUTY;
 		case 'refused':
 			return `Not a station: ${refusalText(c, g, state.issues)}`;

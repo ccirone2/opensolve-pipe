@@ -167,7 +167,9 @@ describe('the group system curve on the chart', () => {
 		const missing = system.systemPoints.filter((p) => p.head === null);
 		expect(missing.length).toBeGreaterThan(0);
 		expect(new Set(missing.map((p) => p.reason))).toEqual(new Set(['beyond_limit']));
-		expect(data.systemMissing).toBe(missing.length);
+		// Its limit point at FC's 60 L/s has no rise either, drawn as the vertical's foot, no gap
+		// (loose-ends.md SC-4; the describe block at the end of this file).
+		expect(data.systemMissing).toBe(missing.length + system.limitPoints.length);
 		const gaps = data.system!.filter((p) => p.y === null).map((p) => p.x);
 		expect(gaps).toEqual(missing.map((p) => fromSI(p.flow, 'L/s')).sort((a, b) => a - b));
 		// Every point above the FCV's 60 L/s, and none below.
@@ -482,9 +484,12 @@ describe('the notes (screen and image)', () => {
 		);
 		const fcv = named('fcv-outside');
 		const missing = systemOf(fcv).systemPoints.filter((p) => p.head === null).length;
+		// With its limit point at FC's 60 L/s (loose-ends.md SC-4): the vertical there, and the points
+		// beyond it where no steady state carries the flow, in place of "gaps".
+		const [limit] = systemOf(fcv).limitPoints;
 		expect(card(fcv).notes.systemCurve).toEqual({
 			kind: 'missing',
-			text: `${missing} of ${systemOf(fcv).systemPoints.length} group-system-curve points have no rise: the line has gaps there, and the data table says why for each.`
+			text: `${missing + 1} of ${systemOf(fcv).systemPoints.length + 1} group-system-curve points have no rise: at 60 L/s it is undetermined, any rise at or above ${m(limit!.openHead!)} holding, drawn as the curve's vertical part from there to the top of the plot; at the ${missing} flows sampled beyond 60 L/s no steady state carries the flow. The data table says why for each.`
 		});
 	});
 
@@ -523,7 +528,9 @@ describe("the data table's group system curve", () => {
 		const system = systemOf(c);
 		const rows = groupSystemRows(system, prefsOf(c), { project: c.project });
 		const sorted = [...system.systemPoints].sort((a, b) => a.flow - b.flow);
-		expect(rows.map((r) => [r.flow, r.rise, r.duty])).toEqual(
+		// Its points; its limit point's row, marked, is the describe block's at the end of this
+		// file (loose-ends.md SC-4).
+		expect(rows.filter((r) => !r.atLimit).map((r) => [r.flow, r.rise, r.duty])).toEqual(
 			sorted.map((p) => [f4(fromSI(p.flow, 'L/s')), p.head === null ? '—' : f4(p.head), p.isDuty])
 		);
 		const gap = rows.find((r) => r.rise === '—')!;
@@ -567,7 +574,11 @@ describe("a system-curve point's reason, in a station's words", () => {
 				reason: 'valve_at_switch',
 				componentIds: ['FC'],
 				openHead: 30,
-				openHeadBound: 'lower'
+				openHeadBound: 'lower',
+				// The API's words for a valve at its switch (system_curve.py _switch_message), which
+				// the web tells it by (the published reason states them; loose-ends.md §2 SC-3).
+				message:
+					"the rise across the station is undetermined: at this flow FCV 'FC' passes exactly its setpoint flow, so the valve could also hold it throttled, with any rise across the station at or above 30 m (with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the station"
 			})
 		).toBe(
 			'The rise across the station is undetermined: at this flow Control valve FC passes exactly its flow setpoint, so it could also hold the flow throttled, with any rise across the station at or above 30 m (its rise with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the station.'
@@ -587,17 +598,23 @@ describe("a system-curve point's reason, in a station's words", () => {
 describe("the duty's reason, worded with each element as solved", () => {
 	it('names the rule of the element as solved, not as it has been edited since', () => {
 		const c = named('fcv-outside');
-		// Made-up, from the fixture's answer: the duty's point at the FCV's switch (no rise).
+		// Made-up, from the fixture's answer: the duty's point at the FCV's switch (no rise), in the
+		// API's words for one (system_curve.py _switch_message), which the web tells it by.
 		const system = structuredClone(systemOf(c));
 		const at = system.systemPoints.find((p) => p.isDuty)!;
+		const openHead = system.duty!.head - 5;
 		Object.assign(at, {
 			head: null,
 			converged: false,
 			reason: 'valve_at_switch',
 			componentIds: ['FC'],
-			openHead: system.duty!.head - 5,
+			openHead,
 			openHeadBound: 'lower',
-			message: 'made-up server words'
+			message:
+				"the rise across the station is undetermined: at this flow FCV 'FC' passes exactly its " +
+				'setpoint flow, so the valve could also hold it throttled, with any rise across the ' +
+				`station at or above ${Number(openHead.toPrecision(6))} m (with the valve fully open), ` +
+				'and no reservoir or reference node fixes the pressure between the valve and the station'
 		});
 		Object.assign(system.systemDutyCheck!, { agrees: false, head: null });
 		const members = membersOf(c);
@@ -956,6 +973,103 @@ describe('a mark below zero flow (open-defects-2.md X)', () => {
 		expect(recorded.notes.belowZero).toBeNull();
 		expect(datasets(config(recorded.data)).map((d) => d.label)).toContain(
 			recorded.data.station!.label
+		);
+	});
+});
+
+// docs/proposals/loose-ends.md §2 SC-4: the group system curve's limit points (METHOD_VERSION
+// 1.6.3, `limitPoints`, /system-curve's SystemCurvePoint), merged with its points as the pump
+// chart merges /system-curve's (open-defects-2.md §3 C3), so the curve turns vertical at a flow
+// limit no grid flow lands on. The fcv-outside answer: FC passes at most 60 L/s, its default range
+// puts no grid flow there, and the API solves a point at 60 L/s, FC at its switch.
+describe('the group system curve’s limit points (loose-ends.md SC-4)', () => {
+	const c = named('fcv-outside');
+	const system = systemOf(c);
+	const limit = system.limitPoints[0]!;
+	const sorted = [...system.systemPoints].sort((a, b) => a.flow - b.flow);
+	const beyond = sorted.filter((p) => p.head === null);
+
+	it('the fixture: one limit point, at FC’s setpoint between two grid flows, FC at its switch', () => {
+		expect(system.limitPoints).toHaveLength(1);
+		expect(limit).toMatchObject({
+			flow: 0.06,
+			head: null,
+			reason: 'valve_at_switch',
+			componentIds: ['FC'],
+			openHeadBound: 'lower'
+		});
+		expect(Number.isFinite(limit.openHead)).toBe(true);
+		expect(sorted.map((p) => p.flow)).not.toContain(limit.flow);
+		expect(sorted.some((p) => p.flow < limit.flow && p.head !== null)).toBe(true);
+		// Every grid point without a rise lies beyond the limit, and says so with its flow.
+		expect(beyond.length).toBeGreaterThan(0);
+		expect(beyond.every((p) => p.reason === 'beyond_limit' && p.limitFlow === limit.flow)).toBe(
+			true
+		);
+	});
+
+	it('draws the curve vertical at the limit, from its openHead to the top of the plot', () => {
+		const { data } = card(c);
+		const x = fromSI(limit.flow, 'L/s');
+		expect(data.systemRays).toEqual([{ x, from: limit.openHead, bound: 'lower' }]);
+		// The line: every grid point and the limit point's foot, in flow order.
+		expect(data.system!.map((p) => p.x)).toEqual(
+			[...sorted.map((p) => p.flow), limit.flow].sort((a, b) => a - b).map((q) => fromSI(q, 'L/s'))
+		);
+		expect(data.system!.find((p) => p.x === x)).toEqual({ x, y: limit.openHead, bound: 'lower' });
+		expect(data.systemTotal).toBe(sorted.length + 1);
+		expect(data.systemMissing).toBe(beyond.length + 1);
+		expect(data.systemPast).toEqual([{ limit: x, side: 'beyond', count: beyond.length }]);
+		const summary = groupSummary(data, membersOf(c), groupOf(c), c.project, system);
+		expect(summary).toContain(
+			`; group system curve shown, vertical at ${f4(x)} L/s from ${m(limit.openHead!)} up.`
+		);
+	});
+
+	it('says so in the notes, counting the limit point with the others', () => {
+		const { notes } = card(c);
+		expect(notes.systemCurve).toEqual({
+			kind: 'missing',
+			text:
+				`${beyond.length + 1} of ${sorted.length + 1} group-system-curve points have no rise: ` +
+				`at ${f4(fromSI(limit.flow, 'L/s'))} L/s it is undetermined, any rise at or above ${m(limit.openHead!)} holding, ` +
+				"drawn as the curve's vertical part from there to the top of the plot; " +
+				`at the ${beyond.length} flows sampled beyond ${f4(fromSI(limit.flow, 'L/s'))} L/s no steady state carries the flow. ` +
+				'The data table says why for each.'
+		});
+	});
+
+	it('lists it in the data table in flow order, marked, its rise the range that holds there', () => {
+		const rows = groupSystemRows(system, prefsOf(c), { project: c.project });
+		expect(rows).toHaveLength(sorted.length + 1);
+		const at = rows.findIndex((r) => r.atLimit);
+		expect(rows.filter((r) => r.atLimit)).toHaveLength(1);
+		expect(at).toBe(sorted.filter((p) => p.flow < limit.flow).length);
+		expect(rows[at]).toEqual({
+			flow: f4(fromSI(limit.flow, 'L/s')),
+			rise: `≥ ${f4(limit.openHead!)}`,
+			duty: false,
+			note: `The rise across the station is undetermined: at this flow Control valve FC passes exactly its flow setpoint, so it could also hold the flow throttled, with any rise across the station at or above ${m(limit.openHead!)} (its rise with the valve fully open), and no reservoir or reference node fixes the pressure between the valve and the station.`,
+			detail: limit.message,
+			atLimit: true
+		});
+		// The grid's rows as before, unmarked, in their order around it.
+		const grid = rows.filter((r) => !r.atLimit);
+		expect(grid.map((r) => [r.flow, r.rise, r.duty])).toEqual(
+			sorted.map((p) => [f4(fromSI(p.flow, 'L/s')), p.head === null ? '—' : f4(p.head), p.isDuty])
+		);
+		expect(grid.every((r) => !('atLimit' in r))).toBe(true);
+	});
+
+	it('takes a response without limitPoints (an API deployed before 1.6.3) as its grid alone', () => {
+		const old = structuredClone(system) as Partial<PumpGroupCurveResponse>;
+		delete old.limitPoints;
+		const response = old as PumpGroupCurveResponse;
+		const { data } = card(c, groupState(c), { status: 'ready', response });
+		expect(data.systemRays).toEqual([]);
+		expect(data.systemTotal).toBe(sorted.length);
+		expect(groupSystemRows(response, prefsOf(c), { project: c.project })).toHaveLength(
+			sorted.length
 		);
 	});
 });

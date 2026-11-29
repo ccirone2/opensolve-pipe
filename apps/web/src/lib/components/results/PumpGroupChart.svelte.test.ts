@@ -67,6 +67,7 @@ import {
 import { lineupPlan, type LineupPlanInput } from '$lib/utils/pump-lineups';
 import { fakeResizeObserver, sizeBox } from '$lib/testing/resize';
 import { withScenarios } from '$lib/utils/scenarios';
+import { groupSystemCurvePoints } from '$lib/utils/system-curve-line';
 import { formatNumber } from '$lib/utils/units';
 import PumpGroupChart from './PumpGroupChart.svelte';
 
@@ -480,7 +481,7 @@ describe('the card', () => {
 		const response = c.groupCurve.body as PumpGroupCurveResponse;
 		const heading = within(details).getByText(groupMethodsHeading(response));
 		expect(heading).toBeVisible();
-		expect(heading.textContent!.trim()).toBe('Pump group (calculation methods 1.6.2)');
+		expect(heading.textContent!.trim()).toBe('Pump group (calculation methods 1.6.3)');
 	});
 
 	it('shows progress while the curve is computed, with Cancel; the focus follows the controls', async () => {
@@ -1407,9 +1408,13 @@ describe('the members, the station and the group chart’s reading (pumps-result
 		expect(within(figure).getByRole('img')).toHaveAttribute('aria-busy', 'false');
 		expect(strip.querySelector('[data-group-system-state]')).toBe(line);
 		expect(line.textContent).toBe('');
-		const points = (c.systemCurve!.body as PumpGroupCurveResponse).systemPoints;
+		const answer = c.systemCurve!.body as PumpGroupCurveResponse;
+		const points = answer.systemPoints;
+		// With its limit point at FC's 60 L/s (loose-ends.md SC-4): the vertical there, and the
+		// points beyond it where no steady state carries the flow, in place of "gaps".
+		const missing = points.filter((p) => p.head === null).length;
 		const coverage = screen.getByText(
-			`${points.filter((p) => p.head === null).length} of ${points.length} group-system-curve points have no rise: the line has gaps there, and the data table says why for each.`
+			`${missing + 1} of ${points.length + 1} group-system-curve points have no rise: at 60 L/s it is undetermined, any rise at or above ${formatNumber(answer.limitPoints[0]!.openHead!, 4)} m holding, drawn as the curve's vertical part from there to the top of the plot; at the ${missing} flows sampled beyond 60 L/s no steady state carries the flow. The data table says why for each.`
 		);
 		expect(coverage.tagName).toBe('P');
 		expect(coverage.parentElement).toBe(strip);
@@ -1717,9 +1722,9 @@ describe('the members, the station and the group chart’s reading (pumps-result
 		// Open by default: some of its rows have no rise (§9 S7).
 		expect(table.closest('details')!.open).toBe(true);
 		const response = c.systemCurve!.body as PumpGroupCurveResponse;
-		const missing = [...response.systemPoints]
-			.sort((a, b) => a.flow - b.flow)
-			.filter((p) => p.head === null);
+		// Its points and its limit point, whose API sentence is kept beside its telling too
+		// (loose-ends.md SC-4).
+		const missing = groupSystemCurvePoints(response).filter((p) => p.head === null);
 		const names = [...table.querySelectorAll('summary')].map((s) => squash(s.textContent));
 		expect(names).toEqual(
 			missing.map((p) => `Details of the point at ${formatNumber(p.flow * 1000, 4)} L/s`)
@@ -1863,6 +1868,44 @@ describe('the group system curve (slice 4b)', () => {
 		expect(screen.getByRole('figure', { name: 'Pump PA and Pump PB in parallel' })).toBeVisible();
 	});
 
+	// docs/proposals/loose-ends.md §2 SC-4: fcv-outside's limit point at FC's 60 L/s, no grid flow
+	// there, merged with the points in flow order and marked, as the pump chart marks its own.
+	it('lists its limit point in the data table in flow order, marked, its rise the range that holds there (loose-ends.md SC-4)', async () => {
+		const c = named('fcv-outside');
+		render(PumpGroupChart, props(c, { system: systemReady(c) }));
+		await drawn();
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Show data table of the group chart' })
+		);
+		const table = screen.getByRole('table', {
+			name: "Group system curve (rise the rest of the network needs at each station's flow)"
+		});
+		const response = c.systemCurve!.body as PumpGroupCurveResponse;
+		const [limit] = response.limitPoints;
+		expect(response.limitPoints).toHaveLength(1);
+		const rows = within(table).getAllByRole('row').slice(1);
+		expect(rows).toHaveLength(response.systemPoints.length + 1);
+		const flows = rows.map((r) => within(r).getAllByRole('cell')[0]!.textContent!);
+		const marked = flows.filter((f) => f.endsWith(' (limit point)'));
+		expect(marked).toEqual([`${formatNumber(limit!.flow * 1000, 4)} (limit point)`]);
+		const at = flows.indexOf(marked[0]!);
+		expect(at).toBe(response.systemPoints.filter((p) => p.flow < limit!.flow).length);
+		const cells = within(rows[at]!)
+			.getAllByRole('cell')
+			.map((td) => td.textContent!);
+		expect(cells[1]).toBe(`≥ ${formatNumber(limit!.openHead!, 4)}`);
+		expect(cells[2]).toMatch(
+			/^The rise across the station is undetermined: at this flow Control valve FC passes exactly its flow setpoint/
+		);
+		expect(cells[2]).toContain(`Calculation server's message: ${limit!.message}`);
+		// The chart's name says where the curve turns vertical.
+		expect(within(screen.getByRole('figure')).getByRole('img')).toHaveAccessibleName(
+			new RegExp(
+				`group system curve shown, vertical at ${formatNumber(limit!.flow * 1000, 4)} L/s from ${formatNumber(limit!.openHead!, 4).replace('.', '\\.')} m up\\.$`
+			)
+		);
+	});
+
 	it('lists its points in the data table, each rise or why it has none, and the system duty check', async () => {
 		const c = named('fcv-outside');
 		render(PumpGroupChart, props(c, { system: systemReady(c) }));
@@ -1877,7 +1920,12 @@ describe('the group system curve (slice 4b)', () => {
 		expect(table.closest('details')!.open).toBe(true);
 		const response = c.systemCurve!.body as PumpGroupCurveResponse;
 		const points = [...response.systemPoints].sort((a, b) => a.flow - b.flow);
-		const rows = within(table).getAllByRole('row').slice(1);
+		// Its points, and its limit point's row, marked, the test above (loose-ends.md SC-4).
+		const all = within(table).getAllByRole('row').slice(1);
+		expect(all).toHaveLength(points.length + response.limitPoints.length);
+		const rows = all.filter(
+			(r) => !within(r).getAllByRole('cell')[0]!.textContent!.endsWith(' (limit point)')
+		);
 		expect(rows).toHaveLength(points.length);
 		for (const [i, p] of points.entries()) {
 			const cells = within(rows[i]!)
@@ -1896,9 +1944,10 @@ describe('the group system curve (slice 4b)', () => {
 		expect(
 			screen.getByText(/System duty check: the group system curve passes through it\./)
 		).toBeVisible();
+		const missing = points.filter((p) => p.head === null).length;
 		expect(
 			screen.getByText(
-				`${points.filter((p) => p.head === null).length} of ${points.length} group-system-curve points have no rise: the line has gaps there, and the data table says why for each.`
+				`${missing + 1} of ${points.length + 1} group-system-curve points have no rise: at 60 L/s it is undetermined, any rise at or above ${formatNumber(response.limitPoints[0]!.openHead!, 4)} m holding, drawn as the curve's vertical part from there to the top of the plot; at the ${missing} flows sampled beyond 60 L/s no steady state carries the flow. The data table says why for each.`
 			)
 		).toBeVisible();
 	});
@@ -5310,9 +5359,11 @@ describe('the group chart’s data without scroll traps (pumps-results-layout.md
 		const system = c.systemCurve!.body as PumpGroupCurveResponse;
 		const missing = system.systemPoints.filter((p) => p.head === null).length;
 		expect(missing).toBe(21);
+		// The group system curve's 42 points and its limit point (loose-ends.md SC-4).
+		expect(system.limitPoints).toHaveLength(1);
 		expect(disclosures().map(({ table, summary, open }) => [table, summary, open])).toEqual([
 			[GROUP, `${GROUP} (42 points)`, false],
-			[SYSTEM, `${SYSTEM} (42 points)`, true]
+			[SYSTEM, `${SYSTEM} (43 points)`, true]
 		]);
 		// The reasons the strip's coverage line points to, in sight.
 		const table = screen.getByRole('table', { name: SYSTEM });

@@ -21,9 +21,13 @@
  * The points are a flat list in any order: a /system-curve response's grid and its limit points
  * (open-defects-2.md §3 C3: the points solved after the grid where its range beyond the flow limit
  * or below its floor begins) are merged in flow order (`systemCurvePoints`) before they are drawn,
- * listed or exported, so a limit point's vertical part is drawn like any other.
+ * listed or exported, so a limit point's vertical part is drawn like any other. A group system
+ * curve's points and its limit points (POST /api/v1/pump-group-curve since 1.6.3, the same
+ * SystemCurvePoint and field name: docs/proposals/loose-ends.md §2 SC-4) are merged the same way
+ * (`groupSystemCurvePoints`), for the group chart, its rings' claims, its data table and the
+ * export.
  */
-import type { SystemCurveResponse } from '../api/types';
+import type { PumpGroupCurveResponse, SystemCurveResponse } from '../api/types';
 import { formatNumber, fromSI, type UnitId } from './units';
 
 /** A point of a system curve: a pump's (D10), or a group's (D21, slice 4b). */
@@ -87,6 +91,61 @@ export function systemCurvePoints(
 	return [
 		...curve.points.map((p) => ({ ...p, atLimit: false })),
 		...(curve.limitPoints ?? []).map((p) => ({ ...p, atLimit: true }))
+	].sort((a, b) => a.flow - b.flow);
+}
+
+type GroupSystemPoint = PumpGroupCurveResponse['systemPoints'][number];
+
+/** A point of a group system curve as drawn, listed and exported: `atLimit` for a limit point. */
+export type MergedGroupSystemPoint = GroupSystemPoint & {
+	/** One of the response's `limitPoints` (loose-ends.md SC-4), not one of its `systemPoints`. */
+	atLimit: boolean;
+};
+
+/**
+ * A group system curve's points and its limit points (docs/proposals/loose-ends.md §2 SC-4, as
+ * /system-curve's, open-defects-2.md §3 C3), in flow order, each marked. A limit point takes the
+ * group's shape: it is never the duty's flow (the API solves none there, the duty's point standing
+ * for it), so `isDuty` is false, and it has no NPSHa (none along a group curve, the API's null left
+ * out). A response without `limitPoints` (an API deployed before 1.6.3) has none.
+ */
+export function groupSystemCurvePoints(
+	response: Pick<PumpGroupCurveResponse, 'systemPoints'> &
+		Partial<Pick<PumpGroupCurveResponse, 'limitPoints'>>
+): MergedGroupSystemPoint[] {
+	return [
+		...response.systemPoints.map((p) => ({ ...p, atLimit: false })),
+		...(response.limitPoints ?? []).map(
+			({
+				flow,
+				head,
+				converged,
+				message,
+				reason,
+				componentIds,
+				assignedFlowNodeIds,
+				limitFlow,
+				passedFlow,
+				openHead,
+				openHeadBound,
+				startsTried
+			}): MergedGroupSystemPoint => ({
+				flow,
+				head,
+				converged,
+				isDuty: false,
+				message,
+				reason,
+				componentIds,
+				assignedFlowNodeIds,
+				limitFlow,
+				passedFlow,
+				openHead,
+				openHeadBound,
+				startsTried,
+				atLimit: true
+			})
+		)
 	].sort((a, b) => a.flow - b.flow);
 }
 

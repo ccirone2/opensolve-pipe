@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.2"
+METHOD_VERSION = "1.6.3"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -273,6 +273,55 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "step is unchanged, so such a solve still does not converge. Apart from these, "
             "flows, heads, pressures, statuses, traces, messages and system curves are "
             "unchanged (corpus comparison).",
+        ],
+    },
+    {
+        "version": "1.6.3",
+        "date": "2026-11-28",
+        "changes": [
+            "A system curve's point at its flow limit, where every element across the cut that "
+            "sets the limit passes nothing that way (check valves, and flow control, pressure "
+            "reducing, pressure sustaining or relief valves or pumps against the flow, so that "
+            "the assigned flows alone set the limit) and passes no flow, open at zero flow or a "
+            "pressure reducing or sustaining valve active at its setting, now has no head where "
+            "closing those of them that are open or at their settings leaves no reservoir or "
+            "reference node fixing the pressure between them and the pump, and nothing that "
+            "pressure moves (up on the discharge's side, down on the suction's) changes its "
+            "status. Closed, they hold any higher head, so every head across the pump at or above "
+            "the one solved holds at that flow, and the curve is vertical from it "
+            "(valve_at_switch, with that head as openHead, openHeadBound 'lower', the elements as "
+            "componentIds and no NPSHa; the message says 'at this flow, the flow limit, ' and "
+            "that they pass no flow, open at zero flow or at their settings). This holds at the "
+            "limit point and at an evenly spaced flow at the limit (to within the status rules' "
+            "and the solver's tolerances), a group's duty point at the limit included, on a "
+            "pump's system curve and on a pump group's system curve, whose system duty check "
+            "then agrees with a duty at that flow, on that vertical (one that still disagrees "
+            "says the duty is off the vertical part). On 1.6.2 such a point gave the head "
+            "solved, the lowest of those that hold, as its only head: a pump feeding an assigned "
+            "flow beside "
+            "a standby supply that a check valve keeps shut had its operating point 39.8 m above "
+            "the end of its system curve. Where something else fixes that pressure, where "
+            "something it moves would change its status (a PRV passing an assigned supply into "
+            "the discharge's side turns active at its setting, so that only a segment of heads "
+            "holds), where heads below the one solved may hold too (a part of the pump's side "
+            "that elements passing no flow, closed, would leave free to move the way that lowers "
+            "the head, as where the limit's floor is the same flow; or a pump group's duty at "
+            "that flow below it), or where the cut holds a "
+            "flow control valve passing its setpoint, the point is as before. The methods "
+            "summary says so.",
+            "A pump group's system curve also gives its limit points (limitPoints, in "
+            "/system-curve's point form), as each pump's system curve has since 1.6.2: one at "
+            "the station's flow limit and one at its floor, each where it lies inside the "
+            "curve's range and the window between them and is neither one of its evenly spaced "
+            "flows nor the duty's flow, solved alone after them from the network's initial "
+            "state. This supersedes 1.6.2's 'the group system curve gets no limit points'.",
+            "Apart from these points, every point of every system curve and pump group system "
+            "curve, and every flow, head, pressure, status and flag of a solve, is unchanged, "
+            "bit for bit: the curves by the corpus's /system-curve and pump group system curve "
+            "comparisons; a pump's system curve in a solve, which lists only its points with a "
+            "head, by a unit test (it leaves out an evenly spaced flow exactly at such a limit, "
+            "and its trace note counts that flow among those without a head; no corpus case has "
+            "one); and the solve's values (corpus comparison).",
         ],
     },
 ]

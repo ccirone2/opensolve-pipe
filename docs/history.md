@@ -167,6 +167,29 @@ Session 18 (2026-11-27), web:
 Session 19 (2026-11-28), loose ends:
 - the loose-ends inventory (branch `claude/kind-wozniak-oui7h9`; docs only, tier 1; `METHOD_VERSION` unchanged, 1.6.2; the owner's request of 2026-11-28, "Let's focus on loose ends before we start another major feature. Let's take a structured approach"). `docs/proposals/loose-ends.md` holds all 41 loose ends found on `main` at `da43e96`, each run there with a scratch script or a component test, explained with an example, the options and a recommendation. Six investigators each took a group, one swept every record for the rest, and the key reproductions were run a second time. Nothing is built yet: the owner chooses from its plan (§1).
   - **The owner's answers** (2026-11-28, `loose-ends.md` §9): A1 to build; the recommendations taken for the decisions; the wye left for future work; the photo resolved; the export works; Safari not testable yet; the record corrections of §7 made (roadmap, `library-facts.md`, `open-defects-2.md`, `pump-groups.md`). The session ran the deploy checks: item 5 (the site) passes; item 3 fails on Cloud Run, two networks counted in one rate-limit bucket, so every user shares one; item 4 and the cause need the owner's project. A 999-component link for the owner's phone test was made and checked on the live site; the owner found no noticeable delay on an Android phone in Chrome, on the base case or in a scenario case (OW-7, closing WEB-3).
+- loose ends A1, the charts' system curves meet the solve (branch `claude/kind-wozniak-oui7h9`; API and web; `METHOD_VERSION` 1.6.2 → 1.6.3; tier 3; `loose-ends.md` §2 SC-3, SC-4 and the as-built record; D10, D21).
+  - **SC-3.** At the flow limit, every element across the cut may pass no flow: a check valve or FCV open at zero flow, or a PRV or PSV at its setting. The point is then the vertical from the head solved ('lower'), where:
+    - closing those elements leaves nothing fixing the pressure;
+    - nothing that moves changes its status;
+    - no lower head may hold too. That last condition is a directional test on the trial's anchored parts, with the case's own duty as a backstop.
+
+    Before, a pump feeding a fixed demand beside a check-valved standby had its operating point 39.8 m above its curve's end.
+  - **SC-4.** The group system curve gets its limit points, merged by the group chart, its data table, the workbook (an `At a flow limit` column) and the ring claims.
+  - **Proof:**
+    - the `/solve` corpus is identical apart from one methods sentence, and the fuzz profiles are identical;
+    - 8 `/system-curve` limit points and 3 one-member group duty points change, every one by the rule;
+    - `pump_group_check` shows 0 violations;
+    - the reference suite passes, 3,086 tests, with 34 new by writers who did not read `services/`;
+    - API pytest, Vitest and the pump end-to-end files pass.
+  - **The review, four skeptic rounds**, each finding taken in:
+    - a PRV or PSV active at its setting was missed;
+    - a range that a PRV feeding the closed-off part bounds is now refused;
+    - points where heads below also hold keep their one head (a floor equal to the limit, a second zero-flow element on the pump's other side, a pocket);
+    - the heads-below test was made directional, so that double checks and standby pumps with their checks stay vertical;
+    - it decides from anchored parts, not from the inner solve's order-dependent check.
+
+    The left-out cases are in the roadmap.
+  - **Found on the way,** older than this change: `/solve` can report a pump `no_flow` on a tee's zero-flow branch leg that its rule would reopen (roadmap §2).
 
 The branch's own lines, brought in by Session 13 (2026-11-03, written on the branch as its Session 10), three items (per-edit speed on large networks, loss laws that are not finite, export's LibreOffice checks), built on `7fcbdb8` (branch `claude/kind-wozniak-oui7h9`; `METHOD_VERSION` 1.6.1, for TSD §12 item 19's refusals):
 - **per-edit speed on large networks** (web; TSD §12 item 20, §4.7, SDD §3.1.4): an edit no longer re-copies, re-writes, re-checks the schema of or re-formats the whole project; a linear pass remains (about 7–10 ms per edit in Node on a 999-component network, 1.1–1.7 ms at 99 components, measured in the review of 2026-11-17). The draft is a plain-data copy (`utils/sharing.ts` `copyData`), what the edit left equal is put back as the stored, frozen objects (`shareUnchanged`), the canonical JSON of frozen parts is kept (`utils/json.ts`), the schema is checked only for the elements that changed (`validate.ts` `schemaValid`, the same answer as the whole check), the graph lookups are indexed once per stored project (`graph.ts`), a strip builds only its element's result rows (`rowsForElement`), and the link is encoded in tasks of about 8 ms (`encodeProjectSteps`, exactly `encodeProject`'s bytes, D3). On a network near the schema's limit (its exact size not recorded; TSD §12 item 20), with five edits measured 7 times each in Chromium against `7fcbdb8` by a harness that was not committed: on desktop the median edit's long tasks went from 140–405 ms to none (single edits still sometimes one of about 50–90 ms); under 4× throttling the medians went from 0.7–2.5 s to 68–229 ms, single phone runs reaching 329–405 ms. An edit in a scenario case is still over the desktop target (its edit code alone 447 → 135 ms in Node); no real phone, Firefox or Safari was measured;

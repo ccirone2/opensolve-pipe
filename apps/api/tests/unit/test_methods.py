@@ -331,19 +331,7 @@ def test_method_1_6_2_says_what_round_two_of_the_open_defects_changes() -> None:
     and accepted now (A1), a boundary head refused and a divergence named (A2a) and the singular
     step named (A2b) change solved values and refusals, so it is method 1.6.2, after 1.6.1, with
     one changelog entry holding an item for each, and saying what is unchanged."""
-    assert METHOD_VERSION == "1.6.2"
-    assert [e["version"] for e in METHOD_CHANGELOG] == [
-        "1.0.0",
-        "1.1.0",
-        "1.2.0",
-        "1.3.0",
-        "1.4.0",
-        "1.5.0",
-        "1.6.0",
-        "1.6.1",
-        "1.6.2",
-    ]
-    entry = METHOD_CHANGELOG[-1]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.2"]
     assert entry["date"] == "2026-11-26"
     vertical, limits, plate, boundary, singular = entry["changes"]
     assert vertical.startswith("A pump group's system duty check agrees where the group system")
@@ -373,3 +361,38 @@ def test_method_1_6_2_says_what_round_two_of_the_open_defects_changes() -> None:
         "Apart from these, flows, heads, pressures, statuses, traces, messages and system curves "
         "are unchanged (corpus comparison)."
     )
+
+
+def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
+    """GOALS §4.3 (docs/proposals/loose-ends.md §2): a system curve's point at its flow limit
+    where every element across the cut passes no flow is now a vertical (SC-3), and the group
+    system curve gains its limit points (SC-4), which changes those points and nothing else, so
+    it is method 1.6.3, after 1.6.2, with one changelog entry holding an item for each and one
+    saying what is unchanged. The 1.6.2 entry keeps its words: this one supersedes them."""
+    assert METHOD_VERSION == "1.6.3"
+    assert [e["version"] for e in METHOD_CHANGELOG] == [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0",
+        "1.4.0",
+        "1.5.0",
+        "1.6.0",
+        "1.6.1",
+        "1.6.2",
+        "1.6.3",
+    ]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-11-28"
+    vertical, limits, unchanged = entry["changes"]
+    assert vertical.startswith("A system curve's point at its flow limit, where every element")
+    assert "openHeadBound 'lower'" in vertical
+    assert "on a pump group's system curve, whose system duty check then agrees" in vertical
+    assert "the point is as before" in vertical
+    assert limits.startswith("A pump group's system curve also gives its limit points")
+    assert "This supersedes 1.6.2's 'the group system curve gets no limit points'." in limits
+    [previous] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.2"]
+    assert any("the group system curve gets no limit points" in c for c in previous["changes"])
+    assert unchanged.startswith("Apart from these points, every point of every system curve")
+    assert "every flow, head, pressure, status and flag of a solve, is unchanged" in unchanged
+    assert unchanged.endswith("(corpus comparison).")

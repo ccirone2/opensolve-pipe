@@ -543,7 +543,7 @@ test('the group system curve in US units: its points in gpm and ft', async ({ pa
 	await noSidewaysScroll(page);
 });
 
-test('an FCV outside the station: the group system curve has no rise beyond it, and says why', async ({
+test('an FCV outside the station: the group system curve has no rise beyond it, and says why; it turns vertical at its limit point (loose-ends.md SC-4)', async ({
 	page
 }) => {
 	await open(page, projectOf('fcv-outside'));
@@ -555,11 +555,42 @@ test('an FCV outside the station: the group system curve has no rise beyond it, 
 	const missing = points.filter((p) => p.head === null);
 	expect(missing.length).toBeGreaterThan(0);
 	expect(new Set(missing.map((p) => p.reason))).toEqual(new Set(['beyond_limit']));
-	await expect(
-		card.getByText(
-			`${missing.length} of ${points.length} group-system-curve points have no rise: the line has gaps there, and the data table says why for each.`
+	// Since 1.6.3 (loose-ends.md SC-4) the API solves a limit point at FC's 60 L/s, no grid flow
+	// there: FC at its switch, any rise at or above its openHead holding. The curve turns vertical
+	// there, and the grid's points beyond it are where no steady state carries the flow.
+	expect(system.body.limitPoints).toHaveLength(1);
+	const limit = system.body.limitPoints[0]!;
+	expect(limit).toMatchObject({
+		head: null,
+		reason: 'valve_at_switch',
+		openHeadBound: 'lower',
+		componentIds: ['FC']
+	});
+	expect(points.map((p) => p.flow)).not.toContain(limit.flow);
+	console.log(`SC-4 fcv-outside: limit point ${limit.flow} m³/s, openHead ${limit.openHead} m`);
+	const coverage = card.getByText(
+		new RegExp(
+			`^${missing.length + 1} of ${points.length + 1} group-system-curve points have no rise: at [\\d.]+ L/s it is undetermined, any rise at or above [\\d.]+ m holding, drawn as the curve's vertical part from there to the top of the plot; at the ${missing.length} flows sampled beyond [\\d.]+ L/s no steady state carries the flow\\. The data table says why for each\\.$`
 		)
-	).toBeVisible();
+	);
+	await expect(coverage).toBeVisible();
+	const [at60, foot, beyond] = [
+		...squash(await coverage.innerText()).matchAll(/(?:at|above|beyond) ([\d.]+) (?:L\/s|m)/g)
+	].map((m) => m[1]!);
+	shows(at60!, limit.flow * 1000);
+	shows(foot!, limit.openHead!);
+	shows(beyond!, limit.flow * 1000);
+	// The canvas draws that vertical: one ray, at the limit's flow, from openHead up.
+	const canvas = groupCanvas(card);
+	await expect
+		.poll(async () => (await hookOf<SystemRayDrawn[]>(canvas, 'data-system-rays'))?.length ?? -1, {
+			timeout: 60_000
+		})
+		.toBe(1);
+	const [ray] = (await hookOf<SystemRayDrawn[]>(canvas, 'data-system-rays'))!;
+	expect(ray!.bound).toBe('lower');
+	expect(Math.abs(ray!.flow - limit.flow * 1000)).toBeLessThanOrEqual(1e-9 * limit.flow * 1000);
+	expect(Math.abs(ray!.head - limit.openHead!)).toBeLessThanOrEqual(1e-9 * limit.openHead!);
 	await card.getByRole('button', { name: 'Show data table of the group chart' }).click();
 	// Open by default: some of its rows have no rise (proposal pumps-results-layout.md §9 S7).
 	await expect(
@@ -571,13 +602,31 @@ test('an FCV outside the station: the group system curve has no rise beyond it, 
 	const table = card.getByRole('table', {
 		name: "Group system curve (rise the rest of the network needs at each station's flow)"
 	});
-	const at = points.indexOf(missing[0]!);
+	// The rows: the grid's points and the limit point, in flow order (SC-4).
+	const rows = [...points, limit].sort((a, b) => a.flow - b.flow);
+	await expect(table.getByRole('row')).toHaveCount(rows.length + 1);
+	const at = rows.indexOf(missing[0]!);
 	const row = table.getByRole('row').nth(at + 1);
 	const cells = (await row.getByRole('cell').allInnerTexts()).map(squash);
 	shows(cells[0]!, missing[0]!.flow * 1000);
 	expect(cells[1]).toBe('—');
 	expect(cells[2]).toContain(
 		"No steady state carries this flow: every way from the station's outlet back to its inlet, through the network or a reservoir or reference node, passes Control valve FC, which passes at most 60 L/s that way (an FCV passes neither reverse flow nor more than its flow setpoint)."
+	);
+	// The limit point's row: marked, its rise the range that holds there, FC at its switch.
+	const limitCells = (
+		await table
+			.getByRole('row')
+			.nth(rows.indexOf(limit) + 1)
+			.getByRole('cell')
+			.allInnerTexts()
+	).map(squash);
+	expect(limitCells[0]).toMatch(/^[\d.]+ \(limit point\)$/);
+	shows(limitCells[0]!.replace(' (limit point)', ''), limit.flow * 1000);
+	expect(limitCells[1]).toMatch(/^≥ [\d.]+$/);
+	shows(limitCells[1]!.slice(2), limit.openHead!);
+	expect(limitCells[2]).toContain(
+		'The rise across the station is undetermined: at this flow Control valve FC passes exactly its flow setpoint, so it could also hold the flow throttled'
 	);
 	await noSidewaysScroll(page);
 });

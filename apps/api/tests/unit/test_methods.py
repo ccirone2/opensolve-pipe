@@ -371,20 +371,7 @@ def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
     saying what is unchanged. The 1.6.2 entry keeps its words: this one supersedes them. The
     same entry holds loose ends A2's three items (loose-ends.md §3: CS-1, CS-2 and CS-3), which
     change words and flag details only, so they join 1.6.3 rather than taking a version."""
-    assert METHOD_VERSION == "1.6.3"
-    assert [e["version"] for e in METHOD_CHANGELOG] == [
-        "1.0.0",
-        "1.1.0",
-        "1.2.0",
-        "1.3.0",
-        "1.4.0",
-        "1.5.0",
-        "1.6.0",
-        "1.6.1",
-        "1.6.2",
-        "1.6.3",
-    ]
-    entry = METHOD_CHANGELOG[-1]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.3"]
     assert entry["date"] == "2026-11-28"
     vertical, limits, unchanged, closed_off, peak, converging = entry["changes"]
     assert vertical.startswith("A system curve's point at its flow limit, where every element")
@@ -417,3 +404,44 @@ def test_method_1_6_3_says_what_the_charts_limits_change() -> None:
     assert "its largest energy residual, still above its tolerance" in converging
     assert "Words only: every iteration and value is as before" in converging
     assert converging.endswith("at Maximum iterations 25 and at Tolerance 1e-5).")
+
+
+def test_method_1_6_4_says_what_reading_the_pumps_along_a_bypass_changes() -> None:
+    """GOALS §4.3 (docs/proposals/loose-ends.md OW-1 and CS-5, loose ends B1): a pump group whose
+    station holds a bypass keeps its inlet on the pumps' suction side, its pumps read along the
+    piping that joins the two sides, and is refused where they face opposite ways along it. That
+    changes the reported duty and group curves of such stations (their frame) and refuses some,
+    so it is method 1.6.4, after 1.6.3, with one entry saying what changes, what is refused, the
+    known limit and what is unchanged."""
+    assert METHOD_VERSION == "1.6.4"
+    assert [e["version"] for e in METHOD_CHANGELOG] == [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0",
+        "1.4.0",
+        "1.5.0",
+        "1.6.0",
+        "1.6.1",
+        "1.6.2",
+        "1.6.3",
+        "1.6.4",
+    ]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-11-30"
+    frame, refused, limit, unchanged = entry["changes"]
+    assert frame.startswith("A pump group whose station holds a bypass (a way between its inlet")
+    assert "keeps its inlet on the pumps' suction side whatever the case's flow" in frame
+    assert "the duty's flow is now negative and its rise positive" in frame
+    assert "on 1.6.3 the inlet and outlet were swapped there" in frame  # what it did before
+    assert "not the port first in the network" in frame
+    assert "(MEMBERS_OPPOSED, MEMBER_REVERSED)" in refused
+    assert "on 1.6.3 it was accepted as mixed" in refused
+    assert "runs round a pump by more than one route" in limit
+    assert "the inlet is, as before, the port the duty's flow enters" in limit
+    assert "(a known limit)" in limit
+    assert unchanged == (
+        "/solve and every pump's /system-curve are unchanged (corpus comparison), and so is "
+        "every other pump group's /pump-group-curve answer, both curves, apart from the method "
+        "version (every corpus group and every pump alone, against 1.6.3)."
+    )

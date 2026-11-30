@@ -1,5 +1,5 @@
 """Pump group curves against closed forms, through the public API (docs/proposals/pump-groups.md
-§3, §5 and §9.1, cases PG1-PG11; CLAUDE.md D6, D11, D13).
+§3, §5 and §9.1, cases PG1-PG12; CLAUDE.md D6, D11, D13).
 
 Written from the proposal, the models (``models/pump_groups.py``) and the contract as built by a
 tester who did not read ``services/``. Every case posts ``POST /api/v1/pump-group-curve`` (and,
@@ -36,6 +36,17 @@ from the case's own solve, and wherever v1's rules leave a drooping member witho
 case's own solve does not converge either (measured: ``drooping_project`` with R2's level from
 18 to 21 m). The test checks instead that the group curve reports those rises as not converged,
 naming the member, and agrees with the closed form on either side.
+
+PG12 (loose ends B1: docs/proposals/loose-ends.md OW-1 and CS-5), by the same rules, from D21's
+statement of the rule as amended there: a station with a bypass from its discharge
+header back to its suction header (``bypass_project``). S stays the pumps' suction side when the
+case's flow runs back through the bypass with both pumps closed (the duty, the group curve above
+the shutoff head and the group system curve at the duty against closed forms of one chain of
+lines, brentq); the group curve depends on the rise only; members piped backwards are refused
+(a tie MEMBERS_OPPOSED, a minority MEMBER_REVERSED) or, all of them, accepted with S on their
+suction side, by topology, with a pipe or a relief valve for the bypass; and where a second
+bypass makes two routes round a pump between the same two separating points no pump is read and
+S is the port the duty's flow enters (the known limit, pinned).
 
 **Slice 4b, the group system curve** (curve 'system'; §3.4, §7, §9.2; cases PGS1–PGS12, by the
 same rules): with every link inside the station closed and the station's flow Q forced from S
@@ -1195,6 +1206,323 @@ def test_pg11_a_drooping_member(api: Api) -> None:
     assert in_band["converged"] is False
     assert (in_band["duty"], in_band["dutyCheck"], in_band["points"]) == (None, None, [])
     assert "PD" in in_band["message"]
+
+
+# --------------------------------------------------------------------------- PG12
+# A station with a bypass from its discharge header back to its suction header (loose ends B1:
+# docs/proposals/loose-ends.md OW-1 and CS-5; CLAUDE.md D21 as amended), ``dg.bypass_project``:
+# its pump-free piping between S and D is a tree, each pump faces S → D (its suction's branch
+# meets the S–D path strictly nearer S than its discharge's), so S is the pumps' suction side,
+# TS1:run_inlet, whichever way the case's flow runs; a tie is MEMBERS_OPPOSED and a minority
+# MEMBER_REVERSED; where two routes of that piping run round a pump between the same two
+# separating points, no pump is read and S is the port the duty's flow enters.
+
+BYPASS_PUMPS = ["P1", "P2"]
+TS1_IN = ("TS1", "run_inlet")
+TD2_OUT = ("TD2", "run_outlet")
+BYPASS_HEAD_MAX = 2 * dg.BYPASS_SHUTOFF
+"""m: the default range's top, the members' shutoff heads s²H₀(0) summed (no way through the
+parts the station falls into without its pumps passes a pump: the bypass joins them)."""
+BYPASS_GRID = 41
+"""The default number of rises (``numPoints``)."""
+
+
+def ports_of(response: dict[str, Any]) -> tuple[tuple[str, str | None], tuple[str, str | None]]:
+    """The station's (S, D) as (componentId, portId) pairs."""
+    station = response["station"]
+    inlet, outlet = station["inlet"], station["outlet"]
+    return (inlet["componentId"], inlet["portId"]), (outlet["componentId"], outlet["portId"])
+
+
+def point_at(response: dict[str, Any], rise: float) -> dict[str, Any]:
+    """The group curve's one point at ``rise`` (to 10⁻⁹ m)."""
+    points: list[dict[str, Any]] = [p for p in response["points"] if same(p["head"], rise)]
+    [point] = points
+    return point
+
+
+def check_closed_members(
+    members: Sequence[dict[str, Any]], want: dg.BypassFlow, where: str
+) -> list[str]:
+    """Each member closed by D9 (no_flow, no flow) with the head across it of ``want`` (D6)."""
+    failures = []
+    for m in members:
+        if (m["status"], m["flow"]) != ("no_flow", 0.0):
+            failures.append(f"{where}: {m['pumpId']} is {m['status']} at {m['flow']!r}")
+        if not head_ok(m["head"], want.heads[m["pumpId"]]):
+            failures.append(
+                f"{where}: {m['pumpId']} head {m['head']!r} vs {want.heads[m['pumpId']]!r}"
+            )
+    return failures
+
+
+@pytest.mark.parametrize("z2", [60.0, 80.0])
+def test_pg12a_a_backflow_duty_keeps_s_on_the_suction_side(api: Api, z2: float) -> None:
+    """R2 at 60 m or 80 m, above what the pumps hold (shutoff 45 m): both closed, the case's flow
+    runs back from D to S through the bypass, and S stays TS1:run_inlet. ``bypass_backflow``:
+    Q > 0 from z2 − z1 = h_L10(Q) + h_LB(Q) + h_L2(Q) + h_L1(Q) (brentq, Darcy–Weisbach with
+    Colebrook); Q_st = −Q, ΔH_st = h_LB(Q) + h_L2(Q) = z2 − z1 − h_L10(Q) − h_L1(Q), EGL(S) =
+    z1 + h_L1(Q); the heads across P1 (EGL(TD1) − EGL(TS1) = ΔH_st) and P2 (EGL(TD1) −
+    EGL(TS2) = h_LB(Q)) clear 45 m by more than 1 m, so both are no_flow (D9) and the duty
+    check agrees. The duty is /solve's (identities). The group system curve's outside is the
+    chain R1 → L1 → S, D → L10 → R2: H_sys(Q) = z2 − z1 + h_L1(Q) + h_L10(Q), h odd in Q, at every
+    flow, and at Q_st it is ΔH_st, where its duty check agrees. (On 1.6.3 S was TD2:run_outlet,
+    the side the flow enters, with +Q at −ΔH_st.)"""
+    project = dg.bypass_project(z2)
+    want = dg.bypass_backflow(project)
+    assert want.flow < 0.0, want
+    assert want.closed(), want
+    h1, h2, lines = dg.bypass_outside(project)
+    assert abs(dg.group_system_rise(h1, h2, lines, want.flow) - want.rise) <= 1.0e-9
+    state = api.solve(project)
+    response = api.group(project, BYPASS_PUMPS)
+    station_of(
+        response,
+        TS1_IN,
+        TD2_OUT,
+        "mixed",
+        BYPASS_PUMPS,
+        ["TS1", "TS2", "P1", "P2", "TD1", "TD2"],
+        ["L2", "L3", "L4", "L6", "L7", "L8", "LB"],
+    )
+    check_response(response, project, BYPASS_GRID, head_min=0.0, head_max=BYPASS_HEAD_MAX)
+    duty = response["duty"]
+    assert flow_ok(duty["flow"], want.flow), (duty["flow"], want.flow)
+    assert head_ok(duty["head"], want.rise), (duty["head"], want.rise)
+    assert head_ok(duty["inletEgl"], want.inlet_egl), (duty["inletEgl"], want.inlet_egl)
+    failures = check_closed_members(duty["members"], want, "duty")
+    failures += check_duty_against_solve(
+        response, state, "TS1:run_inlet", "TD2:run_outlet", state["linkResults"]["L1"]["flow"]
+    )
+    assert not failures, "\n".join(failures)
+    assert response["dutyCheck"]["agrees"] is True, response["dutyCheck"]["message"]
+    system = system_curve(api, project, BYPASS_PUMPS)
+    assert ports_of(system) == (TS1_IN, TD2_OUT)
+    assert system["duty"] == duty
+    check_system_response(system, BYPASS_GRID, flow_min=duty["flow"])
+    [at_duty] = [p for p in system["systemPoints"] if p["isDuty"]]
+    assert head_ok(at_duty["head"], dg.group_system_rise(h1, h2, lines, want.flow)), at_duty
+    assert system["systemDutyCheck"]["agrees"] is True, system["systemDutyCheck"]["message"]
+    failures = closed_form_failures(system["systemPoints"], h1, h2, lines)
+    assert not failures, "\n".join(failures)
+
+
+def test_pg12b_the_group_curve_above_the_shutoff_head(api: Api) -> None:
+    """The 60 m case's group curve over the default range, 0 to 90 m (41 rises and the duty's):
+    at each rise H with H − 45 m and h_LB(q_b) − 45 m both above 1 m (PG1's status margin) both
+    pumps are closed (D9) and the station alone carries −q_b, H = h_LB(q_b) + h_L2(q_b)
+    (``bypass_alone``, brentq), P1's head H and P2's h_LB(q_b). Those are the rises 47.25 m to
+    90 m of the grid (steps of 2.25 m) and the duty's."""
+    project = dg.bypass_project(60.0)
+    response = api.group(project, BYPASS_PUMPS)
+    check_response(response, project, BYPASS_GRID, head_min=0.0, head_max=BYPASS_HEAD_MAX)
+    failures = []
+    checked = 0
+    for point in response["points"]:
+        rise = point["head"]
+        if not rise - dg.BYPASS_SHUTOFF > dg.STOP_CLEARANCE:
+            continue
+        want = dg.bypass_alone(project, rise)
+        if not want.closed():
+            continue
+        checked += 1
+        if not flow_ok(point["flow"], want.flow):
+            failures.append(f"rise {rise:.6g}: flow {point['flow']!r} vs {want.flow!r}")
+        failures += check_closed_members(point["members"], want, f"rise {rise:.6g}")
+    assert not failures, "\n".join(failures)
+    assert checked == 21
+
+
+def test_pg12b_the_group_curve_depends_on_the_rise_only(api: Api) -> None:
+    """The group curve is the station alone (D21), so it depends on the rise only. With R2 at
+    20 m the pumps run (they lift R1's water 18 m, below their 45 m shutoff head) and S and D
+    are the same as at 60 m and 80 m; the three cases' points at the rises they share (the
+    default grid, 0 to 90 m in each) are equal (D6), station flow and each member's; and the
+    60 m case's duty lies on the 20 m case's curve (D6), at a rise where both pumps close."""
+    responses: dict[float, dict[str, Any]] = {}
+    for z2 in (20.0, 60.0, 80.0):
+        project = dg.bypass_project(z2)
+        responses[z2] = response = api.group(project, BYPASS_PUMPS)
+        assert ports_of(response) == (TS1_IN, TD2_OUT), z2
+        check_response(response, project, BYPASS_GRID, head_min=0.0, head_max=BYPASS_HEAD_MAX)
+    forward = responses[20.0]["duty"]
+    assert forward["flow"] > 0.0, forward
+    assert forward["head"] > 0.0, forward
+    assert [m["status"] for m in forward["members"]] == ["running", "running"], forward
+    failures = []
+    for rise in np.linspace(0.0, BYPASS_HEAD_MAX, BYPASS_GRID):
+        base = point_at(responses[20.0], float(rise))
+        for z2 in (60.0, 80.0):
+            other = point_at(responses[z2], float(rise))
+            if not flow_ok(other["flow"], base["flow"]):
+                failures.append(f"{z2} m, rise {rise:.6g}: {other['flow']!r} vs {base['flow']!r}")
+            for a, b in zip(base["members"], other["members"], strict=True):
+                if not flow_ok(b["flow"], a["flow"]):
+                    failures.append(
+                        f"{z2} m, rise {rise:.6g}: {b['pumpId']} {b['flow']!r} vs {a['flow']!r}"
+                    )
+    assert not failures, "\n".join(failures)
+    backflow = responses[60.0]["duty"]
+    near = api.group(
+        dg.bypass_project(20.0),
+        BYPASS_PUMPS,
+        headMin=backflow["head"] - 1.0,
+        headMax=backflow["head"] + 1.0,
+        numPoints=5,
+    )
+    on_curve = point_at(near, backflow["head"])
+    assert flow_ok(on_curve["flow"], backflow["flow"]), (on_curve["flow"], backflow["flow"])
+    assert [m["status"] for m in on_curve["members"]] == ["no_flow", "no_flow"], on_curve
+
+
+BYPASS_ACCEPTED: list[tuple[str, bool, tuple[str, ...], tuple[Any, Any]]] = [
+    ("two_pumps", False, (), (TS1_IN, TD2_OUT)),
+    ("both_backwards", False, ("P1", "P2"), (TD2_OUT, TS1_IN)),
+    ("three_pumps", True, (), (TS1_IN, TD2_OUT)),
+    ("all_three_backwards", True, ("P1", "P2", "P3"), (TD2_OUT, TS1_IN)),
+]
+"""(id, a third pump, the pumps piped backwards, (S, D)): every pump read faces one way."""
+
+BYPASS_REFUSED: list[tuple[str, bool, tuple[str, ...], str, set[str]]] = [
+    ("p2_backwards", False, ("P2",), "MEMBERS_OPPOSED", {"P1", "P2"}),
+    ("p3_backwards", True, ("P3",), "MEMBER_REVERSED", {"P3"}),
+    ("p2_backwards_of_three", True, ("P2",), "MEMBER_REVERSED", {"P2"}),
+    ("p2_and_p3_backwards", True, ("P2", "P3"), "MEMBER_REVERSED", {"P1"}),
+]
+"""(id, a third pump, the pumps piped backwards, the reason, the pumps it names): a tie names
+every pump read; a minority (the majority facing D → S where P2 and P3 are backwards, so S
+would be TD2:run_outlet) names the minority."""
+
+RELIEF_OR_PIPE = pytest.mark.parametrize(
+    "relief", [False, True], ids=["pipe_bypass", "relief_valve_bypass"]
+)
+
+
+@RELIEF_OR_PIPE
+@pytest.mark.parametrize(
+    ("third_pump", "reversed_pumps", "ports"),
+    [pytest.param(*case[1:], id=case[0]) for case in BYPASS_ACCEPTED],
+)
+def test_pg12c_s_is_the_side_every_pump_faces_away_from(
+    api: Api,
+    third_pump: bool,
+    reversed_pumps: tuple[str, ...],
+    ports: tuple[Any, Any],
+    relief: bool,
+) -> None:
+    """R2 at 20 m, by topology only: with the pumps removed the piping is the tree
+    S – TS1 – L2 – TS2 – bypass – TD2 – D (L2 through TS3 with three pumps); each pump's suction
+    branch meets it nearer TS1 than its discharge's (TS1 or TS3 or TS2 before TD2), or, piped
+    backwards, nearer TD2. Every pump facing one way, the station is accepted with S its
+    suction side. A relief valve in the bypass gives the same verdicts."""
+    project = dg.bypass_project(
+        20.0, reversed_pumps=reversed_pumps, third_pump=third_pump, relief_bypass=relief
+    )
+    pump_ids = ["P1", "P2", "P3"] if third_pump else BYPASS_PUMPS
+    response = api.group(project, pump_ids, numPoints=5)
+    assert ports_of(response) == ports
+    assert response["station"]["memberIds"] == pump_ids
+
+
+@RELIEF_OR_PIPE
+@pytest.mark.parametrize(
+    ("third_pump", "reversed_pumps", "code", "component_ids"),
+    [pytest.param(*case[1:], id=case[0]) for case in BYPASS_REFUSED],
+)
+def test_pg12c_a_member_facing_the_other_way_is_refused(
+    api: Api,
+    third_pump: bool,
+    reversed_pumps: tuple[str, ...],
+    code: str,
+    component_ids: set[str],
+    relief: bool,
+) -> None:
+    """PG12c's refusals (CS-5): 422 NOT_A_STATION with that reason alone, naming the pumps (by
+    hand from the topology above); a relief valve in the bypass gives the same verdicts."""
+    project = dg.bypass_project(
+        20.0, reversed_pumps=reversed_pumps, third_pump=third_pump, relief_bypass=relief
+    )
+    pump_ids = ["P1", "P2", "P3"] if third_pump else BYPASS_PUMPS
+    response = api.post(GROUP, group_body(project, pump_ids, numPoints=5))
+    assert response.status_code == 422, response.text
+    data = response.json()
+    assert data["success"] is False
+    assert data["error"] == "NOT_A_STATION"
+    [issue] = data["issues"]
+    assert issue["code"] == code
+    assert set(issue["componentIds"]) == component_ids
+    for cid in component_ids:
+        assert cid in issue["message"]
+
+
+def test_pg12c_three_pumps_at_60_m_have_pg12a_duty(api: Api) -> None:
+    """The three-pump network with R2 at 60 m: every pump closed (P3's head h_LB(Q) + h_L2b(Q)
+    clears 45 m), and its duty is PG12a's, since L2's halves keep its length (Darcy–Weisbach
+    friction is proportional to length: h_L2a + h_L2b = h_L2) and the ideal tee TS3 loses
+    nothing; S is TS1:run_inlet."""
+    project = dg.bypass_project(60.0, third_pump=True)
+    want = dg.bypass_backflow(project)
+    two = dg.bypass_backflow(dg.bypass_project(60.0))
+    assert want.closed(), want
+    assert abs(want.flow - two.flow) <= IDENTITY * abs(two.flow)
+    assert abs(want.rise - two.rise) <= IDENTITY * two.rise
+    pump_ids = ["P1", "P2", "P3"]
+    response = api.group(project, pump_ids, numPoints=5)
+    assert ports_of(response) == (TS1_IN, TD2_OUT)
+    check_response(response, project, 5, head_min=0.0, head_max=3 * dg.BYPASS_SHUTOFF)
+    duty = response["duty"]
+    assert flow_ok(duty["flow"], want.flow), (duty["flow"], want.flow)
+    assert head_ok(duty["head"], want.rise), (duty["head"], want.rise)
+    assert head_ok(duty["inletEgl"], want.inlet_egl), (duty["inletEgl"], want.inlet_egl)
+    failures = check_closed_members(duty["members"], want, "duty")
+    assert not failures, "\n".join(failures)
+
+
+@pytest.mark.parametrize(
+    ("z2", "reversed_pumps"),
+    [(20.0, ()), (60.0, ()), (20.0, ("P1",)), (20.0, ("P2",))],
+    ids=["20_m", "60_m", "p1_backwards", "p2_backwards"],
+)
+def test_pg12d_two_routes_round_a_pump_read_no_direction(
+    api: Api, z2: float, reversed_pumps: tuple[str, ...]
+) -> None:
+    """The strict condition (the known limit, pinned so that a later change is deliberate): PG12
+    with L2 split by TSX, L8 by TDX and a second bypass LC from TSX to TDX. The pump-free piping
+    runs by two routes between the separating points TSX and TD2 (via TS2 and LB, or via LC and
+    TDX), and P2's suction (TS2) and discharge (TD1, off TDX) lie strictly inside that loop, so
+    no pump is read: S is the port the duty's flow enters, read from /solve's L1 flow (an
+    identity), and a pump piped backwards is accepted, not refused. At 20 m the pumps lift R1's
+    water to R2 (L1 > 0: S is TS1:run_inlet); at 60 m both close (``two_bypass_backflow``: the
+    two routes are the same lines, each carries Q/2, z2 − z1 = h_L10(Q) + h_LB(Q/2) +
+    h_L2b(Q/2) + h_L2a(Q) + h_L1(Q) by brentq), L1 < 0, and S is TD2:run_outlet with Q_st = Q
+    and ΔH_st = EGL(TS1) − EGL(TD2) < 0."""
+    project = dg.bypass_project(z2, reversed_pumps=reversed_pumps, second_bypass=True)
+    state = api.solve(project)
+    response = api.group(project, BYPASS_PUMPS, numPoints=5)
+    q_in = state["linkResults"]["L1"]["flow"]
+    assert abs(q_in) > 1.0e-6, q_in  # the flow says which side it enters
+    if q_in > 0.0:
+        inlet, outlet, q_st = TS1_IN, TD2_OUT, q_in
+    else:
+        inlet, outlet, q_st = TD2_OUT, TS1_IN, -state["linkResults"]["L10"]["flow"]
+    assert ports_of(response) == (inlet, outlet)
+    check_response(response, project, 5)
+    keys = [f"{cid}:{port}" for cid, port in (inlet, outlet)]
+    problems = check_duty_against_solve(response, state, keys[0], keys[1], q_st)
+    assert not problems, "\n".join(problems)
+    if not reversed_pumps:
+        assert (inlet, outlet) == ((TS1_IN, TD2_OUT) if z2 == 20.0 else (TD2_OUT, TS1_IN))
+    if z2 == 60.0:
+        want = dg.two_bypass_backflow(project)
+        assert want.flow > 0.0, want
+        assert want.rise < 0.0, want
+        assert want.closed(), want
+        duty = response["duty"]
+        assert flow_ok(duty["flow"], want.flow), (duty["flow"], want.flow)
+        assert head_ok(duty["head"], want.rise), (duty["head"], want.rise)
+        assert head_ok(duty["inletEgl"], want.inlet_egl), (duty["inletEgl"], want.inlet_egl)
+        failures = check_closed_members(duty["members"], want, "duty")
+        assert not failures, "\n".join(failures)
 
 
 # --------------------------------------------------------------------------- other stations

@@ -160,8 +160,13 @@ Arrangement = Literal["parallel", "series", "mixed"]
 
 
 class PumpGroupStation(OutputModel):
-    inlet: StationPort = Field(description="S: where the station's flow enters it")
-    outlet: StationPort = Field(description="D: where it leaves")
+    inlet: StationPort = Field(
+        description=(
+            "S: the side the station's pumps draw from (where their directions do not tell, the "
+            "port the duty's flow enters)"
+        )
+    )
+    outlet: StationPort = Field(description="D: the side they deliver to (likewise)")
     arrangement: Arrangement = Field(
         description=(
             "parallel: with the pumps removed, the station falls into S's side and D's side, "
@@ -212,7 +217,12 @@ class PumpGroupDutyMember(OutputModel):
 class PumpGroupDuty(OutputModel):
     """The station at the case's own solve (exact identities of its reported values)."""
 
-    flow: float = Field(description="Q_st, m³/s: the net flow from S into the station")
+    flow: float = Field(
+        description=(
+            "Q_st, m³/s: the net flow from S into the station; negative where the flow runs back "
+            "from D through a bypass inside"
+        )
+    )
     head: float = Field(description="ΔH_st = EGL(D) - EGL(S), m: the station's rise")
     inlet_egl: float = Field(
         description=(

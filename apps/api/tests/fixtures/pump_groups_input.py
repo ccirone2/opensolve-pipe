@@ -77,10 +77,20 @@ scenario id, ``{solve, groupCurve, systemCurve}``, the same three requests with 
   running; 2 of 3 running (Pump P3 off)" (a lineup crossed over both stations, its name as the
   app makes it) and S3 "Aged pipe" (the ladder's delivery pipe ten times as rough, and P2 off).
   Its group curves are PA's and PB's.
+- ``bypass-backflow`` (loose ends B1, METHOD_VERSION 1.6.4): ``relief_stations.bypass_parallel``
+  (as the API reads it, every default filled in) with the delivery tank R2 at 60 m, above what
+  the pumps can lift: they close and the relief valve RV1 inside the station carries the flow
+  back from R2 to R1. The station's inlet stays TS1's run inlet, the pumps' suction side, so the
+  duty's flow is negative and its rise positive; with its group system curve, whose flowMin is
+  the duty's flow.
+- ``bypass-reversed`` (loose ends B1, CS-5): the reference case PG12's network
+  (``bypass_stations.pg12``, a pipe bypass LB between the headers) with P2 piped backwards: read
+  along the bypass, P1 and P2 face opposite ways (422 NOT_A_STATION, MEMBERS_OPPOSED).
 
-The lineup cases are asked from a client address of their own (``_lineups_client``): with them
-the fixture sends more requests than the rate limit lets one address send in a minute (the
-first address sends 53, the lineup cases 45).
+The lineup cases are asked from a client address of their own (``_lineups_client``), and the
+bypass cases from another (``_bypass_client``): with them the fixture sends more requests than
+the rate limit lets one address send in a minute (the first address sends 53, the lineup cases
+45, the bypass cases 6).
 """
 
 import copy
@@ -91,6 +101,7 @@ from fastapi.testclient import TestClient
 
 from opensolve_pipe.main import app
 from opensolve_pipe.models.fluids import BuiltinFluid
+from opensolve_pipe.models.project import Project
 from tests.differential.corpus import items, load
 from tests.reference import derivations_pump_groups as dpg
 from tests.reference import derivations_pumps as dp
@@ -105,6 +116,7 @@ from tests.reference.case_format import (
     reservoir,
 )
 from tests.reference.line import Line
+from tests.unit import bypass_stations, relief_stations
 
 GENERATED_BY = "apps/api/tests/fixtures/pump_groups_input.py"
 
@@ -131,6 +143,11 @@ def _client() -> TestClient:
 def _lineups_client() -> TestClient:
     """The lineup cases' client: the rate limit (60 requests a minute) counts by address."""
     return TestClient(app, client=("192.0.2.249", 50000))
+
+
+def _bypass_client() -> TestClient:
+    """The bypass cases' client (as ``_lineups_client``)."""
+    return TestClient(app, client=("192.0.2.248", 50000))
 
 
 def _dump(project: Any) -> dict[str, Any]:
@@ -880,6 +897,45 @@ def generate() -> dict[str, Any]:
     s3 = case["scenarioCases"]["S3"]["solve"]["solvedState"]["pumpResults"]
     assert s3["P2"]["status"] == "off", s3["P2"]
     assert s3["PB"]["status"] == "off", s3["PB"]
+    cases.append(case)
+
+    client = _bypass_client()
+    case = _case(
+        client,
+        "bypass-backflow",
+        "Two pumps with a minimum-flow relief valve between the headers, the delivery tank above "
+        "what they can lift: the flow runs back through the bypass",
+        _dump(Project.model_validate(relief_stations.bypass_parallel(60.0))),
+        ["P1", "P2"],
+        system=200,
+    )
+    station = case["groupCurve"]["body"]["station"]
+    assert (station["inlet"]["componentId"], station["inlet"]["portId"]) == ("TS1", "run_inlet")
+    duty = case["groupCurve"]["body"]["duty"]
+    l1 = case["solve"]["solvedState"]["linkResults"]["L1"]["flow"]
+    assert duty["flow"] < 0.0 < duty["head"], duty
+    assert abs(duty["flow"] - l1) <= 1e-9 * abs(l1), (duty, l1)
+    results = case["solve"]["solvedState"]["pumpResults"]
+    assert [results[p]["status"] for p in ("P1", "P2")] == ["no_flow", "no_flow"], results
+    system = case["systemCurve"]["body"]
+    assert system["flowRange"]["min"] == system["duty"]["flow"] < 0.0, system["flowRange"]
+    assert system["systemDutyCheck"]["agrees"], system["systemDutyCheck"]
+    cases.append(case)
+
+    case = _case(
+        client,
+        "bypass-reversed",
+        "PG12's two pumps with a bypass pipe between the headers, P2 piped backwards",
+        _dump(Project.model_validate(bypass_stations.pg12(20.0, ("P2",)))),
+        ["P1", "P2"],
+        status=422,
+        system=422,
+    )
+    issues = case["groupCurve"]["body"]["issues"]
+    assert [(i["code"], i["componentIds"]) for i in issues] == [
+        ("MEMBERS_OPPOSED", ["P1", "P2"])
+    ], issues
+    assert case["systemCurve"]["body"]["issues"] == issues, case["systemCurve"]
     cases.append(case)
 
     return {"generatedBy": GENERATED_BY, "cases": cases}

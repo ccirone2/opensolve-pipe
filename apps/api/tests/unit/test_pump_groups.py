@@ -412,7 +412,8 @@ def test_refusals_name_their_elements_in_words() -> None:
 
 def test_a_header_piped_to_the_delivery_reservoir_is_a_station_up_to_it() -> None:
     """The suction header piped to R2 as well: the station meets the rest at T1's run inlet and
-    at R2 taken whole, with the pipe inside; the pumps' parts are joined, so it is mixed."""
+    at R2 taken whole, with the pipe inside; the pumps' parts are joined, so it is mixed, its
+    pumps read along that pipe (1.6.4, loose ends B1)."""
     data = _parallel()
     _split(data, "LA1", _tee("T3"), "run_inlet", "run_outlet")
     _component(data, "R2")["ports"] = _ports("port_1", "port_2")
@@ -421,7 +422,7 @@ def test_a_header_piped_to_the_delivery_reservoir_is_a_station_up_to_it() -> Non
     ports = {(p.component_id, p.port_id) for p in (st.inlet_port, st.outlet_port)}
     assert ports == {("T1", "run_inlet"), ("R2", None)}
     assert st.arrangement == "mixed"
-    assert not st.oriented
+    assert st.oriented
     assert {"LR", "L2"} <= set(st.interior_connection_ids)
 
 

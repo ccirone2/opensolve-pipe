@@ -12,7 +12,10 @@ plugged. For each network, its pumps together and two of them at random: ``find_
 against ``pump_group_check``'s second finder (accept or refuse, S and D, the interior, the
 arrangement, every refusal's reason: (s1) to (s6), no curve), and ``_why_not``'s lift
 candidates against lifting every reservoir and reference node in turn (the same reasons).
-A network that does not build (a topology error) is counted and skipped."""
+A network that does not build (a topology error) is counted and skipped. The groups whose
+station, without the PRV/PSV rule, has S's part equal to D's (a bypass inside) are counted by
+how they read along the bypass (``pump_group_check.bypass_outcome``: 'bypass: read: ...', 'bypass:
+not read: ...')."""
 
 import argparse
 import copy
@@ -31,6 +34,7 @@ from opensolve_pipe.services.solver.builder import BuiltNetwork, build_network
 from tests.differential.corpus import API_ROOT
 from tests.differential.pump_group_check import (
     Skipped,
+    bypass_outcome,
     graph_of,
     refusal_problems,
     second_station,
@@ -216,6 +220,14 @@ def check_seed(seed: int, counts: Counter[str]) -> list[str]:
         if isinstance(mine, Skipped):
             counts["skipped"] += 1
             continue
+        try:
+            sys_station = pump_groups.find_station(project, built, members, pressure_controls=False)
+            sys_refusal = None
+        except pump_groups.NotAStationError as ex:
+            sys_station, sys_refusal = None, ex
+        outcome = bypass_outcome(graph, members, sys_station, sys_refusal, mine)
+        if outcome is not None:
+            counts[f"bypass: {outcome[0]}"] += 1
         try:
             station = pump_groups.find_station(project, built, members)
         except pump_groups.NotAStationError as ex:

@@ -3017,7 +3017,7 @@ export interface components {
         PumpGroupDuty: {
             /**
              * Flow
-             * @description Q_st, m³/s: the net flow from S into the station
+             * @description Q_st, m³/s: the net flow from S into the station; negative where the flow runs back from D through a bypass inside
              */
             flow: number;
             /**
@@ -3105,7 +3105,7 @@ export interface components {
              * @enum {string}
              */
             arrangement: "parallel" | "series" | "mixed";
-            /** @description S: where the station's flow enters it */
+            /** @description S: the side the station's pumps draw from (where their directions do not tell, the port the duty's flow enters) */
             inlet: components["schemas"]["StationPort"];
             /**
              * Interiorcomponentids
@@ -3122,7 +3122,7 @@ export interface components {
              * @description The group's pumps, in component order
              */
             memberIds: string[];
-            /** @description D: where it leaves */
+            /** @description D: the side they deliver to (likewise) */
             outlet: components["schemas"]["StationPort"];
         };
         /** PumpGroupSystemDutyCheck */

@@ -2,7 +2,10 @@
 	Pumps: status, operating point, speed, efficiency, power and NPSH per pump, then the pump and
 	system curves of the pump being viewed (one at a time, chosen when there are several). Its
 	system curve is computed on demand for the exact project of this solve and cached with it
-	(D10; ProjectStore.loadSystemCurve), and can be cancelled while it is computed. With scenarios,
+	(D10; ProjectStore.loadSystemCurve), and can be cancelled while it is computed. A curve of the
+	chart that a solve, Solve all or goal seek cancelled is asked again once no calculation runs,
+	as the card's are, the case shown's first; one the user cancelled waits for its button
+	(loose-ends.md §4 CS-9). With scenarios,
 	the chart also shows the other cases' operating points (and, on request, their system curves on
 	this chart's flow grid; proposal scenario-manager.md §6.13): those of every case other than the
 	one shown that the chart shows, whichever case is shown. A pump the scenario of these results
@@ -56,7 +59,8 @@
 		hydraulicFingerprint,
 		wantsGroupSystemCurve,
 		type FlowRange,
-		type GroupCurveState
+		type GroupCurveState,
+		type SystemCurveState
 	} from '$lib/state/project.svelte';
 	import { caseResponse } from '$lib/utils/compare';
 	import type { ChartImageSource } from '$lib/utils/export/chart-image';
@@ -239,11 +243,30 @@
 	const curveNames = $derived({ project: ws.labelsProject, solved: ws.store.solvedProject });
 
 	// Compute the system curve of the pump being viewed, once per solve (a new solve resets the
-	// cache; a failure or cancellation waits for "Try again").
+	// cache; a failure or the user's cancel waits for "Try again" or "Compute the system curve").
 	$effect(() => {
 		const id = viewed?.key;
 		if (!id || !response) return;
 		untrack(() => ws.store.loadSystemCurve(id));
+	});
+
+	/**
+	 * A curve a calculation (a solve, Solve all, a goal seek) cancelled: asked again once none
+	 * runs, the pump chart's as the card's (loose-ends.md §4 CS-9); one the user cancelled is not.
+	 */
+	const cancelledByCalculation = (state: SystemCurveState | GroupCurveState | undefined) =>
+		state?.status === 'cancelled' && state.by !== 'user';
+
+	// Once no calculation runs, ask again for the curve of the pump being viewed that a solve, Solve
+	// all or goal seek cancelled (loose-ends.md §4 CS-9): the case shown's first, so before the
+	// card's effects, as it is first asked. Asked again, it is loading until it answers or a new
+	// calculation cancels it, so it is asked once after each.
+	$effect(() => {
+		const id = viewed?.key;
+		if (!id || !response || ws.store.calculating !== null || !cancelledByCalculation(system)) {
+			return;
+		}
+		untrack(() => ws.store.loadSystemCurve(id, { retry: true }));
 	});
 
 	const hasScenarios = $derived(ws.scenarios.length > 0);
@@ -485,9 +508,6 @@
 	const groupSystemShown = $derived(
 		!groupUnavailable && groupSystemState?.status === 'ready' ? groupSystemState.response : null
 	);
-	/** A curve a calculation (a solve, Solve all, a goal seek) cancelled: asked again after it. */
-	const cancelledByCalculation = (state: GroupCurveState | undefined) =>
-		state?.status === 'cancelled' && state.by !== 'user';
 	/**
 	 * Answered, or failed or cancelled by the user: one a calculation cancelled is still to answer,
 	 * since it is asked again once the calculation ends. That is what a case not asked yet says
@@ -668,6 +688,28 @@
 				if (other.system) {
 					ws.store.loadGroupSystemCurve(ids, { caseId: other.caseId, retry: true });
 				}
+			}
+		});
+	});
+
+	// Then, once no calculation runs, the other cases' system curves on the pump chart, while they
+	// are asked for (loose-ends.md §4 CS-9): each one a calculation cancelled is asked again, and
+	// each that reads as never asked, since its case's new solve dropped it, is asked for, after
+	// the case shown's curves (this effect comes after the card's). One the user cancelled waits
+	// for the box to be ticked again. Each asked is loading until it answers or a new calculation
+	// cancels it, so it is asked once after each.
+	$effect(() => {
+		const pumpId = viewed?.key;
+		const range = grid;
+		if (!overlay || !pumpId || !range || ws.store.calculating !== null) return;
+		const wanted = overlayKeys.flatMap((key, i) => {
+			const state = overlayStates[i];
+			if (state === undefined) return [{ key, retry: false }];
+			return cancelledByCalculation(state) ? [{ key, retry: true }] : [];
+		});
+		untrack(() => {
+			for (const { key, retry } of wanted) {
+				ws.store.loadSystemCurve(pumpId, { caseId: caseOf(key), range, retry });
 			}
 		});
 	});

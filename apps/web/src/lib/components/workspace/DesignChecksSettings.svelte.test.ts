@@ -13,6 +13,7 @@ import { testWorkspace } from '$lib/testing/workspace';
 import { pumpTransferExample } from '$lib/utils/examples';
 import { designCheckPresets } from '$lib/utils/model-rules';
 import { withScenarios } from '$lib/utils/scenarios';
+import { IMPERIAL_UNITS, SI_UNITS } from '$lib/utils/units';
 
 async function openSettings() {
 	const ws = testWorkspace(pumpTransferExample());
@@ -135,6 +136,124 @@ describe('DesignChecksSettings', () => {
 			}
 		}
 	});
+
+	// loose-ends.md §4 WEB-1: each end of a pair was drawn again whenever the other end's stored
+	// value changed, which dropped its "Converted from" note. The note keeps its own rule
+	// (usability-entry.md §3, Shown): it goes on the field's next keystroke, on another value
+	// stored in it, and on a change of the project's units, never on the other end's. The BEP
+	// pair shows % and takes % alone (units.ts, fraction), so it has no note to keep; the test
+	// below pins that its fields are not drawn again.
+	it('keeps a limit’s “Converted from” note when the other end is stored', async () => {
+		const { ws, dialog } = await openSettings();
+		await fireEvent.click(dialog.getByRole('checkbox', { name: 'Pipe velocity' }));
+		const minimum = () => dialog.getByRole('textbox', { name: /^Minimum velocity/ });
+		const maximum = () => dialog.getByRole('textbox', { name: /^Maximum velocity/ });
+		/** The note shown under a field, or null. */
+		const noteOf = (field: HTMLElement) =>
+			field.closest('.field')!.querySelector('[id$="-converted"]')?.textContent ?? null;
+		// 3 ft/s = 0.9144 m/s and 10 ft/s = 3.048 m/s (0.3048 m to the foot).
+		await enter(minimum(), '3 ft/s');
+		expect(minimum()).toHaveValue('0.9144');
+		expect(noteOf(minimum())).toBe('Converted from 3 ft/s.');
+		await enter(maximum(), '10 ft/s');
+		expect(ws.project.settings.designChecks?.pipeVelocity).toEqual({
+			minimum: expect.closeTo(0.9144, 12),
+			maximum: expect.closeTo(3.048, 12),
+			source: { kind: 'user' }
+		});
+		expect(noteOf(maximum())).toBe('Converted from 10 ft/s.');
+		expect(noteOf(minimum())).toBe('Converted from 3 ft/s.');
+		expect(minimum()).toHaveAccessibleDescription('Converted from 3 ft/s.');
+		expect(minimum()).toHaveValue('0.9144');
+
+		// Its next keystroke drops it; the other end's note stays.
+		await fireEvent.input(minimum(), { target: { value: '0.9' } });
+		expect(noteOf(minimum())).toBeNull();
+		expect(noteOf(maximum())).toBe('Converted from 10 ft/s.');
+		// Another value stored in the field drops it: 1 ft/s = 0.3048 m/s, then a bare 3.5 m/s.
+		await enter(minimum(), '1 ft/s');
+		expect(noteOf(minimum())).toBe('Converted from 1 ft/s.');
+		expect(noteOf(maximum())).toBe('Converted from 10 ft/s.');
+		await enter(maximum(), '3.5');
+		expect(noteOf(maximum())).toBeNull();
+		expect(noteOf(minimum())).toBe('Converted from 1 ft/s.');
+		// A change of the project's units drops it, for good.
+		await enter(maximum(), '12 ft/s');
+		expect(noteOf(maximum())).toBe('Converted from 12 ft/s.');
+		ws.store.update((p) => {
+			p.settings.units = { ...IMPERIAL_UNITS };
+		}, 'use US customary units');
+		await tick();
+		expect(minimum()).toHaveValue('1');
+		expect(noteOf(minimum())).toBeNull();
+		expect(noteOf(maximum())).toBeNull();
+		ws.store.update((p) => {
+			p.settings.units = { ...SI_UNITS };
+		}, 'use SI units');
+		await tick();
+		expect(noteOf(minimum())).toBeNull();
+		expect(noteOf(maximum())).toBeNull();
+	});
+
+	it('still drops a velocity limit’s refusal once the other end as stored moves', async () => {
+		const { ws, dialog } = await openSettings();
+		await fireEvent.click(dialog.getByRole('checkbox', { name: 'Pipe velocity' }));
+		const minimum = () => dialog.getByRole('textbox', { name: /^Minimum velocity/ });
+		const maximum = () => dialog.getByRole('textbox', { name: /^Maximum velocity/ });
+		await enter(maximum(), '3');
+		await enter(minimum(), '4');
+		expect(minimum()).toHaveAccessibleDescription(/Must be less than 3 m\/s\./);
+		await enter(maximum(), '5');
+		expect(minimum()).not.toHaveAttribute('aria-invalid');
+		expect(minimum()).toHaveValue('');
+		await enter(minimum(), '1');
+		await enter(maximum(), '0.5');
+		expect(maximum()).toHaveAccessibleDescription(/Must be greater than 1 m\/s\./);
+		await enter(minimum(), '0.2');
+		expect(maximum()).not.toHaveAttribute('aria-invalid');
+		expect(maximum()).toHaveValue('5');
+		expect(ws.project.settings.designChecks?.pipeVelocity).toEqual({
+			minimum: 0.2,
+			maximum: 5,
+			source: { kind: 'user' }
+		});
+	});
+
+	// loose-ends.md §4 WEB-1b: storing one end (as Tab does, leaving it) drew the other end again,
+	// taking away the field the focus was in or going to. Every pair keeps it, the BEP pair too.
+	it.each([
+		[
+			'Pump operating region',
+			/^Lowest flow, of BEP flow/,
+			'80',
+			/^Highest flow, of BEP flow/,
+			'120'
+		],
+		['Pipe velocity', /^Minimum velocity/, '1 ft/s', /^Maximum velocity/, '2']
+	] as const)(
+		'keeps the other end of %s, and the focus in it, as one end is stored',
+		async (check, lowName, low, highName, high) => {
+			const { dialog } = await openSettings();
+			await fireEvent.click(dialog.getByRole('checkbox', { name: check }));
+			const lowField = dialog.getByRole('textbox', { name: lowName });
+			const highField = dialog.getByRole('textbox', { name: highName });
+			// The low end typed in, then left for the high end: the browser reports the change.
+			lowField.focus();
+			await fireEvent.input(lowField, { target: { value: low } });
+			highField.focus();
+			await fireEvent.change(lowField);
+			expect(lowField).not.toHaveAttribute('aria-invalid');
+			expect(dialog.getByRole('textbox', { name: highName })).toBe(highField);
+			expect(highField).toHaveFocus();
+			// And back, the high end stored as the focus goes to the low end.
+			await fireEvent.input(highField, { target: { value: high } });
+			lowField.focus();
+			await fireEvent.change(highField);
+			expect(highField).not.toHaveAttribute('aria-invalid');
+			expect(dialog.getByRole('textbox', { name: lowName })).toBe(lowField);
+			expect(lowField).toHaveFocus();
+		}
+	);
 
 	it('removes the field when the last check goes off, one undo step per change', async () => {
 		const { ws, dialog } = await openSettings();

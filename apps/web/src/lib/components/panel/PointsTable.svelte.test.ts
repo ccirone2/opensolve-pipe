@@ -220,6 +220,54 @@ describe('PointsTable paste', () => {
 		expect(screen.queryByText(hint)).toBeNull();
 	});
 
+	// loose-ends.md §4 CS-14: a column a sheet may have grouped by points is read as decimals and
+	// stored so; the note warns under its summary, is said with it, and goes with it.
+	it('warns under its note where a column may group thousands with points, storing the decimals', async () => {
+		const onchange = vi.fn();
+		const props = {
+			caption: 'Head curve',
+			rows: [
+				{ x: 0, y: 40 * ft },
+				{ x: 10 * gpm, y: 39 * ft },
+				{ x: 20 * gpm, y: 38 * ft }
+			] as Point[],
+			x: { label: 'Flow', category: 'flow' as const, bounds: { minimum: 0 } },
+			y: { label: 'Head', category: 'head' as const, bounds: {} },
+			units: IMPERIAL_UNITS,
+			minRows: 3,
+			onchange
+		};
+		const { rerender } = render(PointsTable, props);
+		await paste(
+			screen.getByRole('textbox', { name: 'Point 1 flow (gpm)' }),
+			'Flow (gpm)\tHead (ft)\n0\t150\n1.000\t130\n1.500\t100\n'
+		);
+		expect(onchange).toHaveBeenCalledOnce();
+		const stored = onchange.mock.calls[0]?.[0] as Point[];
+		close(stored[1]?.x, 1 * gpm);
+		close(stored[2]?.x, 1.5 * gpm);
+		const summary = 'Pasted 3 points: flow in gpm, head in ft.';
+		const warning =
+			'Read as decimals: “1.000” is 1, not 1000. If the data sheet groups thousands with points, the flows are 1000 times too small: take the points out and paste again.';
+		await rerender({ rows: stored });
+		expect(screen.getByText(summary, { selector: 'p' })).toBeInTheDocument();
+		expect(screen.getByText(warning)).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Point 2 flow (gpm)' })).toHaveValue('1');
+		const line = document.querySelector('[aria-live="polite"]')!;
+		await vi.waitFor(() => expect(line).toHaveTextContent(`${summary} ${warning}`));
+		// It goes with the note: the rows changed from outside (an undo).
+		await rerender({ rows: props.rows });
+		expect(screen.queryByText(summary)).toBeNull();
+		expect(screen.queryByText(warning)).toBeNull();
+		// A paste that shows decimals has none.
+		await paste(
+			screen.getByRole('textbox', { name: 'Point 1 flow (gpm)' }),
+			'0\t150\n1.25\t130\n1.500\t100'
+		);
+		expect(screen.getByText(summary, { selector: 'p' })).toBeInTheDocument();
+		expect(screen.queryByText(/^Read as decimals/)).toBeNull();
+	});
+
 	it('keeps the pasted value in the cell pasted into, whatever was typed there', async () => {
 		const onchange = table([
 			{ x: 0, y: 46 * ft },

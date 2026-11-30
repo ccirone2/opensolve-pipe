@@ -1,7 +1,16 @@
 import { gzipSync } from 'node:zlib';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { pumpTransferExample } from '../src/lib/utils/examples';
-import { cellText, resultsPane, resultsView, showPane, sig4, solveConverged } from './support';
+import {
+	buildPane,
+	cellText,
+	currentHeading,
+	resultsPane,
+	resultsView,
+	showPane,
+	sig4,
+	solveConverged
+} from './support';
 
 /**
  * Opt-in design checks (CLAUDE.md D19; proposal design-checks.md), against the real app and API,
@@ -162,4 +171,119 @@ test('turns a check on in Settings, fills it from a preset, and solves with it',
 	await expect(
 		page.getByRole('dialog', { name: 'Settings' }).getByRole('checkbox', { name: 'NPSH margin' })
 	).toBeChecked();
+});
+
+/** The accessible name of the focused element, or its tag where it has none ("BODY"). */
+function focusedName(page: Page): Promise<string | null> {
+	return page.evaluate(() => {
+		const element = document.activeElement;
+		if (!element) return null;
+		return element.getAttribute('aria-label') ?? element.tagName;
+	});
+}
+
+// loose-ends.md §4 WEB-1b: Tab from a pair's low limit stores it as the focus leaves; that drew
+// the high limit again, the field the focus was going to (and Shift+Tab from the high limit the
+// low one). The focus must land in the other end, and the keys typed next go into it. WEB-1: the
+// low limit's "Converted from" note stays.
+test('Tab from a design check’s low limit to its high limit, and Shift+Tab back: the focus and the keys typed land there', async ({
+	page
+}) => {
+	const encoded = gzipSync(Buffer.from(JSON.stringify(pumpTransferExample()))).toString(
+		'base64url'
+	);
+	await page.goto(`/p#${encoded}`);
+	await page.getByRole('button', { name: 'Settings' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Settings' });
+	await dialog.getByText('Design checks', { exact: true }).click();
+	await dialog.getByRole('checkbox', { name: 'Pump operating region' }).check();
+	await dialog.getByRole('checkbox', { name: 'Pipe velocity' }).check();
+	const pairs = [
+		['Lowest flow, of BEP flow (%)', '80', 'Highest flow, of BEP flow (%)', '120', '125', null],
+		// 3 ft/s = 0.9144 m/s (0.3048 m to the foot).
+		[
+			'Minimum velocity (m/s)',
+			'3 ft/s',
+			'Maximum velocity (m/s)',
+			'4',
+			'5',
+			'Converted from 3 ft/s.'
+		]
+	] as const;
+	for (const [lowName, low, highName, high, higher, note] of pairs) {
+		const lowField = dialog.getByRole('textbox', { name: lowName, exact: true });
+		const highField = dialog.getByRole('textbox', { name: highName, exact: true });
+		await lowField.focus();
+		await page.keyboard.type(low);
+		await page.keyboard.press('Tab');
+		await expect.poll(() => focusedName(page)).toBe(highName);
+		await expect(highField).toBeFocused();
+		await page.keyboard.type(high);
+		await expect(highField).toHaveValue(high);
+		await page.keyboard.press('Enter');
+		await expect(highField).toHaveValue(high);
+		await expect(highField).not.toHaveAttribute('aria-invalid', 'true');
+		if (note) await expect(lowField).toHaveAccessibleDescription(note);
+		// Shift+Tab back, the high limit stored as the focus leaves: the same (on main the focus
+		// went to the page, as with Tab), and the low limit's note stays.
+		await page.keyboard.press('ControlOrMeta+a');
+		await page.keyboard.type(higher);
+		await page.keyboard.press('Shift+Tab');
+		await expect.poll(() => focusedName(page)).toBe(lowName);
+		await expect(lowField).toBeFocused();
+		await expect(highField).toHaveValue(higher);
+		if (note) await expect(lowField).toHaveAccessibleDescription(note);
+		await page.keyboard.press('ControlOrMeta+a');
+		await page.keyboard.type(low);
+		await expect(lowField).toHaveValue(low);
+		await page.keyboard.press('Enter');
+		await expect(lowField).not.toHaveAttribute('aria-invalid', 'true');
+	}
+	await expect(dialog.getByRole('textbox', { name: 'Minimum velocity (m/s)' })).toHaveValue(
+		'0.9144'
+	);
+});
+
+test('Tab from the allowable region’s lowest flow to its highest, and Shift+Tab back: the focus and the keys typed land there', async ({
+	page
+}) => {
+	const encoded = gzipSync(Buffer.from(JSON.stringify(pumpTransferExample()))).toString(
+		'base64url'
+	);
+	await page.goto(`/p#${encoded}`);
+	await showPane(page, 'Build');
+	await buildPane(page).getByRole('button', { name: /^Next/ }).click();
+	await expect(currentHeading(page)).toHaveText('Transfer pump');
+	const curve = buildPane(page).getByRole('region', { name: 'Pump curve' });
+	await curve.getByText('Manufacturer data (optional)').click();
+	const lowName = 'Allowable operating region, lowest flow (L/s)';
+	const highName = 'Allowable operating region, highest flow (L/s)';
+	const low = curve.getByRole('textbox', { name: lowName, exact: true });
+	const high = curve.getByRole('textbox', { name: highName, exact: true });
+	// 100 gpm = 100 × 231 in³ × 0.0254³ m³/in³ / 60 s = 6.30902 L/s; 400 gpm = 25.2361 L/s.
+	await low.focus();
+	await page.keyboard.type('100 gpm');
+	await page.keyboard.press('Tab');
+	await expect.poll(() => focusedName(page)).toBe(highName);
+	await expect(high).toBeFocused();
+	await page.keyboard.type('400 gpm');
+	await expect(high).toHaveValue('400 gpm');
+	await page.keyboard.press('Enter');
+	await expect(high).toHaveValue('25.2361');
+	await expect(high).toHaveAccessibleDescription('Converted from 400 gpm.');
+	await expect(low).toHaveValue('6.30902');
+	await expect(low).toHaveAccessibleDescription('Converted from 100 gpm.');
+	// Shift+Tab back, the highest flow stored as the focus leaves: the same, and the lowest flow's
+	// note stays. 450 gpm = 28.3906 L/s, as above.
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('450 gpm');
+	await page.keyboard.press('Shift+Tab');
+	await expect.poll(() => focusedName(page)).toBe(lowName);
+	await expect(low).toBeFocused();
+	await expect(high).toHaveValue('28.3906');
+	await expect(high).toHaveAccessibleDescription('Converted from 450 gpm.');
+	await expect(low).toHaveAccessibleDescription('Converted from 100 gpm.');
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('110 gpm');
+	await expect(low).toHaveValue('110 gpm');
 });

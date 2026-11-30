@@ -9,7 +9,8 @@
 	rows as needed (paste-points.ts; proposal usability-entry.md §6): from a spreadsheet or a data
 	sheet, a heading row's units converted. A paste with one bad cell pastes nothing and says why.
 	The line under the table says what a paste did while the table holds the rows it made, so an
-	undo, an edit or a point added or removed takes it away.
+	undo, an edit or a point added or removed takes it away; under it, a warning where a column
+	may group its thousands by points ("1.000"), read as decimals (loose-ends.md §4 CS-14).
 -->
 <script lang="ts" module>
 	export interface Point {
@@ -102,7 +103,13 @@
 	 * shown while the table holds those rows (an undo, an edit elsewhere or another point takes it
 	 * away); a refusal's until the next edit of the table.
 	 */
-	let pasted = $state<{ text: string; error: boolean; rows: Draft[] | null } | null>(null);
+	let pasted = $state<{
+		text: string;
+		error: boolean;
+		rows: Draft[] | null;
+		/** Said after the text, about what it read (loose-ends.md §4 CS-14). */
+		warning?: string | null;
+	} | null>(null);
 	/** Counts the pastes stored: every cell drops its own unstored text, error and note. */
 	let written = $state(0);
 	/** The polite line, drawn at the first paste, and the words it says. */
@@ -187,8 +194,8 @@
 					: ` ${listed.replace(/^p/, 'P')} ${after.length === 1 ? 'keeps its' : 'keep their'} earlier ${inSentence((column === 'x' ? x : y).label)}.`;
 		update(next);
 		written += 1;
-		pasted = { text: read.summary + left, error: false, rows: next };
-		say(pasted.text);
+		pasted = { text: read.summary + left, error: false, rows: next, warning: read.warning };
+		say(read.warning ? `${pasted.text} ${read.warning}` : pasted.text);
 		return true;
 	}
 </script>
@@ -282,6 +289,14 @@
 	</div>
 	{#if note}
 		<p class={['mt-1 text-sm', note.error ? 'text-red-700' : 'text-slate-700']}>{note.text}</p>
+		{#if note.warning}
+			<!-- What the paste read that may be 1000 times off: a warning, nothing refused
+				(loose-ends.md §4 CS-14). -->
+			<p class="mt-1 flex items-start gap-1 text-sm text-amber-800">
+				<Icon name="alert" class="mt-0.5 size-4 shrink-0" />
+				<span>{note.warning}</span>
+			</p>
+		{/if}
 	{/if}
 	<!-- The note said: a polite line drawn empty by the first paste, emptied at every paste and
 		written two frames later (ui-guide.md, One strip of live lines), so the same words twice are

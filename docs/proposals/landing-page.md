@@ -159,5 +159,5 @@ The captions state only what the app does, checked against D5, D10, D15, D17 and
 
 ## 9. Later
 
-- Retake the screenshots after a visible UI change (by hand, §3). The last retake, 2026-11-18, on `web/pumps-leftovers` (`pumps-nits.md` §11.9, leftover L26), took all sixteen, each step's laptop and phone shot: Lay out the network, Describe each element, Solve, Check the pumps, See the working, Share the link, Compare scenarios and Goal seek; it changed the Solve and Compare scenarios alt texts (§7, "Retaken").
+- Retake the screenshots after a visible UI change (by hand, §3). The last retake, 2026-11-18, on `web/pumps-leftovers` (`pumps-nits.md` §11.9, leftover L26), took all sixteen, each step's laptop and phone shot: Lay out the network, Describe each element, Solve, Check the pumps, See the working, Share the link, Compare scenarios and Goal seek; it changed the Solve and Compare scenarios alt texts (§7, "Retaken"). Due again since the navigator's whole names of 2026-11-24 (`usability-entry.md` §4, U2): Describe each element's laptop shot still reads "Next: Discharge isol…". To be retaken with the next visible UI change (`loose-ends.md` CS-7).
 - A recent project shows the time it was last seen here; a summary (component count, last solve) would need more stored data, so it waits for a request.

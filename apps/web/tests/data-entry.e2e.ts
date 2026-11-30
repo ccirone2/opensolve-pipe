@@ -116,3 +116,33 @@ test('a new US project: round pipe lengths, units typed and checked, a curve pas
 	const solved = await solveConverged(page);
 	expect(solved.converged).toBe(true);
 });
+
+// loose-ends.md §4 CS-14: a flow column a sheet may have grouped by points ("1.000" for one
+// thousand) is read as decimals, as everywhere, and the note under the table warns of it.
+test('a pasted column that may group its thousands with points: read as decimals, with a warning', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.getByRole('link', { name: /^Pump transfer/ }).click();
+	await expect(currentHeading(page)).toHaveText('Suction tank');
+	const panel = buildPane(page);
+	await panel.getByRole('button', { name: /^Next/ }).click();
+	await expect(currentHeading(page)).toHaveText('Transfer pump');
+	const head = panel.getByRole('table', { name: 'Head curve (at rated speed)' });
+	const first = head.getByRole('textbox', { name: 'Point 1 flow (L/s)' });
+	await pasteInto(first, 'Flow (m3/h)\tHead (m)\n0\t46\n1.000\t40\n1.500\t30\n2.000\t24\n');
+	await expect(
+		panel.locator('p').filter({ hasText: 'Pasted 4 points: flow in m³/h, head in m.' })
+	).toBeVisible();
+	const warning =
+		'Read as decimals: “1.000” is 1, not 1000. If the data sheet groups thousands with points, the flows are 1000 times too small: take the points out and paste again.';
+	await expect(panel.getByText(warning, { exact: true })).toBeVisible();
+	await expect(panel.locator('[aria-live="polite"]').filter({ hasText: warning })).toHaveCount(1);
+	// Stored as read: 1 m³/h = 1/3600 m³/s = 1/3.6 L/s (6 digits shown).
+	await expect(head.getByRole('textbox', { name: 'Point 2 flow (L/s)' })).toHaveValue(
+		String(Number((1 / 3.6).toPrecision(6)))
+	);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+});

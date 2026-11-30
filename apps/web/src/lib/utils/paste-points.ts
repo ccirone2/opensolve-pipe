@@ -12,7 +12,8 @@
  * parseQuantity), in its own unit, the heading's or the table's, and checked against the schema's
  * bounds. An empty cell, a comma in the data, digits that could be grouped by a space ("1 000",
  * "1 000.5"), efficiencies that may be fractions with no unit to say so, or a third column not
- * headed as point numbers: nothing is pasted, and the reason, row and column are named.
+ * headed as point numbers: nothing is pasted, and the reason, row and column are named. A flow or
+ * head column that may group its thousands by points ("1.000") is read as decimals, with a warning.
  */
 import { boundsProblem, type Bounds } from './schema-bounds';
 import {
@@ -45,6 +46,11 @@ export interface PastedPoints {
 	columns: PasteColumn[];
 	/** What was pasted, for the table to say: "Pasted 4 points: flow in gpm, head in ft." */
 	summary: string;
+	/**
+	 * A warning to say after it, which stores nothing differently: a flow or head column a sheet
+	 * may have grouped by points ("1.000" for one thousand; `pointGrouped`). Null for none.
+	 */
+	warning: string | null;
 }
 
 export type PasteResult = PastedPoints | { ok: false; error: string };
@@ -384,6 +390,30 @@ function readHeading(
 	return { units: units.length ? units : kinds.map(() => null), named };
 }
 
+/**
+ * The number a cell starts with, as units.ts parseQuantity reads it (a sign, digits, a point, an
+ * exponent); a unit, where the cell has one, follows it.
+ */
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i;
+/** A thousands group written with a point: one to three digits, the first not 0, then three. */
+const GROUP = /^[+-]?[1-9]\d{0,2}\.\d{3}$/;
+/** A whole number under a thousand, as a sheet that groups by points writes one ("0", "500"). */
+const UNDER_A_THOUSAND = /^[+-]?(0|[1-9]\d{0,2})$/;
+
+/**
+ * A column that may hold thousands grouped by points (loose-ends.md §4 CS-14): every number in
+ * it is a group ("1.000", "12.500", "250.000") or a whole number under a thousand, and one at
+ * least is a group. Returns that group's number as written, without its sign, else null. It is
+ * read as decimals, as a point is everywhere (usability-entry.md §6, Separators): this only
+ * finds what to warn about. A number written otherwise ("0.500", "12.5", "1.0000", "1.000e3",
+ * "1500") shows the column is not grouped so, and warns of nothing.
+ */
+function pointGrouped(cells: readonly string[]): string | null {
+	const numbers = cells.map((cell) => NUMBER.exec(cell)?.[0] ?? '');
+	if (!numbers.every((n) => GROUP.test(n) || UNDER_A_THOUSAND.test(n))) return null;
+	return numbers.find((n) => GROUP.test(n))?.replace(/^[+-]/, '') ?? null;
+}
+
 /** How a column is read: in a unit of the registry, or an efficiency column as fractions. */
 type ColumnReading = { unit: UnitId; stated: boolean } | { fraction: true };
 
@@ -618,5 +648,21 @@ export function readPastedPoints(
 		width === 2
 			? `Pasted ${out.length} ${out.length === 1 ? 'point' : 'points'}: ${described.join(', ')}.`
 			: `Pasted ${out.length} ${out.length === 1 ? 'value' : 'values'} of ${described[0]}.`;
-	return { ok: true, rows: out, columns, summary };
+
+	// A flow or head column a sheet may have grouped by points ("1.000" for one thousand): read
+	// as decimals, and said so (loose-ends.md §4 CS-14). An efficiency (at most 100 %) and an
+	// NPSHr do not run to thousands, so three decimals there are decimals.
+	const grouped = axes
+		.map((axis, c) => ({
+			name: inSentence(axis.label),
+			number: ['flow', 'head'].includes(kindOf(axis))
+				? pointGrouped(rows.map((row) => row[c] ?? ''))
+				: null
+		}))
+		.filter((column): column is { name: string; number: string } => column.number !== null);
+	const [first] = grouped;
+	const warning = first
+		? `Read as decimals: “${first.number}” is ${Number(first.number)}, not ${Number(first.number.replace('.', ''))}. If the data sheet groups thousands with points, the ${grouped.map((column) => (out.length === 1 ? column.name : `${column.name}s`)).join(' and ')} ${grouped.length === 1 && out.length === 1 ? 'is' : 'are'} 1000 times too small: take the points out and paste again.`
+		: null;
+	return { ok: true, rows: out, columns, summary, warning };
 }

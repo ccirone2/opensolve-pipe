@@ -90,7 +90,7 @@
 	/**
 	 * A limit's bounds: its own (the schema's) and, for an ordered pair, the other end's as
 	 * stored (x-ordered-fields, read from the API's schema): a pair out of order is refused by
-	 * the field, which says why, and its message goes when the stored value changes.
+	 * the field, which says why, and its message goes when either stored value changes.
 	 */
 	function boundsOf(schemaName: string, check: unknown, field: string) {
 		return intersectBounds(
@@ -152,56 +152,54 @@
 							onchange={(v) => setLimit('npshMargin', 'minimumRatio', v, check.label)}
 						/>
 					{:else if check.key === 'operatingRegion'}
-						<!-- Keyed by the other end as stored: a refusal against it goes when it changes. -->
-						{#key checks.operatingRegion?.preferredMax}
-							<NumberField
-								label="Lowest flow, of BEP flow"
-								value={checks.operatingRegion?.preferredMin}
-								category="fraction"
-								units={settings.units}
-								optional
-								placeholder="Not set"
-								bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMin')}
-								onchange={(v) => setLimit('operatingRegion', 'preferredMin', v, check.label)}
-							/>
-						{/key}
-						{#key checks.operatingRegion?.preferredMin}
-							<NumberField
-								label="Highest flow, of BEP flow"
-								value={checks.operatingRegion?.preferredMax}
-								category="fraction"
-								units={settings.units}
-								optional
-								placeholder="Not set"
-								bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMax')}
-								onchange={(v) => setLimit('operatingRegion', 'preferredMax', v, check.label)}
-							/>
-						{/key}
+						<!-- Each end is given the other as stored (`partner`): a refusal against it goes
+							when it changes, and the field, its focus and its "Converted from" note stay
+							(loose-ends.md §4 WEB-1). -->
+						<NumberField
+							label="Lowest flow, of BEP flow"
+							value={checks.operatingRegion?.preferredMin}
+							category="fraction"
+							units={settings.units}
+							optional
+							placeholder="Not set"
+							bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMin')}
+							partner={checks.operatingRegion?.preferredMax}
+							onchange={(v) => setLimit('operatingRegion', 'preferredMin', v, check.label)}
+						/>
+						<NumberField
+							label="Highest flow, of BEP flow"
+							value={checks.operatingRegion?.preferredMax}
+							category="fraction"
+							units={settings.units}
+							optional
+							placeholder="Not set"
+							bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMax')}
+							partner={checks.operatingRegion?.preferredMin}
+							onchange={(v) => setLimit('operatingRegion', 'preferredMax', v, check.label)}
+						/>
 					{:else}
-						{#key checks.pipeVelocity?.maximum}
-							<NumberField
-								label="Minimum velocity"
-								value={checks.pipeVelocity?.minimum}
-								category="velocity"
-								units={settings.units}
-								optional
-								placeholder="Not set"
-								bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'minimum')}
-								onchange={(v) => setLimit('pipeVelocity', 'minimum', v, check.label)}
-							/>
-						{/key}
-						{#key checks.pipeVelocity?.minimum}
-							<NumberField
-								label="Maximum velocity"
-								value={checks.pipeVelocity?.maximum}
-								category="velocity"
-								units={settings.units}
-								optional
-								placeholder="Not set"
-								bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'maximum')}
-								onchange={(v) => setLimit('pipeVelocity', 'maximum', v, check.label)}
-							/>
-						{/key}
+						<NumberField
+							label="Minimum velocity"
+							value={checks.pipeVelocity?.minimum}
+							category="velocity"
+							units={settings.units}
+							optional
+							placeholder="Not set"
+							bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'minimum')}
+							partner={checks.pipeVelocity?.maximum}
+							onchange={(v) => setLimit('pipeVelocity', 'minimum', v, check.label)}
+						/>
+						<NumberField
+							label="Maximum velocity"
+							value={checks.pipeVelocity?.maximum}
+							category="velocity"
+							units={settings.units}
+							optional
+							placeholder="Not set"
+							bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'maximum')}
+							partner={checks.pipeVelocity?.minimum}
+							onchange={(v) => setLimit('pipeVelocity', 'maximum', v, check.label)}
+						/>
 					{/if}
 				</div>
 				{#if ws.inScenario}

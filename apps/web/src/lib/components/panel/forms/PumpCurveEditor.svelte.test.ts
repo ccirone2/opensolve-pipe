@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceView from '$lib/components/workspace/Workspace.svelte';
 import { testWorkspace } from '$lib/testing/workspace';
 import { pumpTransferExample } from '$lib/utils/examples';
+import { IMPERIAL_UNITS, SI_UNITS } from '$lib/utils/units';
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -161,6 +162,101 @@ describe('PumpCurveEditor', () => {
 		expect(high()).not.toHaveAttribute('aria-invalid');
 	});
 
+	// loose-ends.md §4 WEB-1: each end was drawn again whenever the other end's stored value
+	// changed, which dropped its "Converted from" note. The note keeps its own rule
+	// (usability-entry.md §3, Shown): it goes on the field's next keystroke, on another value
+	// stored in it, and on a change of the project's units, never on the other end's.
+	it('keeps an end’s “Converted from” note when the other end is stored', async () => {
+		const ws = testWorkspace(pumpTransferExample());
+		ws.nav.jumpTo('P1');
+		render(WorkspaceView, { workspace: ws });
+		const curve = within(screen.getByRole('region', { name: 'Pump curve' }));
+		const details = curve.getByText('Manufacturer data (optional)').closest('details')!;
+		const end = (which: string) =>
+			within(details).getByRole('textbox', {
+				name: new RegExp(`^Allowable operating region, ${which} flow`)
+			});
+		/** The note shown under a field, or null. */
+		const noteOf = (field: HTMLElement) =>
+			field.closest('.field')!.querySelector('[id$="-converted"]')?.textContent ?? null;
+		// 100 gpm = 100 × 231 in³ × 0.0254³ m³/in³ / 60 s = 6.30902 L/s; 400 gpm = 25.2361 L/s.
+		await enter(end('lowest'), '100 gpm');
+		expect(end('lowest')).toHaveValue('6.30902');
+		expect(noteOf(end('lowest'))).toBe('Converted from 100 gpm.');
+		await enter(end('highest'), '400 gpm');
+		const gpm = (231 * 0.0254 ** 3) / 60;
+		expect(ws.project.pumpLibrary[0]!.allowableOperatingRegion).toEqual({
+			flowMin: expect.closeTo(100 * gpm, 15),
+			flowMax: expect.closeTo(400 * gpm, 15)
+		});
+		expect(end('highest')).toHaveValue('25.2361');
+		expect(noteOf(end('highest'))).toBe('Converted from 400 gpm.');
+		expect(noteOf(end('lowest'))).toBe('Converted from 100 gpm.');
+		expect(end('lowest')).toHaveAccessibleDescription('Converted from 100 gpm.');
+		expect(end('lowest')).toHaveValue('6.30902');
+
+		// Its next keystroke drops it; the other end's note stays.
+		await fireEvent.input(end('lowest'), { target: { value: '6' } });
+		expect(noteOf(end('lowest'))).toBeNull();
+		expect(noteOf(end('highest'))).toBe('Converted from 400 gpm.');
+		// Another value stored in the field drops it: 50 gpm, then a bare 20 L/s.
+		await enter(end('lowest'), '50 gpm');
+		expect(noteOf(end('lowest'))).toBe('Converted from 50 gpm.');
+		expect(noteOf(end('highest'))).toBe('Converted from 400 gpm.');
+		await enter(end('highest'), '20');
+		expect(noteOf(end('highest'))).toBeNull();
+		expect(noteOf(end('lowest'))).toBe('Converted from 50 gpm.');
+		// A change of the project's units drops it, for good.
+		await enter(end('highest'), '300 gpm');
+		expect(noteOf(end('highest'))).toBe('Converted from 300 gpm.');
+		ws.store.update((p) => {
+			p.settings.units = { ...IMPERIAL_UNITS };
+		}, 'use US customary units');
+		await tick();
+		expect(end('lowest')).toHaveValue('50');
+		expect(noteOf(end('lowest'))).toBeNull();
+		expect(noteOf(end('highest'))).toBeNull();
+		ws.store.update((p) => {
+			p.settings.units = { ...SI_UNITS };
+		}, 'use SI units');
+		await tick();
+		expect(noteOf(end('lowest'))).toBeNull();
+		expect(noteOf(end('highest'))).toBeNull();
+	});
+
+	// loose-ends.md §4 WEB-1b: storing one end (as Tab does, leaving it) drew the other end again,
+	// taking away the field the focus was going to.
+	it('keeps the other end of the region, and the focus in it, as one end is stored', async () => {
+		const ws = testWorkspace(pumpTransferExample());
+		ws.nav.jumpTo('P1');
+		render(WorkspaceView, { workspace: ws });
+		const curve = within(screen.getByRole('region', { name: 'Pump curve' }));
+		const details = curve.getByText('Manufacturer data (optional)').closest('details')!;
+		const end = (which: string) =>
+			within(details).getByRole('textbox', {
+				name: new RegExp(`^Allowable operating region, ${which} flow`)
+			});
+		const low = end('lowest');
+		const high = end('highest');
+		// The low end typed in, then left for the high end: the browser reports the change.
+		low.focus();
+		await fireEvent.input(low, { target: { value: '6' } });
+		high.focus();
+		await fireEvent.change(low);
+		expect(end('highest')).toBe(high);
+		expect(high).toHaveFocus();
+		// And back, the high end stored (the region now whole) as the focus goes to the low end.
+		await fireEvent.input(high, { target: { value: '26' } });
+		low.focus();
+		await fireEvent.change(high);
+		expect(ws.project.pumpLibrary[0]!.allowableOperatingRegion).toEqual({
+			flowMin: expect.closeTo(0.006, 15),
+			flowMax: expect.closeTo(0.026, 15)
+		});
+		expect(end('lowest')).toBe(low);
+		expect(low).toHaveFocus();
+	});
+
 	// proposals/open-defects.md F4: the first end entered with no region yet was drawn again by its
 	// own entry, so Enter dropped the focus to the page (and its "Converted from" note went).
 	it.each([
@@ -185,7 +281,7 @@ describe('PumpCurveEditor', () => {
 			expect(field).toHaveFocus();
 			expect(field).toHaveValue('6.30902');
 			expect(field).toHaveAccessibleDescription(/Converted from 100 gpm\./);
-			// What the {#key} is for still holds: a refusal against this end goes when it changes.
+			// A refusal against this end still goes when it changes (the other end's `partner`).
 			await enter(end(other), refused);
 			expect(end(other)).toHaveAccessibleDescription(reason);
 			await enter(field, moved);

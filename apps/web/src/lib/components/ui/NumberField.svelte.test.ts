@@ -380,6 +380,52 @@ describe('NumberField', () => {
 		expect(onchange).not.toHaveBeenCalled();
 	});
 
+	// loose-ends.md §4 WEB-1: the other end of a pair moved (`partner`). A refusal may have been
+	// about its old value, so it goes with the text it refused; the note is about this field's own
+	// value, so it stays, and still goes by its own rule (usability-entry.md §3, Shown).
+	it('drops its refusal and unstored text when its partner moves, and keeps its note', async () => {
+		const onchange = vi.fn();
+		const { rerender } = render(NumberField, {
+			label: 'Minimum velocity',
+			value: undefined,
+			category: 'velocity',
+			units: SI_UNITS,
+			optional: true,
+			bounds: { exclusiveMaximum: 3.048 },
+			partner: 3.048,
+			onchange
+		});
+		const input = screen.getByRole('textbox', { name: 'Minimum velocity (m/s)' });
+		// 3 ft/s = 3 × 0.3048 m/s = 0.9144 m/s.
+		await type(input, '3 ft/s');
+		expect(onchange).toHaveBeenLastCalledWith(3 * 0.3048);
+		await rerender({ value: 3 * 0.3048 });
+		expect(input).toHaveValue('0.9144');
+		expect(input).toHaveAccessibleDescription('Converted from 3 ft/s.');
+		await rerender({ partner: 4, bounds: { exclusiveMaximum: 4 } });
+		expect(input).toHaveAccessibleDescription('Converted from 3 ft/s.');
+		expect(screen.getByText('Converted from 3 ft/s.')).toBeInTheDocument();
+
+		// A refusal against the partner's value, and its text, go when the partner moves.
+		await type(input, '5');
+		expect(input).toHaveAttribute('aria-invalid', 'true');
+		expect(input).toHaveAccessibleDescription(/Must be less than 4 m\/s\./);
+		await rerender({ partner: 6, bounds: { exclusiveMaximum: 6 } });
+		expect(input).not.toHaveAttribute('aria-invalid');
+		expect(input).toHaveValue('0.9144');
+		// Unstored text too.
+		await fireEvent.input(input, { target: { value: '2' } });
+		await rerender({ partner: 7, bounds: { exclusiveMaximum: 7 } });
+		expect(input).toHaveValue('0.9144');
+		await fireEvent.change(input);
+		expect(onchange).toHaveBeenCalledOnce();
+		// Not given and null are one value: no move, the text stays.
+		await rerender({ partner: undefined, bounds: {} });
+		await fireEvent.input(input, { target: { value: '2' } });
+		await rerender({ partner: null });
+		expect(input).toHaveValue('2');
+	});
+
 	it('shows a value typed in another unit back in its own, though the value is unchanged', async () => {
 		const onchange = vi.fn();
 		render(NumberField, {

@@ -77,8 +77,8 @@ def bypass_parallel(
     r2_level: float = 20.0, set_pressure: float = 150_000.0, *, r1_level: float = 2.0
 ) -> dict[str, Any]:
     """P1 and P2 in parallel between suction tees TS1, TS2 and discharge tees TD1, TD2, with a
-    minimum-flow relief valve RV1 from TD2's branch back to TS2's branch (inside the station,
-    which it makes mixed: it joins the pumps' two sides); TD2's run → 50 m → R2."""
+    minimum-flow relief valve RV1 from TD2's branch back to TS2's branch (inside the station:
+    mixed, its pumps read along the bypass); TD2's run → 50 m → R2."""
     comps = [
         reservoir("R1", level=r1_level),
         tee("TS1"),

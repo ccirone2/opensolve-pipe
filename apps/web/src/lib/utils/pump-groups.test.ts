@@ -706,6 +706,15 @@ describe('why the pumps do not form a station, in words', () => {
 				text: 'Pump PA and Pump PB face opposite ways between the station’s two places, as many each way, so its inlet and outlet cannot be told apart: a station’s pumps all deliver from its inlet to its outlet.'
 			}
 		]);
+		// A bypass inside joins the pumps' sides, P2 piped backwards (loose ends B1, CS-5): read
+		// along the bypass, the API refuses the tie as it does without one, and the words fit as
+		// they stand.
+		expect(told('bypass-reversed')).toEqual([
+			{
+				code: 'MEMBERS_OPPOSED',
+				text: 'P1 and P2 face opposite ways between the station’s two places, as many each way, so its inlet and outlet cannot be told apart: a station’s pumps all deliver from its inlet to its outlet.'
+			}
+		]);
 		// Each pump in a loop of its own between the two tees: two places, no way through.
 		expect(told('refused-own-loops')).toEqual([
 			{

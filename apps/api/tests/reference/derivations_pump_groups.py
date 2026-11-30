@@ -68,6 +68,17 @@ holding flow setpoints that sum to Q) and EPANET's outside (``epanet_station_pro
 rise by other routes. A pump alone behind an ideal FCV (``fcv_line``, open-defects-2 §3 C2 and
 C3) gives /system-curve's limit point at the FCV's setpoint and a station of one pump whose duty
 is that switch, both by the open-valve closed form.
+
+**A station with a bypass** (PG12; docs/proposals/loose-ends.md OW-1 and CS-5, loose ends B1;
+CLAUDE.md D21 as amended): two pumps whose station holds a bypass from the discharge header back
+to the suction header (``bypass_project``). Its pump-free piping between S and D is a tree, and
+each pump faces S → D (its suction's branch meets the S–D path strictly nearer S than its
+discharge's), so S stays on the pumps' suction side whichever way the case's flow runs. With R2
+high both pumps are closed (D9) and the flow runs back from D to S through the bypass: the duty
+is one chain of lines solved by brentq (``bypass_backflow``), the group curve above the shutoff
+head the bypass and header alone (``bypass_alone``). A second bypass makes two routes round a pump
+between the same two separating points (``two_bypass_backflow``: two routes of the same lines,
+each carrying half), where no pump's direction is read and S is the port the duty's flow enters.
 """
 
 import itertools
@@ -94,6 +105,7 @@ from opensolve_pipe.models.pumps import PumpCurve
 from tests.reference import derivations as dv
 from tests.reference import element_laws as el
 from tests.reference.case_format import (
+    api526_capacity,
     assigned_flow,
     check_valve,
     connect,
@@ -108,6 +120,7 @@ from tests.reference.case_format import (
     plug,
     pump,
     pump_curve,
+    relief_valve,
     reservoir,
 )
 from tests.reference.derivations_pump_control import SERIES_BETWEEN, SERIES_DISCHARGE, Series
@@ -1288,6 +1301,253 @@ def no_state_band(leg: Leg) -> tuple[float, float]:
         raise ValueError("the leg runs at zero rise")
     r_lo = float(brentq(excess, low, shutoff - 1.0e-9, xtol=1.0e-13))
     return r_lo, shutoff
+
+
+# --------------------------------------------------------------------------- a bypass (PG12)
+# docs/proposals/loose-ends.md OW-1 and CS-5 (loose ends B1; CLAUDE.md D21 as amended): a station
+# that holds a bypass from its discharge header back to its suction header, so that with the
+# pumps removed its piping still joins S to D. ``bypass_project``:
+#
+#     R1 (z1 = 2 m) → L1 → TS1:run_inlet;  TS1:branch → L3 → P1 → L6 → TD1:run_inlet;
+#     TS1:run_outlet → L2 → TS2:run_inlet;  TS2:run_outlet → L4 → P2 → L7 → TD1:branch;
+#     TD1:run_outlet → L8 → TD2:run_inlet;  TD2:branch → LB (the bypass) → TS2:branch;
+#     TD2:run_outlet → L10 → R2 (z2),
+#
+# every tee ideal (no fitting loss: its three ports share its EGL, CLAUDE.md D9), every pipe a
+# custom pipe without fittings (5 m of 0.1023 m bore; LB 40 m of 0.0525 m; L10 50 m of
+# 0.1023 m), every pump curve_a at speed 1, all at elevation 0; test inputs. S = TS1:run_inlet
+# and D = TD2:run_outlet. With the pumps removed the station's piping is the tree
+# S – TS1 – L2 – TS2 – LB – TD2 – D, P1's suction off TS1, P2's off TS2 and both discharges
+# (TD1, L8) off TD2: each pump's suction branch meets the S–D path strictly nearer S than its
+# discharge's does, so both face S → D and S is TS1:run_inlet in every case, whichever way the
+# case's flow runs (D21 as amended: the majority's suction side is S).
+#
+# With R2 high, both pumps closed (D9, EPANET 2.2 pumpstatus in EGL form: a pump closes when the
+# head across it, EGL(discharge) − EGL(suction), would exceed its shutoff head s²H₀(0), 45 m;
+# closed, it passes no flow either way), the one route is R2 → L10 → TD2 → LB → TS2 → L2 → TS1 →
+# L1 → R1, and its flow Q > 0 solves (brentq)
+#
+#     z2 − z1 = h_L10(Q) + h_LB(Q) + h_L2(Q) + h_L1(Q),
+#
+# h the Darcy–Weisbach line law with Colebrook (``line.Line``; no entrance or exit loss, as no
+# fittings are given). Along the route EGL(TD2) = z2 − h_L10(Q), EGL(TS2) = EGL(TD2) − h_LB(Q),
+# EGL(TS1) = EGL(TS2) − h_L2(Q) = z1 + h_L1(Q); L3, L4, L6, L7 and L8 carry nothing, so
+# EGL(TD1) = EGL(TD2) and the head across P1 is EGL(TD1) − EGL(TS1) = ΔH_st, across P2
+# EGL(TD1) − EGL(TS2) = h_LB(Q). The duty: Q_st = −Q (the net flow from S into the station),
+# ΔH_st = EGL(D) − EGL(S) = h_LB(Q) + h_L2(Q), EGL(S) = z1 + h_L1(Q); the closed state holds when
+# both heads clear 45 m (``BypassFlow.closed``, by STOP_CLEARANCE, PG1's status margin). The
+# station alone (the group curve: S held at EGL 0 and D a rise H above it) with both pumps closed
+# carries −q_b, H = h_LB(q_b) + h_L2(q_b), P1's head H and P2's h_LB(q_b) (``bypass_alone``).
+# The group system curve's outside is the chain R1 → L1 → S and D → L10 → R2, so H_sys(Q) =
+# z2 − z1 + h_L1(Q) + h_L10(Q) (``group_system_rise``), with h odd in Q: ΔH_st at Q = Q_st.
+#
+# Variants (``bypass_project``'s flags): a pump piped backwards (each of its two pipes on its
+# other port); a third pump P3, L2 split at its midpoint by an ideal tee TS3 (L2a, L2b, 2.5 m
+# each) and L8 by TD3 (L8a, L8b), P3 from TS3:branch (L5, 5 m) to TD3:branch (L9, 5 m); the bypass
+# through a pressure relief valve RV (set 400 kPa, API 526 letter D; test inputs) between two
+# 20 m halves of LB (LBa, LBb); and a second bypass LC (40 m of 0.0525 m) from an ideal tee TSX
+# splitting L2 (2.5 m + 2.5 m) to one TDX splitting L8 (2.5 m + 2.5 m). With the second bypass
+# the pump-free piping runs by two routes between TSX and TD2 (TSX – TS2 – LB – TD2 and
+# TSX – LC – TDX – TD2) with P2's suction (TS2) and discharge (TD1, off TDX) strictly inside that
+# loop: D21 as amended reads no pump's direction there, and S is the port the duty's flow enters.
+
+BYPASS_Z1 = 2.0
+"""m: R1's level (a test input); R2's, z2, is each case's."""
+
+BYPASS_LINE = Line(0.1023, 5.0)
+BYPASS_HALF = Line(0.1023, 2.5)
+BYPASS = Line(0.0525, 40.0)
+BYPASS_RELIEF_LEG = Line(0.0525, 20.0)
+BYPASS_OUTLET = Line(0.1023, 50.0)
+BYPASS_RELIEF_SET = 4.0e5
+"""Pa: the relief valve's set pressure on the bypass (a test input)."""
+
+BYPASS_SHUTOFF = el.shutoff_head(curve_a(), 1.0)
+"""m: each pump's shutoff head s²H₀(0) at speed 1 (curve_a's head at zero flow)."""
+
+
+def bypass_project(
+    z2: float,
+    *,
+    reversed_pumps: Sequence[str] = (),
+    third_pump: bool = False,
+    relief_bypass: bool = False,
+    second_bypass: bool = False,
+) -> Project:
+    """The station with a bypass above, R2 at level z2, with the variants it names."""
+    assert not (third_pump and second_bypass)
+    curve = curve_a()
+    flipped = set(reversed_pumps)
+
+    def side(pid: str, port: Literal["suction", "discharge"]) -> str:
+        other = "discharge" if port == "suction" else "suction"
+        return f"{pid}:{other if pid in flipped else port}"
+
+    split = "TS3" if third_pump else "TSX" if second_bypass else None
+    join = "TD3" if third_pump else "TDX" if second_bypass else None
+    components: list[Component] = [reservoir("R1", 0.0, BYPASS_Z1), ideal_tee("TS1", 0.0)]
+    if split is not None:
+        components.append(ideal_tee(split, 0.0))
+    pumps = ["P1", "P2", "P3"] if third_pump else ["P1", "P2"]
+    components += [ideal_tee("TS2", 0.0), *(pump(pid, 0.0, curve.id) for pid in pumps)]
+    components.append(ideal_tee("TD1", 0.0))
+    if join is not None:
+        components.append(ideal_tee(join, 0.0))
+    components.append(ideal_tee("TD2", 0.0))
+    if relief_bypass:
+        components.append(relief_valve("RV", 0.0, BYPASS_RELIEF_SET, api526_capacity("D")))
+    components.append(reservoir("R2", 0.0, z2))
+    connections = [BYPASS_LINE.connect("L1", "R1:port_1", "TS1:run_inlet")]
+    if split is None:
+        connections.append(BYPASS_LINE.connect("L2", "TS1:run_outlet", "TS2:run_inlet"))
+    else:
+        connections += [
+            BYPASS_HALF.connect("L2a", "TS1:run_outlet", f"{split}:run_inlet"),
+            BYPASS_HALF.connect("L2b", f"{split}:run_outlet", "TS2:run_inlet"),
+        ]
+    connections += [
+        BYPASS_LINE.connect("L3", "TS1:branch", side("P1", "suction")),
+        BYPASS_LINE.connect("L4", "TS2:run_outlet", side("P2", "suction")),
+    ]
+    if third_pump:
+        connections.append(BYPASS_LINE.connect("L5", "TS3:branch", side("P3", "suction")))
+    connections += [
+        BYPASS_LINE.connect("L6", side("P1", "discharge"), "TD1:run_inlet"),
+        BYPASS_LINE.connect("L7", side("P2", "discharge"), "TD1:branch"),
+    ]
+    if third_pump:
+        connections.append(BYPASS_LINE.connect("L9", side("P3", "discharge"), "TD3:branch"))
+    if join is None:
+        connections.append(BYPASS_LINE.connect("L8", "TD1:run_outlet", "TD2:run_inlet"))
+    else:
+        connections += [
+            BYPASS_HALF.connect("L8a", "TD1:run_outlet", f"{join}:run_inlet"),
+            BYPASS_HALF.connect("L8b", f"{join}:run_outlet", "TD2:run_inlet"),
+        ]
+    if relief_bypass:
+        connections += [
+            BYPASS_RELIEF_LEG.connect("LBa", "TD2:branch", "RV:inlet"),
+            BYPASS_RELIEF_LEG.connect("LBb", "RV:outlet", "TS2:branch"),
+        ]
+    else:
+        connections.append(BYPASS.connect("LB", "TD2:branch", "TS2:branch"))
+    if second_bypass:
+        connections.append(BYPASS.connect("LC", "TSX:branch", "TDX:branch"))
+    connections.append(BYPASS_OUTLET.connect("L10", "TD2:run_outlet", "R2:port_1"))
+    return make_project(
+        "ref-pump-group-bypass",
+        "Pumps with a bypass from the discharge header to the suction header",
+        fluid(),
+        components,
+        connections,
+        pump_library=[curve],
+    )
+
+
+@dataclass(frozen=True)
+class BypassFlow:
+    """Every pump closed: the station's flow Q_st from S into it, its rise ΔH_st = EGL(D) −
+    EGL(S), EGL(S), and the head EGL(discharge) − EGL(suction) across each pump."""
+
+    flow: float
+    rise: float
+    inlet_egl: float
+    heads: dict[str, float]
+
+    def closed(self) -> bool:
+        """D9's closed state holds, with PG1's margin: every head above the shutoff head by
+        more than STOP_CLEARANCE."""
+        return all(h - BYPASS_SHUTOFF > STOP_CLEARANCE for h in self.heads.values())
+
+
+def _rising_root(fn: Callable[[float], float]) -> float:
+    """The root q > 0 of a function that rises with q and is negative at q = 0 (brentq)."""
+    if not fn(0.0) < 0.0:
+        raise ValueError("no root above zero flow")
+    hi = 1.0e-3
+    while fn(hi) < 0.0:
+        hi *= 2.0
+    return float(brentq(fn, 0.0, hi, xtol=1.0e-16, rtol=1.0e-15, maxiter=500))
+
+
+def _has_connection(project: Project, conn_id: str) -> bool:
+    return any(c.id == conn_id for c in project.connections)
+
+
+def bypass_backflow(project: Project) -> BypassFlow:
+    """PG12a (and PG12c's three pumps): the case's own solve of ``bypass_project`` with every
+    pump closed, read from the project's own inputs: Q > 0 from z2 − z1 = h_L10(Q) + h_LB(Q) +
+    h_L2(Q) + h_L1(Q), L2 the two halves L2b (TS2 → TS3) and L2a (TS3 → TS1) with the third
+    pump; EGLs along the route, and EGL(TD1) = EGL(TD3) = EGL(TD2) on the dead pipes L8 (or L8a,
+    L8b)."""
+    z1, z2 = reservoir_head(project, "R1"), reservoir_head(project, "R2")
+    l1, lb, l10 = (line_of(project, c) for c in ("L1", "LB", "L10"))
+    third_pump = _has_connection(project, "L5")
+    header = [line_of(project, c) for c in (("L2b", "L2a") if third_pump else ("L2",))]
+
+    def excess(q: float) -> float:
+        losses = l10.head_loss(q, NU) + lb.head_loss(q, NU) + l1.head_loss(q, NU)
+        return losses + sum(line.head_loss(q, NU) for line in header) - (z2 - z1)
+
+    q = _rising_root(excess)
+    td2 = z2 - l10.head_loss(q, NU)
+    ts2 = td2 - lb.head_loss(q, NU)
+    heads = {"P2": td2 - ts2}
+    if third_pump:
+        ts3 = ts2 - header[0].head_loss(q, NU)
+        ts1 = ts3 - header[1].head_loss(q, NU)
+        heads["P3"] = td2 - ts3
+    else:
+        ts1 = ts2 - header[0].head_loss(q, NU)
+    heads["P1"] = td2 - ts1
+    assert abs(ts1 - (z1 + l1.head_loss(q, NU))) <= 1.0e-9  # the root's identity
+    return BypassFlow(-q, td2 - ts1, ts1, heads)
+
+
+def bypass_alone(project: Project, rise: float) -> BypassFlow:
+    """PG12b: the two-pump station alone, S held at EGL 0 and D at ``rise`` > 0, every pump
+    closed: −q_b from rise = h_LB(q_b) + h_L2(q_b); EGL(TS2) = h_L2(q_b), EGL(TD1) = rise."""
+    lb, l2 = line_of(project, "LB"), line_of(project, "L2")
+    q = _rising_root(lambda q: lb.head_loss(q, NU) + l2.head_loss(q, NU) - rise)
+    ts2 = l2.head_loss(q, NU)
+    return BypassFlow(-q, rise, 0.0, {"P1": rise, "P2": rise - ts2})
+
+
+def two_bypass_backflow(project: Project) -> BypassFlow:
+    """PG12d where both pumps close: from TD2 to TSX the flow Q takes two routes,
+    TD2 → LB → TS2 → L2b → TSX and TD2 → L8b → TDX → LC → TSX, made of the same lines (LB and LC,
+    L2b and L8b: checked on the project's inputs), so each carries Q/2 (the one split with equal
+    losses, the route law increasing), and Q > 0 solves z2 − z1 = h_L10(Q) + h_LB(Q/2) +
+    h_L2b(Q/2) + h_L2a(Q) + h_L1(Q) (brentq). The duty's flow enters at TD2:run_outlet, so S is
+    that port (Q_st = Q) and D is TS1:run_inlet. EGL(TD1) = EGL(TDX) on the dead pipe L8a; P1's
+    head is EGL(TD1) − EGL(TS1), P2's EGL(TD1) − EGL(TS2)."""
+    z1, z2 = reservoir_head(project, "R1"), reservoir_head(project, "R2")
+    l1, l2a, l2b, lb, l8b, lc, l10 = (
+        line_of(project, c) for c in ("L1", "L2a", "L2b", "LB", "L8b", "LC", "L10")
+    )
+    assert (lb, l2b) == (lc, l8b)  # the two routes are the same lines
+
+    def excess(q: float) -> float:
+        losses = l10.head_loss(q, NU) + l2a.head_loss(q, NU) + l1.head_loss(q, NU)
+        return losses + lb.head_loss(q / 2.0, NU) + l2b.head_loss(q / 2.0, NU) - (z2 - z1)
+
+    q = _rising_root(excess)
+    td2 = z2 - l10.head_loss(q, NU)
+    ts2 = td2 - lb.head_loss(q / 2.0, NU)
+    tsx = ts2 - l2b.head_loss(q / 2.0, NU)
+    ts1 = tsx - l2a.head_loss(q, NU)
+    td1 = td2 - l8b.head_loss(q / 2.0, NU)  # = EGL(TDX)
+    assert abs(ts1 - (z1 + l1.head_loss(q, NU))) <= 1.0e-9  # the root's identity
+    return BypassFlow(q, ts1 - td2, td2, {"P1": td1 - ts1, "P2": td1 - ts2})
+
+
+def bypass_outside(project: Project) -> tuple[float, float, tuple[Line, ...]]:
+    """``bypass_project``'s outside: z1, z2 and its lines L1 (R1 → S) and L10 (D → R2)."""
+    return (
+        reservoir_head(project, "R1"),
+        reservoir_head(project, "R2"),
+        (line_of(project, "L1"), line_of(project, "L10")),
+    )
 
 
 # ------------------------------------------------------------------------ group system curve (4b)

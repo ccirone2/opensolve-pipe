@@ -4,8 +4,8 @@ station alone still has a curve in its rise only), started closed at every point
 The networks are ``relief_stations``; every station here is solved alone from the duty's rise
 outward, and each converged point is solved again from the initial state, which must reach the
 same flows (D6's 0.5 %, or the duty check's floor of 10⁻⁶ m³/s). Also the duty of a station
-that the case runs at zero flow: its ports keep the finder's order and its shares are not
-given (round-off at zero flow decides neither)."""
+that the case runs at zero flow: its ports are its pumps' suction and delivery sides, and its
+shares are not given (round-off at zero flow decides neither)."""
 
 import math
 
@@ -71,9 +71,10 @@ def _cold_points_match(data: dict[str, object], gc: GroupCurve) -> int:
 @pytest.mark.parametrize("set_pressure", [150_000.0, 300_000.0])
 def test_a_minimum_flow_relief_bypass_inside_a_parallel_station(set_pressure: float) -> None:
     """The bypass from the discharge header back to the suction header lies inside the station
-    and joins the pumps' two sides, so the station is mixed and its inlet the port the duty's
-    flow enters. Set at 150 kPa it relieves at full lift at the duty, at 300 kPa at partial
-    lift; at rises above the pumps' shutoff head the bypass carries the flow back from D to S."""
+    and joins the pumps' two sides, so the station is mixed, its pumps read along the bypass
+    (1.6.4, loose ends B1). Set at 150 kPa it relieves at full lift at the duty, at 300 kPa at
+    partial lift; at rises above the pumps' shutoff head the bypass carries the flow back from D
+    to S."""
     data = rs.bypass_parallel(set_pressure=set_pressure)
     state = solve_project(Project.model_validate(data))
     relief = state.relief_valve_results["RV1"]
@@ -81,7 +82,7 @@ def test_a_minimum_flow_relief_bypass_inside_a_parallel_station(set_pressure: fl
     gc = _curve(data, ["P1", "P2"])
     station = gc.station
     assert station.arrangement == "mixed"
-    assert not station.oriented
+    assert station.oriented
     assert "RV1" in station.interior_component_ids
     assert (station.inlet_port.component_id, station.inlet_port.port_id) == ("TS1", "run_inlet")
     assert gc.duty is not None
@@ -156,18 +157,18 @@ def test_the_methods_name_relief_valves_and_the_interstage_term() -> None:
     ("r1_level", "length"),
     [(1.0, 50.0), (1.0, 20.0), (2.0, 50.0), (2.0, 20.0), (3.0, 50.0), (4.0, 20.0), (7.0, 50.0)],
 )
-def test_a_station_at_zero_flow_keeps_the_finders_order(
+def test_a_station_at_zero_flow_is_read_on_the_pumps_suction_side(
     closed: str, r1_level: float, length: float
 ) -> None:
     """Both the bypass and the delivery shut (relief valves set above the shutoff head, or
     isolated gate valves): the pumps run at zero flow, and the station's flow at the duty is
-    round-off whose sign changes with R1's level and a pipe's length. Its pumps do not orient it
-    (the bypass joins their sides), so the inlet is the port the duty's flow enters; with no
-    flow to the continuity tolerance that is neither, and the ports stay in the finder's order
-    (TS1 first in the network): the rise is the shutoff head, never its negative."""
+    round-off whose sign changes with R1's level and a pipe's length. Its pumps orient it, read
+    along the bypass that joins their sides (1.6.4, loose ends B1), so the inlet is their
+    suction side (TS1), whatever that round-off: the rise is the shutoff head, never its
+    negative."""
     gc = _curve(rs.deadheaded(r1_level, length, closed), ["P1", "P2"], points=5)
     station = gc.station
-    assert not station.oriented
+    assert station.oriented
     assert (station.inlet_port.component_id, station.inlet_port.port_id) == ("TS1", "run_inlet")
     assert (station.outlet_port.component_id, station.outlet_port.port_id) == (
         "TD2",

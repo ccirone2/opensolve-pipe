@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.3"
+METHOD_VERSION = "1.6.4"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -354,6 +354,38 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "or that flow controls are over-controlled, it is as before. Words only: every "
             "iteration and value is as before (corpus comparison at the projects' own "
             "settings, at Maximum iterations 25 and at Tolerance 1e-5).",
+        ],
+    },
+    {
+        "version": "1.6.4",
+        "date": "2026-11-30",
+        "changes": [
+            "A pump group whose station holds a bypass (a way between its inlet and outlet that "
+            "passes no pump, such as a minimum-flow relief line between the headers) keeps its "
+            "inlet on the pumps' suction side whatever the case's flow. Each pump's direction is "
+            "read along the piping that joins the two sides: every route between them through it "
+            "passes its separating points in one order, and a pump faces from the inlet to the "
+            "outlet when the way through it leaves that piping before it returns to it in that "
+            "order. Where the case's flow runs back through the bypass, the duty's flow is now "
+            "negative and its rise positive, and the group curve and the group system curve are "
+            "read in the pumps' frame; on 1.6.3 the inlet and outlet were swapped there, the "
+            "flow positive, the rise negative and the group curve back to front. At a duty "
+            "without flow (within the solver's continuity tolerance) the inlet is the pumps' "
+            "suction side, not the port first in the network.",
+            "Such a station whose pumps face opposite ways along that piping is refused "
+            "(MEMBERS_OPPOSED, MEMBER_REVERSED), as one without a bypass is, its message saying "
+            "that the pumps were read along the piping that joins their sides; on 1.6.3 it was "
+            "accepted as mixed. A station read so stays mixed, and its default range still adds "
+            "every pump's shutoff head.",
+            "Where that piping runs round a pump by more than one route (a second bypass, or a "
+            "looped header between them), so that a way through a pump leaves and returns "
+            "between the same two separating points, or where no pump faces one way only, the "
+            "pumps' directions are not read: the inlet is, as before, the port the duty's flow "
+            "enters, and a pump piped backwards there is not refused (a known limit). The "
+            "methods' station item says which reading was made.",
+            "/solve and every pump's /system-curve are unchanged (corpus comparison), and so is "
+            "every other pump group's /pump-group-curve answer, both curves, apart from the "
+            "method version (every corpus group and every pump alone, against 1.6.3).",
         ],
     },
 ]

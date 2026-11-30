@@ -42,10 +42,11 @@ import {
 	groupSummary,
 	groupTable,
 	stopRise,
+	systemDutyCheckState,
 	type GroupMemberInput
 } from './pump-group-chart';
 import { pumpStatusParts } from './results';
-import { formatNumber, fromSI, SI_UNITS } from './units';
+import { displayUnit, formatNumber, fromSI, SI_UNITS } from './units';
 
 interface FixtureCase {
 	name: string;
@@ -989,22 +990,101 @@ describe('the methods heading and lines (the card and the export, slice 4c)', ()
 		expect(groupMethodsHeading(r)).toBe(
 			`${r.methods.title} (calculation methods ${r.methodVersion})`
 		);
-		expect(groupMethodsHeading(r)).toBe('Pump group (calculation methods 1.6.3)');
+		expect(groupMethodsHeading(r)).toBe('Pump group (calculation methods 1.6.4)');
 		expect(r.methods.references.length).toBeGreaterThan(0);
 		expect(groupMethodsLines(r)).toEqual([
-			'Pump group (calculation methods 1.6.3)',
+			'Pump group (calculation methods 1.6.4)',
 			...r.methods.items.map((item) => `- ${item}`),
 			'References:',
 			...r.methods.references.map((ref) => `- ${ref}`)
 		]);
 		const bare = { ...r, methods: { ...r.methods, references: [] } };
 		expect(groupMethodsLines(bare)).toEqual([
-			'Pump group (calculation methods 1.6.3)',
+			'Pump group (calculation methods 1.6.4)',
 			...r.methods.items.map((item) => `- ${item}`)
 		]);
 	});
 
 	it('words a member’s status as the data table does', () => {
 		expect(MEMBER_STATUS_WORDS).toEqual({ running: 'Running', off: 'Off', no_flow: 'No flow' });
+	});
+});
+
+// docs/proposals/loose-ends.md OW-1 option B (loose ends B1, METHOD_VERSION 1.6.4): a station
+// with a bypass inside keeps its inlet on the pumps' suction side, so where the case's flow runs
+// back through the bypass its duty lies at negative flow, below the flow axis: listed in the
+// notes, not drawn. The fixture's real API responses (`bypass-backflow`: bypass_parallel, the
+// delivery tank R2 at 60 m, above what the pumps can lift).
+describe('a bypass station whose flow runs back at the duty (loose ends B1)', () => {
+	const c = named('bypass-backflow');
+	const group = responseOf(c);
+	const system = (c as unknown as { systemCurve: { body: unknown } }).systemCurve
+		.body as PumpGroupCurveResponse;
+	const members = membersOf(c);
+	const prefs = prefsOf(c);
+	const data = groupChartData(members, prefs, group, system);
+	const notes = groupNotes({
+		data,
+		members,
+		state: ready(c),
+		system: { status: 'ready', response: system },
+		project: c.project,
+		prefs
+	});
+
+	it('frames the group curve from the pumps’ suction side to their delivery side', () => {
+		expect([group.station.inlet, group.station.outlet]).toEqual([
+			{ componentId: 'TS1', portId: 'run_inlet' },
+			{ componentId: 'TD2', portId: 'run_outlet' }
+		]);
+		// The pumps closed above their shutoff head: the flow runs back from D to S.
+		expect(group.duty!.flow).toBeLessThan(0);
+		expect(group.duty!.head).toBeGreaterThan(0);
+		for (const member of group.duty!.members) expect(member.status).toBe('no_flow');
+		expect(notes.frame).toMatch(
+			/^Pump curves and points are at each pump's flanges\. The group curve is the rise from TS1 \(run inlet\) to TD2 \(run outlet\), /
+		);
+	});
+
+	it('names the Group point below zero flow with its values, and draws it nowhere', () => {
+		const flowUnit = displayUnit('flow', prefs);
+		const groupPoint = `the Group point at ${f4(fromSI(group.duty!.flow, flowUnit))} ${data.flowUnit} and ${m(group.duty!.head)}`;
+		expect(data.belowZero.map((b) => b.name)).toContain('the Group point');
+		expect(notes.belowZero).toMatch(/^Below zero flow, not drawn: /);
+		expect(notes.belowZero).toContain(groupPoint);
+		expect(notes.belowZero!.endsWith('; the data tables list them.')).toBe(true);
+		expect(groupNoteLines(notes)).toContain(notes.belowZero);
+		const sets = datasets(config(data));
+		expect(sets.map((d) => d.label)).not.toContain(data.station!.label);
+		// Every mark drawn lies at or above the floor; the flow axis starts at zero.
+		for (const set of sets.filter((d) => d.showLine === false)) {
+			expect(
+				(set.data as { x: number }[]).every((p) => p.x >= -data.flowFloor),
+				String(set.label)
+			).toBe(true);
+		}
+		const x = config(data).options!.scales!.x as { beginAtZero?: boolean };
+		expect(x.beginAtZero).toBe(true);
+	});
+
+	it('draws the pumps’ curves and the group curve’s points at positive flow, the pumps’ way round', () => {
+		for (const line of data.lines) {
+			for (const p of line.curve) expect(p.x).toBeGreaterThanOrEqual(-data.flowFloor);
+		}
+		// Below the shutoff head the pumps deliver from S to D: the group curve's flow at a zero
+		// rise is positive, as at a case whose flow runs forward.
+		const atZero = group.points.find((p) => p.head === 0)!;
+		expect(atZero.flow).toBeGreaterThan(0);
+		const drawn = data.curve!.solid.flat().concat(data.curve!.beyond.flat());
+		expect(drawn.some((p) => p.x > 0)).toBe(true);
+	});
+
+	it('starts the group system curve at the duty’s negative flow, through the duty', () => {
+		expect(system.flowRange!.min).toBe(system.duty!.flow);
+		expect(system.flowRange!.min).toBeLessThan(0);
+		expect(system.systemDutyCheck!.agrees).toBe(true);
+		expect(systemDutyCheckState(system)).toBe('the group system curve passes through it');
+		expect(data.station!.onSystem).toBe(true);
+		expect(data.station!.onCurve).toBe(true);
 	});
 });

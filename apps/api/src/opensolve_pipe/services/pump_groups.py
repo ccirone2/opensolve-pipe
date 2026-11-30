@@ -15,15 +15,30 @@ kind of barrier lifted to say why (an assigned flow or another pump inside, a re
 or members on different reservoirs).
 
 **Arrangement and orientation.** With the members removed the station falls into parts; the
-members join them. A member faces S → D when some way from S to D through these parts passes
-it from its suction to its discharge (ways enumerated, a few members only). Parallel: the parts
-are S's and D's, every member from S's to D's (tee ladders included). Series: one way passes
-every member in turn and every part. Mixed: anything else. Members that only face D → S
-are refused: a minority against the rest (MEMBER_REVERSED), or as many each way
-(MEMBERS_OPPOSED: S and D are not told apart). Where no way between the two places passes a
-member (a bypass inside joins the members' sides), S is the place the duty's flow enters; a duty
-flow within the solver's continuity tolerance of zero enters neither, and the places keep the
-finder's order (the one whose node comes first in the network), so round-off never picks S.
+members join them. A way is a simple path from S to D through the station that enters and leaves
+each part at most once, and a member faces S → D when some way passes it from its suction to its
+discharge. Where S's part is not D's, the ways run through the parts (enumerated, a few members
+only). Parallel: the parts are S's and D's, every member from S's to D's (tee ladders included).
+Series: one way passes every member in turn and every part. Mixed: anything else. Members that
+only face D → S are refused: a minority against the rest (MEMBER_REVERSED), or as many each way
+(MEMBERS_OPPOSED: S and D are not told apart).
+
+Where S's part is D's (a bypass inside: a way between the two places passes no member; 1.6.4,
+loose ends B1), a way leaves that part, P0, through a member and returns to it through a member
+(an excursion), and the members are read along P0 once the cut is chosen (``_bypass_reading``;
+selection, ``_why_not`` and the extent read the parts only). Every path from S to D in P0 passes
+its separators (S, D and each vertex whose removal leaves them apart) in one order, so each
+vertex of P0 has a position: at or off one separator, or strictly inside the bead between two
+consecutive ones. An excursion whose exit lies before its return runs S → D, one whose return
+lies before its exit D → S (Menger: disjoint paths from S to the first and from the second to D
+exist exactly then), and one whose two ends lie at or off one separator runs neither way. S is
+then the side the members draw from, whatever the case's flow, with the same refusals; the
+station stays mixed and has no ways through its parts. Where an excursion's ends lie strictly
+inside one bead (P0 runs round a member by two routes), a reading there can add the other
+direction to a member read one way, so nothing is read (the strict condition), as where no member
+faces one way only. Then S is the place the duty's flow enters; a duty flow within the solver's
+continuity tolerance of zero enters neither, and the places keep the finder's order (the one
+whose node comes first in the network), so round-off never picks S.
 
 **Duty.** From the case's own solve (``solve_project``'s steps, so the values are /solve's):
 Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Every pump's head is
@@ -309,7 +324,11 @@ class Station:
     interior_links: frozenset[int]
     arrangement: Arrangement
     oriented: bool
-    """S and D told apart by the members' directions (else by the duty's flow)."""
+    """S and D told apart by the members' directions, through the parts or along a bypass (else
+    by the duty's flow)."""
+    bypass: bool
+    """S's part is D's: a way between them passes no pump (a bypass inside); with ``oriented``,
+    the members were read along it (1.6.4, loose ends B1), else S is set by the duty's flow."""
     ways: tuple[tuple[str, ...], ...]
     """Per way from S to D through the station's parts, the members whose heads add along it
     (``_heads_along``; the default range's shutoff sums)."""
@@ -616,10 +635,13 @@ def _why_not(
 ) -> list[TopologyIssue]:
     """The reasons the members form no station (module docstring). With three places or more,
     the cut is searched again with one kind of barrier lifted at a time, and a search that then
-    finds a station ``find_station`` accepts (two places, ``_tier`` 0 to 2: every member that
-    faces a way facing from one to the other, or none telling them apart but one on a way
-    between them) explains it; members drawn from, or delivering to, different reservoirs or
-    reference nodes through their own chains are named as such. Otherwise the places themselves."""
+    finds a station by the parts (two places, ``_tier`` 0 to 2: every member that faces a way
+    facing from one to the other, or none telling them apart but one on a way between them)
+    explains it. The lifts read the parts only (1.6.4, loose ends B1): a station with a bypass
+    inside explains it even where its members, read along the bypass, would face each other, and
+    no reversal is listed beside the lifted reason. Members drawn from, or delivering to,
+    different reservoirs or reference nodes through their own chains are named as such.
+    Otherwise the places themselves."""
     sinks, others = _barriers(built, graph, members)
     who = _who(members)
     meet = "meets" if len(members) == 1 else "meet"
@@ -916,12 +938,192 @@ def _tier(built: BuiltNetwork, graph: _Graph, members: Sequence[str], shape: _Sh
     to the other on a way between them; 1 no member tells the places apart, but one lies on a
     way between them; 2 a station by structure with a member on no way (circulating inside: with
     a tank taken whole, through the tank itself); 3 members facing both ways (refused for them);
-    4 no member on a way (a dead end). ``find_station`` accepts 0 to 2."""
+    4 no member on a way (a dead end). ``find_station`` accepts 0 to 2. Selection reads the
+    parts only: a cut whose S part is D's (a bypass inside) is tier 1 here, or 4, and its members
+    are read along the bypass once the cut is chosen (``_bypass_reading``, in ``find_station``)."""
     if not shape.oriented:
         return 1 if any(_on_a_way(built, graph, shape, m) for m in members) else 4
     if not shape.sound:
         return 3
     return 0 if set(shape.forward) == set(members) else 2
+
+
+def _positions(adjacent: dict[int, list[int]], s: int, d: int) -> tuple[list[int], dict[int, int]]:
+    """The separators of a part between S and D (S, D and every vertex whose removal leaves them
+    apart), in the order every path from S to D in it passes them, and each vertex's position
+    (module docstring; CLAUDE.md D21, 1.6.4): 2j + 1 at the j-th separator or in a piece hanging
+    off it alone, 2j + 2 strictly inside the bead between it and the next. ``adjacent``: the
+    part's vertices and their neighbours (connected, S and D in it).
+
+    In O(V + E): one breadth-first path p_0 = S, …, p_L = D. Every chord p_i p_j (|i − j| ≥ 2),
+    and every component of the part less the path, whose least and greatest path indices touched
+    are lo and hi, covers the open interval (lo, hi): a way round each path vertex inside it. A
+    path vertex no interval covers is a separator, since every way from the path's start to its
+    end crosses from below its index to above it through it (Menger), and a covered one is not.
+    A component touching one path index has that vertex's position; one touching several lies
+    in the bead that holds them, which no separator splits."""
+    via = {s: s}
+    queue = deque([s])
+    while queue and d not in via:
+        u = queue.popleft()
+        for v in adjacent.get(u, ()):
+            if v not in via:
+                via[v] = u
+                queue.append(v)
+    path = [d]
+    while path[-1] != s:
+        path.append(via[path[-1]])
+    path.reverse()
+    index = {p: i for i, p in enumerate(path)}
+    last = len(path) - 1
+    cover = [0] * (last + 2)  # a difference array over the path's indices
+    for i, p in enumerate(path):
+        for v in adjacent.get(p, ()):
+            j = index.get(v)
+            if j is not None and j > i + 1:
+                cover[i + 1] += 1
+                cover[j] -= 1
+    spans: dict[int, tuple[int, int]] = {}  # off-path vertex -> (lo, hi) of its component
+    seen = set(index)
+    for start in adjacent:
+        if start in seen:
+            continue
+        seen.add(start)
+        component, lo, hi = [start], last + 1, -1
+        k = 0
+        while k < len(component):
+            u = component[k]
+            k += 1
+            for v in adjacent.get(u, ()):
+                if v in index:
+                    lo, hi = min(lo, index[v]), max(hi, index[v])
+                elif v not in seen:
+                    seen.add(v)
+                    component.append(v)
+        if hi - lo >= 2:
+            cover[lo + 1] += 1
+            cover[hi] -= 1
+        for u in component:
+            spans[u] = (lo, hi)
+    separators: list[int] = []
+    on_path: list[int] = []
+    covered = 0
+    for i, p in enumerate(path):
+        covered += cover[i]
+        if covered == 0:
+            separators.append(p)
+            on_path.append(2 * len(separators) - 1)
+        else:
+            on_path.append(2 * len(separators))
+    pos = {p: on_path[i] for i, p in enumerate(path)}
+    for u, (lo, hi) in spans.items():
+        pos[u] = on_path[lo] + (1 if hi > lo and on_path[lo] % 2 == 1 else 0)
+    return separators, pos
+
+
+_Excursion = tuple[int, int, tuple[tuple[str, bool], ...]]
+"""(x, y, ((member, forward), ...)): a way out of P0 at vertex x and back into it at y, through
+the members in turn, each True when passed from its suction to its discharge."""
+
+
+def _excursions(ends: Sequence[tuple[str, int, int, int, int]], p0: int) -> list[_Excursion] | None:
+    """Every way out of the part ``p0`` and back into it (module docstring): from a member's end
+    in it, through members, each at most once, and other parts, each at most once, until a member
+    returns to it; a member with both ends in ``p0`` is one, in each direction, and one with both
+    ends in another part is never passed. ``ends``: per member (id, suction vertex, discharge
+    vertex, their parts). None when MAX_WAYS are found (6 members give at most 3,912)."""
+    found: list[_Excursion] = []
+
+    def walk(
+        x: int,
+        at: int,
+        seen: frozenset[int],
+        used: frozenset[str],
+        along: tuple[tuple[str, bool], ...],
+    ) -> bool:
+        for m, vs, vd, ps, pd in ends:
+            if m in used:
+                continue
+            for here, there, far, forward in ((ps, pd, vd, True), (pd, ps, vs, False)):
+                if here != at or there in seen - {p0}:
+                    continue
+                step = (*along, (m, forward))
+                if there == p0:
+                    if len(found) >= MAX_WAYS:
+                        return False
+                    found.append((x, far, step))
+                elif not walk(x, there, seen | {there}, used | {m}, step):
+                    return False
+        return True
+
+    for m, vs, vd, ps, pd in ends:
+        for start, x, there, far, forward in ((ps, vs, pd, vd, True), (pd, vd, ps, vs, False)):
+            if start != p0:
+                continue
+            if there == p0:
+                if len(found) >= MAX_WAYS:
+                    return None
+                found.append((x, far, ((m, forward),)))
+            elif not walk(x, there, frozenset({p0, there}), frozenset({m}), ((m, forward),)):
+                return None
+    return found
+
+
+def _bypass_reading(
+    built: BuiltNetwork, graph: _Graph, members: Sequence[str], shape: _Shape
+) -> _Shape | None:
+    """CLAUDE.md D21 (1.6.4, loose ends B1): the members' directions along the piping that joins
+    S's side to D's where S's part is D's (module docstring): ``shape`` with S, D and the members
+    facing each way read along that part, P0, by the positions of each excursion's two ends; None
+    where they are not read (an excursion with both ends strictly inside one bead, or none read
+    one way only), and the duty's flow sets S (``_case``). The majority, a tie and a minority are
+    read as ``_shape`` reads them; a member read both ways, or by no excursion, faces neither."""
+    a, b = shape.inlet, shape.outlet  # the finder's order: an unoriented shape
+    member_links = {built.pumps[m].link_index for m in members}
+    parts = _Parts()
+    for u, v, link in graph.edges:
+        if link in shape.interior and link not in member_links:
+            parts.union(u, v)
+    p0 = parts.find(a)
+    adjacent: dict[int, list[int]] = {a: [], b: []}
+    for u, v, link in graph.edges:
+        if link in shape.interior and link not in member_links and u != v and parts.find(u) == p0:
+            adjacent.setdefault(u, []).append(v)
+            adjacent.setdefault(v, []).append(u)
+    _, pos = _positions(adjacent, a, b)
+    rep, index = graph.rep, built.network.node_index
+    ends = []
+    for m in members:
+        vs = rep[index[built.pumps[m].suction]]
+        vd = rep[index[built.pumps[m].discharge]]
+        ends.append((m, vs, vd, parts.find(vs), parts.find(vd)))
+    excursions = _excursions(ends, p0)
+    if excursions is None:
+        return None
+    forward: set[str] = set()
+    backward: set[str] = set()
+    for x, y, along in excursions:
+        if pos[x] == pos[y]:
+            if pos[x] % 2 == 0:
+                return None  # both ends strictly inside one bead: undecided
+            continue  # at or off one separator: no direction
+        runs = pos[x] < pos[y]
+        for m, passed_forward in along:
+            (forward if passed_forward == runs else backward).add(m)
+    toward_b, toward_a = sorted(forward - backward), sorted(backward - forward)
+    if not (toward_a or toward_b):
+        return None
+    if len(toward_a) > len(toward_b):  # the members' majority sets the direction
+        a, b, toward_a, toward_b = b, a, toward_b, toward_a
+    return dataclasses.replace(
+        shape,
+        inlet=a,
+        outlet=b,
+        oriented=True,
+        forward=tuple(toward_b),
+        against=tuple(toward_a),
+        tie=bool(toward_b) and len(toward_a) == len(toward_b),
+    )
 
 
 def _pressure_controls(
@@ -999,6 +1201,19 @@ def find_station(
                 )
             ]
         )
+    bypass = shape.inlet_part == shape.outlet_part
+    if bypass:
+        # A bypass inside (S's part is D's; 1.6.4, loose ends B1): the members are read along it,
+        # now that the cut is chosen. Not read, the shape stays unoriented (``_case``: S by the
+        # duty's flow).
+        shape = _bypass_reading(built, graph, members, shape) or shape
+        a, b = shape.inlet, shape.outlet
+    # A refusal carries no methods section, so its words say how a bypass station was read (D10).
+    along = (
+        ", read along the piping that joins their sides (a way between the ports passes no pump)"
+        if bypass and shape.oriented
+        else ""
+    )
     issues: list[TopologyIssue] = []
     if shape.tie:
         named = list(_component_order(project, shape.forward + shape.against))
@@ -1006,8 +1221,8 @@ def find_station(
             issue(
                 "MEMBERS_OPPOSED",
                 f"the pumps {_quoted_list(named)} face opposite ways between the station's two "
-                f"ports, {_place_words(built, graph, a)} and {_place_words(built, graph, b)}: "
-                "a station's pumps all deliver from its inlet to its outlet",
+                f"ports, {_place_words(built, graph, a)} and {_place_words(built, graph, b)}"
+                f"{along}: a station's pumps all deliver from its inlet to its outlet",
                 named,
             )
         )
@@ -1018,9 +1233,9 @@ def find_station(
             issue(
                 "MEMBER_REVERSED",
                 f"{_who(against)} {verb} from the station's outlet "
-                f"{_place_words(built, graph, b)} to its inlet {_place_words(built, graph, a)}, "
-                "against the other pumps: a station's pumps all deliver from its inlet to its "
-                "outlet",
+                f"{_place_words(built, graph, b)} to its inlet {_place_words(built, graph, a)}"
+                f"{along}, against the other pumps: a station's pumps all deliver from its inlet "
+                "to its outlet",
                 against,
             )
         )
@@ -1029,8 +1244,12 @@ def find_station(
     if issues:
         raise NotAStationError(issues)
     pa, pb, edges = shape.inlet_part, shape.outlet_part, shape.edges
-    ways = _ways(pa, pb, edges) if shape.oriented else []  # S = a, D = b from here on
-    arrangement = _arrangement(pa, pb, edges, ways, shape.oriented)
+    # S = a, D = b from here on. The ways and the arrangement read the parts: a station read
+    # along a bypass has no way through them and stays mixed (read as parallel, its members from
+    # S's part to D's, the one part, its shares would not add up to 1).
+    through_parts = shape.oriented and not bypass
+    ways = _ways(pa, pb, edges) if through_parts else []
+    arrangement = _arrangement(pa, pb, edges, ways, through_parts)
     comps: set[str] = set()
     conns: set[str] = set()
     for link in interior:
@@ -1055,6 +1274,7 @@ def find_station(
         interior_links=interior,
         arrangement=arrangement,
         oriented=shape.oriented,
+        bypass=bypass,
         ways=tuple(_heads_along(pa, edges, way) for way in ways),
         interior_component_ids=_component_order(project, comps),
         interior_connection_ids=tuple(c.id for c in project.connections if c.id in conns),
@@ -1605,9 +1825,9 @@ class _Case:
 
 def _case(project: Project, pump_ids: Sequence[str], *, pressure_controls: bool) -> _Case:
     """The case's solve, the station (oriented by the duty's flow when the members do not tell
-    S from D) and its duty. Raises, in order: ``FluidError``, ``PumpGroupNotFoundError``,
-    ``TopologyError``, ``NotAStationError``; ``SolveDeadlineError`` when the case's own solve
-    runs out of time."""
+    S from D, neither through the parts nor along a bypass) and its duty. Raises, in order:
+    ``FluidError``, ``PumpGroupNotFoundError``, ``TopologyError``, ``NotAStationError``;
+    ``SolveDeadlineError`` when the case's own solve runs out of time."""
     fluid = fluid_properties(project.fluid)
     members = check_members(project, pump_ids)
     built = build_network(project, fluid)
@@ -2058,14 +2278,27 @@ def methods_section(
         "mixed": "mixed (neither parallel nor series), so no shares and no losses on the way "
         "are given",
     }[station.arrangement]
-    oriented = (
-        ""
-        if station.oriented
-        else " The pumps' directions do not tell the inlet from the outlet (a way between them "
-        "passes no pump), so the inlet is the port the station's flow enters at the duty; at a "
-        "duty without flow (within the solver's continuity tolerance) the ports keep the order "
-        "in which the station is found (the one first in the network is the inlet)."
-    )
+    if station.oriented and station.bypass:
+        oriented = (
+            " A way between the inlet and the outlet passes no pump (a bypass inside joins their "
+            "sides), so each pump's direction is read along that piping: every route between "
+            "them through it passes its separating points in one order, and a pump faces from "
+            "the inlet to the outlet where the way through it leaves that piping before it "
+            "returns to it in that order. The inlet is the side the pumps draw from, whatever "
+            "the case's flow; where the flow runs back through the bypass, the station's flow at "
+            "the duty is negative."
+        )
+    elif not station.oriented:
+        oriented = (
+            " The pumps' directions do not tell the inlet from the outlet (a way between them "
+            "passes no pump, and along the piping that joins them the pumps' directions are not "
+            "read: it runs round a pump by more than one route, or no pump faces one way only), "
+            "so the inlet is the port the station's flow enters at the duty; at a duty without "
+            "flow (within the solver's continuity tolerance) the ports keep the order in which "
+            "the station is found (the one first in the network is the inlet)."
+        )
+    else:
+        oriented = ""
     items = [
         f"Station: the pumps {members} and everything between them and the rest of the "
         f"network: the smallest part that meets the rest at exactly two places, its inlet S = "

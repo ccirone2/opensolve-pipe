@@ -15,8 +15,13 @@ flow changed, a wrong arrangement, duty check and grid, a refusal that names the
 elements; and for the group system curve a perturbed rise, a moved isDuty, a wrong range or
 grid, a reason beside a rise, a pump's words, a disagreement nothing explains, a verdict
 flipped on a vertical part beyond the checked range (whose duty point the check requests again),
-a one-member point or message changed, and an invariance point that differs. The full corpus run
-is the command-line tool."""
+a one-member point or message changed, and an invariance point that differs. Stations whose S's
+part is D's (a bypass inside, CLAUDE.md D21 1.6.4, loose ends B1; ``tests/unit/bypass_stations.py``:
+CS-5's headers, PG12's network, two bypasses) are read along the bypass with their outcomes
+pinned, and the checks must catch a read station reported with S on its discharge side, a
+reversal naming a member that faces S -> D, a two-bypass station (not read) reported oriented or
+refused, and a ``find_station`` whose bypass reading is skipped. The full corpus run is the
+command-line tool."""
 
 import copy
 import dataclasses
@@ -30,6 +35,7 @@ import pytest
 from opensolve_pipe.models.components import Pump
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.results import SolvedState
+from opensolve_pipe.services import pump_groups
 from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.pump_groups import (
     GroupCurve,
@@ -52,26 +58,34 @@ from tests.differential.pump_group_check import (
     CurveRecord,
     Found,
     Graph,
+    _piping,
     _system_duty_check,
+    bypass_reading,
     check_all,
     check_group,
     check_one,
     curve_problems,
     edited_members,
+    excursions,
     expected_flow_max,
     graph_of,
     in_station_words,
+    inside_a_bead,
     invariance_problems,
     one_member_problems,
     one_station_problems,
     refusal_problems,
     second_station,
+    separators,
     station_problems,
+    structure,
     summarize,
     system_problems,
+    view_of,
     violations_of,
 )
 from tests.differential.pump_group_random import check_seed
+from tests.unit import bypass_stations as bs
 from tests.unit import relief_stations as rs
 from tests.unit import test_system_curve_reasons as reasons
 from tests.unit.helpers import connection, project_dict, reservoir
@@ -187,6 +201,15 @@ def test_the_smoke_selection_breaks_no_rule_but_the_known_api_defect() -> None:
         assert one[f"one_point:{code}"] >= 1, (code, one)
     assert one["one_duty_flow: equal"] + one["one_duty_flow: within D6"] >= 1, one
     assert sum(p["outcome"] == "refused" for p in pumps) >= 1  # a pump on a dead end
+    # stations whose S's part is D's, read along the bypass (B1): each outcome reached
+    bypass = Counter(g["bypass"] for g in groups if "bypass" in g)
+    for outcome in (
+        "read: accepted",
+        "read: MEMBERS_OPPOSED",
+        "read: MEMBER_REVERSED",
+        "not read: undecided",
+    ):
+        assert bypass[outcome] >= 1, (outcome, bypass)
 
 
 # --------------------------------------------------------------------------- hand-built networks
@@ -679,6 +702,27 @@ def test_random_networks_break_no_rule() -> None:
     assert counts["station"] >= 50
     for code in ("NO_SEPARATING_PORTS", "NO_WAY_THROUGH", "MEMBERS_OPPOSED", "MEMBER_REVERSED"):
         assert counts[f"code:{code}"] >= 5, (code, counts)
+    for outcome in (
+        "read: accepted",
+        "read: MEMBERS_OPPOSED",
+        "read: MEMBER_REVERSED",
+        "not read: undecided",
+    ):
+        assert counts[f"bypass: {outcome}"] >= 1, (outcome, counts)
+
+
+def test_a_random_network_with_a_pump_returning_to_the_suction_tank() -> None:
+    """``pump_group_random``'s seed 6417 (B1's second review): P0 draws through T1 off the
+    suction tank R0, taken whole as S, and delivers into a tee T2; P2 runs from T2 back into R0,
+    P3 from T2 on to the delivery tank R1. The loop out through P0 and back through P2 (or the
+    reverse) leaves and returns at R0, so it gives no direction (D21, B1); P2's way R0 → P2 → T2
+    → P3 → R1 passes it from discharge to suction, and it is named. Given a direction, the loop
+    would read P0 and P2 both ways, and the finder would accept the station that the check's own
+    reading refuses, an (s4) violation."""
+    counts: Counter[str] = Counter()
+    assert check_seed(6417, counts) == []
+    assert counts["bypass: read: MEMBER_REVERSED"] == 1
+    assert counts["code:MEMBER_REVERSED"] == 1
 
 
 def _orifice_between(set_pressure: float) -> dict[str, Any]:
@@ -1358,3 +1402,243 @@ def test_the_pump_s_words_are_mapped_and_a_valve_s_are_not() -> None:
         "flow against more than its shutoff head)",
     ):
         assert in_station_words(kept) == kept
+
+
+# --------------------------------------------------------------------------- along a bypass (B1)
+
+
+def _port(port: Any) -> str:
+    return port.component_id if port.port_id is None else f"{port.component_id}:{port.port_id}"
+
+
+_READ = "read: accepted"
+BYPASS_LAYOUTS: dict[str, tuple[dict[str, Any], tuple[str, ...], Any, str]] = {
+    # CS-5: n pumps between two headers with a bypass inside (relief, open gate or check valve)
+    **{
+        f"headers_{n}_{kind}_{'_'.join(rev) or 'none'}_reversed": (
+            bs.headers(n, kind, rev),
+            tuple(f"P{i}" for i in range(1, n + 1)),
+            outcome,
+            read,
+        )
+        for kind in ("relief", "pipe", "check")
+        for n, rev, outcome, read in (
+            (2, (), ("TS1:run_inlet", "TDB:run_outlet"), _READ),
+            (2, ("P2",), [("MEMBERS_OPPOSED", ["P1", "P2"])], "read: MEMBERS_OPPOSED"),
+            (2, ("P1", "P2"), ("TDB:run_outlet", "TS1:run_inlet"), _READ),
+            (3, ("P3",), [("MEMBER_REVERSED", ["P3"])], "read: MEMBER_REVERSED"),
+            (3, ("P2", "P3"), [("MEMBER_REVERSED", ["P1"])], "read: MEMBER_REVERSED"),
+            (4, ("P2",), [("MEMBER_REVERSED", ["P2"])], "read: MEMBER_REVERSED"),
+        )
+    },
+    # the reference case PG12's network: the flow runs back through the bypass at 60 m
+    "pg12_20": (bs.pg12(20.0), ("P1", "P2"), ("TS1:run_inlet", "TD2:run_outlet"), _READ),
+    "pg12_60": (bs.pg12(60.0), ("P1", "P2"), ("TS1:run_inlet", "TD2:run_outlet"), _READ),
+    "pg12_p2_reversed": (
+        bs.pg12(20.0, ("P2",)),
+        ("P1", "P2"),
+        [("MEMBERS_OPPOSED", ["P1", "P2"])],
+        "read: MEMBERS_OPPOSED",
+    ),
+    "pg12_three_p2_p3_reversed": (
+        bs.pg12_three(20.0, ("P2", "P3")),
+        ("P1", "P2", "P3"),
+        [("MEMBER_REVERSED", ["P1"])],
+        "read: MEMBER_REVERSED",
+    ),
+    "bypass_parallel_60": (
+        rs.bypass_parallel(60.0),
+        ("P1", "P2"),
+        ("TS1:run_inlet", "TD2:run_outlet"),
+        _READ,
+    ),
+    # two routes round the pumps: the strict condition, nothing read, S by the finder's order
+    **{
+        f"two_bypasses_{'_'.join(rev) or 'none'}_reversed": (
+            bs.two_bypasses(rev),
+            ("P1", "P2", "P3"),
+            ("TS1:run_inlet", "TDB:run_outlet"),
+            "not read: undecided",
+        )
+        for rev in ((), ("P1",), ("P2",))
+    },
+    **{
+        f"pg12_two_routes_{level:g}": (
+            bs.pg12_two_routes(level),
+            ("P1", "P2"),
+            ("TS1:run_inlet", "TD2:run_outlet"),
+            "not read: undecided",
+        )
+        for level in (20.0, 60.0)
+    },
+}
+"""Stations whose S's part is D's (``tests/unit/bypass_stations.py``, CLAUDE.md D21 1.6.4,
+loose ends B1): the members, what ``find_station`` gives (S and D, or the refusal's (code, ids))
+and how this module's oracle reads them (``bypass_outcome``)."""
+
+
+@pytest.mark.parametrize("name", sorted(BYPASS_LAYOUTS))
+def test_bypass_stations_are_read_along_the_bypass(name: str) -> None:
+    """Each layout's outcome pinned, the whole group checked (curves too) with no violation, and
+    its reading along the bypass by the check's own oracle."""
+    data, members, expected, read = BYPASS_LAYOUTS[name]
+    case = _case(data)
+    if isinstance(expected, list):
+        refusal = _refusal(case, list(members))
+        assert [(i.code, i.component_ids) for i in refusal.issues] == expected
+    else:
+        st = find_station(case.project, case.built, list(members))
+        assert (_port(st.inlet_port), _port(st.outlet_port)) == expected
+        assert st.bypass
+        assert st.arrangement == "mixed"
+        assert st.oriented == (read == _READ)
+    record = _group(case, members)
+    assert record["violations"] == []
+    assert record["bypass"] == read
+
+
+def test_a_read_station_with_s_on_the_discharge_side_is_caught() -> None:
+    """Falsified: a station read along its bypass (PG12 at 60 m, its flow running back through
+    the bypass) reported with S and D swapped, as 1.6.3's duty's flow set them."""
+    solved = _solved(bs.pg12(60.0), ["P1", "P2"])
+    assert solved.station.oriented
+    swapped = solved.station.swapped()
+    assert "(s4)" in _letters(_station_problems(solved, swapped))
+    assert "(s4)" in _letters(
+        _station_problems(solved, dataclasses.replace(solved.station, oriented=False))
+    )
+    assert "(s4)" in _letters(
+        _station_problems(solved, dataclasses.replace(solved.station, bypass=False))
+    )
+    # the group curve's station swapped by the duty's flow, as on 1.6.3
+    assert "(s3)" in _letters(
+        _curve_problems(solved, dataclasses.replace(solved.curve, station=swapped))
+    )
+    # and the edited case's group system curve oriented the other way
+    base = group_system_curve(solved.case.project, ["P1", "P2"], num_points=SYSTEM_POINTS)
+    assert base.station == solved.station
+    assert base.duty is not None
+    assert base.duty.flow < 0.0
+    flipped = dataclasses.replace(base, station=swapped)
+    assert invariance_problems(base, flipped, "off", SYSTEM_POINTS, read=False).problems == []
+    assert invariance_problems(base, flipped, "off", SYSTEM_POINTS, read=True).problems
+
+
+def test_a_reversal_that_names_a_member_facing_s_to_d_is_caught() -> None:
+    """Falsified: CS-5's three pumps with P3 piped backwards refused as MEMBER_REVERSED naming
+    P1, which faces S -> D, or as MEMBERS_OPPOSED."""
+    case = _case(bs.headers(3, "relief", ("P3",)))
+    members = ["P1", "P2", "P3"]
+    refusal = _refusal(case, members)
+    found = second_station(case.graph, members)
+    assert isinstance(found, Found)
+
+    def problems(err: NotAStationError) -> list[str]:
+        return refusal_problems(
+            case.project, case.built, case.graph, members, err, found, Counter()
+        )
+
+    assert problems(refusal) == []
+    assert "(s5)" in _letters(problems(_falsified(refusal, "MEMBER_REVERSED", ["P1"])))
+    assert "(s5)" in _letters(problems(_falsified(refusal, "MEMBER_REVERSED", ["P2", "P3"])))
+    opposed = NotAStationError(
+        [i.model_copy(update={"code": "MEMBERS_OPPOSED"}) for i in refusal.issues]
+    )
+    assert "(s5)" in _letters(problems(opposed))
+
+
+def test_a_two_bypass_station_reported_as_read_is_caught() -> None:
+    """Falsified: the two-bypass station (the strict condition: not read) reported oriented, or
+    refused for a reversed member; its group curve may be swapped by the duty's flow."""
+    members = ["P1", "P2", "P3"]
+    case = _case(bs.two_bypasses(("P1",)))
+    station = find_station(case.project, case.built, members)
+    found = second_station(case.graph, members)
+    assert isinstance(found, Found)
+    assert not station.oriented
+    view = view_of(case.graph, station)
+    assert view is not None
+    reading = bypass_reading(case.graph, view, members)
+    assert reading is not None
+    assert reading.undecided
+    assert station_problems(case.project, case.built, case.graph, station, found) == []
+    oriented = dataclasses.replace(station, oriented=True)
+    assert "(s4)" in _letters(
+        station_problems(case.project, case.built, case.graph, oriented, found)
+    )
+    reversal = _refusal(_case(bs.headers(3, "relief", ("P1",))), members)
+    assert [i.code for i in reversal.issues] == ["MEMBER_REVERSED"]
+    assert "(s5)" in _letters(
+        refusal_problems(case.project, case.built, case.graph, members, reversal, found, Counter())
+    )
+    curve = group_curve(case.project, members, num_points=NUM_POINTS)
+    record = curve_problems(case.project, case.built, case.graph, case.state, station, curve)
+    assert record.problems == []
+    assert record.counts["swapped"] == (curve.station != station)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        bs.headers(2, "relief"),
+        bs.headers(2, "relief", ("P2",)),
+        bs.headers(3, "check", ("P3",)),
+        bs.headers(3, "pipe", ("P1", "P2", "P3")),
+    ],
+    ids=["none_reversed", "p2_of_two", "p3_of_three", "all_reversed"],
+)
+def test_a_finder_that_skips_the_bypass_reading_is_caught(
+    data: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Falsified: ``find_station`` with its bypass reading skipped (1.6.3's rule: the station
+    unoriented, S by the finder's order, no reversal refused) breaks (s4) on CS-5, where the
+    check reads the members along the bypass."""
+    members = tuple(c["id"] for c in data["components"] if c["type"] == "pump")
+    case = _case(data)
+    assert _group(case, members)["violations"] == []
+    monkeypatch.setattr(pump_groups, "_bypass_reading", lambda *args, **kwargs: None)
+    record = _group(case, members)
+    assert record["outcome"] == "station"
+    assert "(s4)" in _letters(record["violations"])
+
+
+def test_the_separators_and_excursions_of_a_bypass() -> None:
+    """The strict condition's parts on CS-5's two headers with the bypass, and on the two-bypass
+    layout, against the layout itself: along the piping that joins S to D (TS1, TS2, the bypass,
+    TDB) every vertex separates S from D, so no excursion is undecided; with the second bypass
+    the piping runs by two routes between K and TDB, and P2's and P3's ends lie strictly inside
+    that bead."""
+    for data, undecided in ((bs.headers(3, "pipe"), False), (bs.two_bypasses(), True)):
+        case = _case(data)
+        members = ["P1", "P2", "P3"]
+        station = find_station(case.project, case.built, members)
+        view = view_of(case.graph, station)
+        assert view is not None
+        st = structure(case.graph, view, members)
+        assert st.part[view.s] == st.part[view.d]
+        piping = _piping(case.graph, view, st, members)
+        seps = separators(piping, view.s, view.d)
+        labels = {case.graph.label[v] for v in seps}
+        assert {"TS1:run_inlet", "TDB:run_outlet"} <= labels
+        ends = {m: tuple(case.graph.label[v] for v in case.graph.pump_ends[m]) for m in members}
+        found = {
+            (case.graph.label[x], case.graph.label[y], passed)
+            for x, y, passed in excursions(case.graph, st, members, st.part[view.s])
+        }
+        # each pump is a one-member excursion, from its suction's tee port to its discharge's
+        assert {(ends[m][0], ends[m][1], ((m, True),)) for m in members} <= found
+        assert {(ends[m][1], ends[m][0], ((m, False),)) for m in members} <= found
+        inside = {
+            m
+            for m in members
+            if (side := inside_a_bead(case.graph.pump_ends[m][0], seps)) is not None
+            and side == inside_a_bead(case.graph.pump_ends[m][1], seps)
+        }
+        assert inside == ({"P2", "P3"} if undecided else set())
+        reading = bypass_reading(case.graph, view, members)
+        assert reading is not None
+        assert reading.undecided == undecided
+        if not undecided:
+            assert reading.forward == {"P1", "P2", "P3"}
+            assert reading.backward == set()
+            assert 1 <= reading.ways < 100

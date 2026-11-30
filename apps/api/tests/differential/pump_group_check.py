@@ -56,10 +56,27 @@ reaches D outside the station.
   faces S → D when some simple way from S's part to D's passes it from suction to discharge;
   a member in a loop inside, its suction and discharge in one part, faces neither way);
   ``oriented`` is only reported against how many members face S → D (the API sets it for a
-  station whose looped member faces no way, so it does not mean every member faces S → D);
+  station whose looped member faces no way, so it does not mean every member faces S → D).
+  Where S's part is D's (a way between them passes no pump: a bypass inside; ``bypass``
+  reported exactly there), the members are read along the bypass by the definition of D21 as of
+  1.6.4 (loose ends B1, written from its design, final.md §1, not from the API): a way is a
+  simple path from S to D through the station, members' links included, that enters and leaves
+  each part at most once, and a member faces S → D when some way passes it from suction to
+  discharge. The oracle (``bypass_ways``) enumerates those paths, at most ``BYPASS_WAY_CAP``
+  per station (a station that reaches it is counted, not checked). The strict condition is
+  computed apart (``separators``, each vertex of S's part removed in turn): an *excursion*
+  leaves S's part through a member and returns through one, each member and each other part
+  passed at most once (``excursions``), and it is undecided when both its ends lie strictly
+  inside a bead (neither a separator nor in a piece hanging off one separator alone) on the
+  same side of every separator. Where an excursion is undecided the station is reported
+  unoriented (S by the duty's flow or the finder's order); elsewhere no member faces only
+  D → S along the bypass (S is the pumps' suction side, the majority's), and the station is
+  reported oriented exactly when some member faces only one way;
 - (s5) a refusal of a station that exists by structure: ``MEMBERS_OPPOSED`` names every member
   facing only one way when as many face each way, ``MEMBER_REVERSED`` the fewer otherwise, and
-  in neither orientation of the pair does every member avoid facing only the other way;
+  in neither orientation of the pair does every member avoid facing only the other way; through
+  the parts or, where S's part is D's, along the bypass as (s4) reads it, and none is raised
+  there where an excursion is undecided;
   ``PRESSURE_CONTROL_INSIDE`` names exactly the PRVs and PSVs inside that are neither failed
   open nor failed closed, and with those failed open ``find_station`` gives the second finder's
   station (or, when the refusal also named reversed members, refuses for those only);
@@ -78,7 +95,8 @@ reaches D outside the station.
 
 **Curve checks**, for every station: ``group_curve(numPoints=NUM_POINTS)`` against the case's
 own ``solve_project`` state (no system curves). Its station is ``find_station``'s, or, when no
-member orients that one, the same swapped (oriented by the duty's flow; counted). A case that
+member orients that one (neither the API nor this module's reading, through the parts or along
+a bypass: ``oriented_here``), the same swapped (oriented by the duty's flow; counted). A case that
 did not converge must give no duty, no check and no points; a converged one gives no duty only
 when S or D is closed off (a port without a node result that an ``ISOLATED_SECTION`` flag
 names), and then a message and nothing else. The checks read the station as the API reports it
@@ -169,7 +187,8 @@ active PRV or PSV inside does not refuse):
   to the base's in every field (rise bit for bit, reason, ids, numbers, message), skipping grid
   flows where either curve's duty stands (another start); an edit the model or the topology
   refuses, an edited case with no duty, or a station oriented the other way by its duty's flow
-  is skipped and counted.
+  is skipped and counted (only a station this module does not read: one it reads, through the
+  parts or along a bypass, oriented the other way is a violation).
 - (t3) every corpus pump p alone: ``find_station`` gives exactly the station between its own
   suction and discharge (parallel, the pump's link alone inside), or refuses it as the
   definition allows (s1)-(s6); ``group_system_curve(project, [p], 0, default_flow_max(built,
@@ -189,14 +208,15 @@ active PRV or PSV inside does not refuse):
   budget (``BUDGET``) is a violation.
 
 The report counts groups by source (suggested, pair) and outcome, stations by arrangement (and
-``oriented`` against the members facing S → D), refusals by reason, refusals whose reason
-differs from the definition's, dead-end and skipped groups, cases not converged, duty-check
-disagreements, the largest |difference| / allowance of every toleranced identity, and the times
-of ``find_station``, the second finder and ``group_curve`` (median and largest); then the group
-system curves (stations by arrangement, curves with and without a duty, points by reason, the
-default range's rule, the system duty checks and their explained disagreements), invariance,
-the one-member stations (pumps by outcome, points by reason, messages compared, the duty's grid
-flow) and the timings (t4).
+``oriented`` against the members facing S → D), the stations whose S's part is D's by how they
+read along the bypass (``bypass_outcome``, without the PRV/PSV rule), refusals by reason,
+refusals whose reason differs from the definition's, dead-end and skipped groups, cases not
+converged, duty-check disagreements, the largest |difference| / allowance of every toleranced
+identity, and the times of ``find_station``, the second finder and ``group_curve`` (median
+and largest); then the group system curves (stations by arrangement, curves with and without a
+duty, points by reason, the default range's rule, the system duty checks and their explained
+disagreements), invariance, the one-member stations (pumps by outcome, points by reason,
+messages compared, the duty's grid flow) and the timings (t4).
 Exit status 1 on any violation. ``--every K`` checks every K-th project of the selection (a
 sample, stated in the report). ``test_pump_group_check_smoke.py`` runs the reference cases, the
 unit-test networks, the ladders and a few fuzz seeds, and falsified results.
@@ -877,6 +897,329 @@ def arrangement(st: Structure, s: int, d: int) -> str:
     return "mixed"
 
 
+# --------------------------------------------------------------------------- along a bypass
+
+
+BYPASS_WAY_CAP = 10_000
+"""Ways from S to D the bypass oracle (``bypass_ways``) enumerates per station at most; a
+station that reaches it (or ``BYPASS_STEP_CAP`` steps) is counted, and its members' directions
+are not checked."""
+BYPASS_STEP_CAP = 2_000_000
+"""Steps of the oracle's depth-first search per station at most (counted with the ways' cap)."""
+
+Excursion = tuple[int, int, tuple[tuple[str, bool], ...]]
+"""(x, y, the members passed in turn, each with whether from suction to discharge): a walk that
+leaves S's part at x through a member and returns to it at y through a member."""
+
+
+@dataclass(frozen=True)
+class BypassReading:
+    """A station whose S's part is D's (a way between them passes no pump: a bypass inside),
+    read from ``View.s`` to ``View.d`` by the definition (CLAUDE.md D21 as of 1.6.4, loose ends
+    B1; module docstring, (s4))."""
+
+    undecided: bool
+    """Some excursion has both its ends strictly inside one bead of S's part (the strict
+    condition): the members are not read, and the oracle is not run."""
+    capped: bool
+    """The oracle stopped at ``BYPASS_WAY_CAP`` ways or ``BYPASS_STEP_CAP`` steps."""
+    forward: frozenset[str]
+    """Members some way from s to d passes from suction to discharge."""
+    backward: frozenset[str]
+    """Members some way from s to d passes from discharge to suction."""
+    ways: int
+    """The ways the oracle enumerated."""
+
+    @property
+    def to_d(self) -> frozenset[str]:
+        """Members that face only s -> d."""
+        return self.forward - self.backward
+
+    @property
+    def to_s(self) -> frozenset[str]:
+        """Members that face only d -> s."""
+        return self.backward - self.forward
+
+    @property
+    def read(self) -> bool:
+        """Whether the members' directions tell s from d: decided, complete, and some member
+        read one way only."""
+        return not self.undecided and not self.capped and bool(self.to_d or self.to_s)
+
+
+def _piping(graph: Graph, view: View, st: Structure, members: Sequence[str]) -> dict[int, set[int]]:
+    """S's part (which is D's) as a graph: its vertices and the station's links between them
+    that are not members' (every link of a part is one: parts are components without them)."""
+    member_links = {graph.pump_link[m] for m in members}
+    p0 = st.part[view.s]
+    adj: dict[int, set[int]] = {v: set() for v, p in st.part.items() if p == p0}
+    for link in view.links:
+        u, v = graph.ends[link]
+        if link not in member_links and u != v and u in adj and v in adj:
+            adj[u].add(v)
+            adj[v].add(u)
+    return adj
+
+
+def _reach_in(adj: dict[int, set[int]], start: int, removed: int) -> set[int]:
+    """What ``start`` reaches in ``adj`` without the vertex ``removed`` (nothing when it is)."""
+    if start == removed:
+        return set()
+    seen = {start}
+    queue = deque([start])
+    while queue:
+        u = queue.popleft()
+        for w in adj[u]:
+            if w != removed and w not in seen:
+                seen.add(w)
+                queue.append(w)
+    return seen
+
+
+def separators(adj: dict[int, set[int]], s: int, d: int) -> dict[int, tuple[set[int], set[int]]]:
+    """The separators of S's part: s, d and every vertex whose removal leaves s and d in
+    different pieces of it, each with (what s reaches, what d reaches) without it. Each vertex is
+    removed in turn and searched from s (and, for a separator, from d): quadratic, and written
+    from the definition (final.md §1.5), not from the API's linear sweep."""
+    out: dict[int, tuple[set[int], set[int]]] = {}
+    for c in sorted(adj):
+        from_s = _reach_in(adj, s, c)
+        if c in (s, d) or d not in from_s:
+            out[c] = (from_s, _reach_in(adj, d, c))
+    return out
+
+
+def inside_a_bead(v: int, seps: dict[int, tuple[set[int], set[int]]]) -> tuple[bool, ...] | None:
+    """v's sides, whether s reaches it without each separator in turn, when v lies strictly
+    inside a bead: it is no separator, and no separator's removal leaves it in a piece with
+    neither s nor d (a piece hanging off that separator alone). None otherwise."""
+    if v in seps:
+        return None
+    sides: list[bool] = []
+    for from_s, from_d in seps.values():
+        if v in from_s:
+            sides.append(True)
+        elif v in from_d:
+            sides.append(False)
+        else:
+            return None
+    return tuple(sides)
+
+
+def excursions(graph: Graph, st: Structure, members: Sequence[str], p0: int) -> list[Excursion]:
+    """Every excursion from S's part ``p0`` (final.md §1.4): it leaves through a member and
+    returns through a member, passing each member at most once and each other part at most once
+    (so a member with both ends in one other part is never passed); a member with both ends in
+    S's part is a one-member excursion, in each direction. The way inside each other part it
+    passes always exists (a part is connected), so excursions are found on the parts alone."""
+    out: list[Excursion] = []
+
+    def walk(x: int, at: int, used: tuple[tuple[str, bool], ...], visited: set[int]) -> None:
+        for m in members:
+            if any(m == u for u, _ in used):
+                continue
+            suction, discharge = graph.pump_ends[m]
+            for here, there, forward in ((suction, discharge, True), (discharge, suction, False)):
+                if st.part[here] != at:
+                    continue
+                passed = (*used, (m, forward))
+                first = x if used else here
+                target = st.part[there]
+                if target == p0:
+                    out.append((first, there, passed))
+                elif target not in visited:
+                    walk(first, target, passed, visited | {target})
+
+    walk(-1, p0, (), set())
+    return out
+
+
+def bypass_ways(
+    graph: Graph, view: View, st: Structure, members: Sequence[str]
+) -> tuple[set[str], set[str], int, bool]:
+    """The oracle (exact's brute force, final.md §9 (iii)): every simple path from s to d
+    through the station's links, the members' included, that enters and leaves each part at most
+    once (S's part, which is D's, is left once and entered again once at most: passing a member
+    leaves the part at one end and enters the part at the other), with each member's directions
+    collected: (forward, backward, ways, capped). Once a way is back in S's part it may not leave
+    again, so no member lies on the rest of it: whether some rest reaches d without the way's
+    vertices is searched once, breadth first, instead of enumerating every rest; a way that
+    reaches d without passing a member reads nothing and is counted only. Stops at
+    ``BYPASS_WAY_CAP`` ways or ``BYPASS_STEP_CAP`` steps (capped)."""
+    member_of = {graph.pump_link[m]: m for m in members}
+    adj: dict[int, list[tuple[int, int]]] = {v: [] for v in st.part}
+    for link in sorted(view.links):
+        u, v = graph.ends[link]
+        if u != v and u in adj and v in adj:
+            adj[u].append((v, link))
+            adj[v].append((u, link))
+    piping = _piping(graph, view, st, members)
+    s, d, p0 = view.s, view.d, st.part[view.s]
+    forward: set[str] = set()
+    backward: set[str] = set()
+    ways = steps = 0
+    capped = False
+    visited = {s}
+    entered: set[int] = set()
+    left: set[int] = set()
+    passed: list[tuple[str, bool]] = []
+
+    def found() -> None:
+        nonlocal ways, capped
+        ways += 1
+        for m, fwd in passed:
+            (forward if fwd else backward).add(m)
+        if ways >= BYPASS_WAY_CAP:
+            capped = True
+
+    def rest_reaches(u: int) -> bool:
+        if u == d:
+            return True
+        seen = {u}
+        queue = deque([u])
+        while queue:
+            x = queue.popleft()
+            for w in piping[x]:
+                if w == d:
+                    return True
+                if w not in seen and w not in visited:
+                    seen.add(w)
+                    queue.append(w)
+        return False
+
+    def reaches_d(u: int) -> bool:
+        """d can still be reached from u without the way's vertices (a necessary condition)."""
+        seen = {u}
+        queue = deque([u])
+        while queue:
+            x = queue.popleft()
+            for w, _ in adj[x]:
+                if w == d:
+                    return True
+                if w not in seen and w not in visited:
+                    seen.add(w)
+                    queue.append(w)
+        return False
+
+    def dfs(u: int) -> None:
+        nonlocal steps, capped
+        for w, link in adj[u]:
+            if capped:
+                return
+            steps += 1
+            if steps > BYPASS_STEP_CAP:
+                capped = True
+                return
+            if w in visited:
+                continue
+            m = member_of.get(link)
+            if m is None:
+                # within u's part (never after the return to S's part: see below)
+                if w == d:
+                    found()
+                    continue
+                if not reaches_d(w):
+                    continue
+                visited.add(w)
+                dfs(w)
+                visited.discard(w)
+                continue
+            pu, pw = st.part[u], st.part[w]
+            if pu in left or pw in entered:
+                continue
+            passed.append((m, graph.pump_ends[m][0] == u))
+            visited.add(w)
+            if pw == p0:
+                # back in S's part: the way's rest stays there and passes no member
+                if rest_reaches(w):
+                    found()
+            else:
+                left.add(pu)
+                entered.add(pw)
+                if reaches_d(w):
+                    dfs(w)
+                left.discard(pu)
+                entered.discard(pw)
+            visited.discard(w)
+            passed.pop()
+
+    dfs(s)
+    return forward, backward, ways, capped
+
+
+def bypass_reading(
+    graph: Graph, view: View, members: Sequence[str], st: Structure | None = None
+) -> BypassReading | None:
+    """The members read along the bypass (``BypassReading``) when S's part is D's, else None.
+    The strict condition first: an excursion whose two ends both lie strictly inside a bead and
+    on the same side of every separator is undecided, and then nothing is read (final.md §1.7);
+    else the oracle's directions."""
+    st = st if st is not None else structure(graph, view, members)
+    p0 = st.part[view.s]
+    if st.part[view.d] != p0:
+        return None
+    seps = separators(_piping(graph, view, st, members), view.s, view.d)
+    for x, y, _ in excursions(graph, st, members, p0):
+        sides = inside_a_bead(x, seps)
+        if sides is not None and sides == inside_a_bead(y, seps):
+            return BypassReading(True, False, frozenset(), frozenset(), 0)
+    forward, backward, count, capped = bypass_ways(graph, view, st, members)
+    return BypassReading(False, capped, frozenset(forward), frozenset(backward), count)
+
+
+def oriented_here(graph: Graph, station: Station) -> bool:
+    """Whether this module's own reading tells the station's S from its D: some member faces only
+    one way through the parts, or, where S's part is D's, along the bypass (``BypassReading``);
+    a station it does not read is oriented by its duty's flow (the curve checks, t2)."""
+    view = view_of(graph, station)
+    if view is None:
+        return False
+    members = list(station.members)
+    st = structure(graph, view, members)
+    reading = bypass_reading(graph, view, members, st)
+    if reading is None:
+        return bool(only_against(st, view.s, view.d) or only_against(st, view.d, view.s))
+    return reading.read
+
+
+def bypass_outcome(
+    graph: Graph,
+    members: Sequence[str],
+    station: Station | None,
+    refusal: NotAStationError | None,
+    mine: Found | None,
+) -> tuple[str, int] | None:
+    """For the report, the station without the PRV/PSV rule (``station``, or ``refusal`` for a
+    reversal, read on the definition's station ``mine``) when its S's part is D's: how it reads
+    along the bypass ('read: accepted', 'read: MEMBERS_OPPOSED', 'read: MEMBER_REVERSED', 'not
+    read: undecided', 'not read: no member one way only', 'capped') and the ways enumerated;
+    None for any other group."""
+    if station is not None:
+        view = view_of(graph, station)
+    elif (
+        refusal is not None and mine is not None and any(i.code in REVERSAL for i in refusal.issues)
+    ):
+        a, b = sorted(mine.pair)
+        view = View(s=a, d=b, inside=mine.inside, links=mine.links)
+    else:
+        return None
+    if view is None:
+        return None
+    reading = bypass_reading(graph, view, members)
+    if reading is None:
+        return None
+    if reading.undecided:
+        return "not read: undecided", 0
+    if reading.capped:
+        return "capped", reading.ways
+    if not reading.read:
+        return "not read: no member one way only", reading.ways
+    if reading.to_d and reading.to_s:
+        tie = len(reading.to_d) == len(reading.to_s)
+        return f"read: {'MEMBERS_OPPOSED' if tie else 'MEMBER_REVERSED'}", reading.ways
+    return "read: accepted", reading.ways
+
+
 # --------------------------------------------------------------------------- station checks
 
 
@@ -957,9 +1300,41 @@ def station_problems(
     expected = arrangement(st, view.s, view.d)
     if api.arrangement != expected:
         problems.append(f"(s4) arrangement {api.arrangement}, the definition gives {expected}")
-    against = only_against(st, view.s, view.d)
-    if against:
-        problems.append(f"(s4) accepted, but {sorted(against)} face only D -> S")
+    bypass = st.part[view.s] == st.part[view.d]
+    if api.bypass != bypass:
+        problems.append(f"(s4) bypass {api.bypass}, but S's part is D's: {bypass}")
+    reading = bypass_reading(graph, view, members, st)
+    if reading is None:
+        against = only_against(st, view.s, view.d)
+        if against:
+            problems.append(f"(s4) accepted, but {sorted(against)} face only D -> S")
+        return problems
+    return problems + bypass_problems(reading, api.oriented)
+
+
+def bypass_problems(reading: BypassReading, oriented: bool) -> list[str]:
+    """(s4) for an accepted station whose S's part is D's, read from the API's S to its D: where
+    an excursion is undecided, the station is reported unoriented (its S then set by the duty's
+    flow or the finder's order: the curve checks); else no member faces only D -> S (S is the
+    pumps' suction side), and the station is reported oriented exactly when some member faces
+    only S -> D. A capped oracle checks nothing (counted by ``bypass_outcome``)."""
+    if reading.undecided:
+        if oriented:
+            return ["(s4) an excursion along the bypass is undecided, but the station is oriented"]
+        return []
+    if reading.capped:
+        return []
+    problems: list[str] = []
+    if reading.to_s:
+        problems.append(
+            f"(s4) accepted, but {sorted(reading.to_s)} face only D -> S along the bypass "
+            "(S is not the pumps' suction side)"
+        )
+    if oriented != reading.read:
+        problems.append(
+            f"(s4) oriented {oriented}, but along the bypass {sorted(reading.to_d)} face only "
+            f"S -> D and {sorted(reading.to_s)} only D -> S"
+        )
     return problems
 
 
@@ -1025,11 +1400,28 @@ def _reversal_reasons(
     a, b = sorted(mine.pair)
     view = View(s=a, d=b, inside=mine.inside, links=mine.links)
     st = structure(graph, view, members)
+    reading = bypass_reading(graph, view, members, st)
+    one_way: set[str] | frozenset[str]
+    other_way: set[str] | frozenset[str]
+    if reading is None:
+        # through the parts: facing a -> b only, and b -> a only
+        one_way, other_way = only_against(st, b, a), only_against(st, a, b)
+        faces = f"facing {sorted(facing(st, a, b))} one way, {sorted(facing(st, b, a))} the other"
+    else:
+        # along the bypass (S's part is D's): nothing where an excursion is undecided
+        one_way, other_way = reading.to_d, reading.to_s
+        faces = (
+            "an excursion along the bypass undecided: not read"
+            if reading.undecided
+            else f"along the bypass facing {sorted(reading.forward)} one way, "
+            f"{sorted(reading.backward)} the other"
+        )
     for issue in error.issues:
         if issue.code in REVERSAL:
+            if reading is not None and reading.capped:
+                continue  # the oracle stopped: not checked (counted by bypass_outcome)
             named = set(issue.component_ids)
-            holds = bool(only_against(st, a, b)) and bool(only_against(st, b, a))
-            one_way, other_way = only_against(st, b, a), only_against(st, a, b)
+            holds = bool(one_way) and bool(other_way)
             # a tie names every member facing a way; else the minority facing only D -> S
             tie = len(one_way) == len(other_way)
             shown = (
@@ -1039,8 +1431,7 @@ def _reversal_reasons(
             )
             if not named or not named <= set(members) or not holds or not shown:
                 problems.append(
-                    f"(s5) {issue.code} names {issue.component_ids}: not shown (facing "
-                    f"{sorted(facing(st, a, b))} one way, {sorted(facing(st, b, a))} the other)"
+                    f"(s5) {issue.code} names {issue.component_ids}: not shown ({faces})"
                 )
         elif issue.code != "PRESSURE_CONTROL_INSIDE":
             problems.append(f"(s5) unknown refusal {issue.code}")
@@ -1074,9 +1465,19 @@ def _other_reasons(
     other way, PRESSURE_CONTROL_INSIDE when an active PRV or PSV is inside; [] when the station
     would be accepted."""
     a, b = sorted(mine.pair)
-    st = structure(graph, View(s=a, d=b, inside=mine.inside, links=mine.links), members)
+    view = View(s=a, d=b, inside=mine.inside, links=mine.links)
+    st = structure(graph, view, members)
     out = []
-    one_way, other_way = only_against(st, b, a), only_against(st, a, b)
+    reading = bypass_reading(graph, view, members, st)
+    one_way: set[str] | frozenset[str]
+    other_way: set[str] | frozenset[str]
+    if reading is None:
+        one_way, other_way = only_against(st, b, a), only_against(st, a, b)
+    elif reading.capped:
+        one_way = other_way = frozenset()  # the oracle stopped: no reason read (counted)
+    else:
+        # along the bypass; none read where an excursion is undecided
+        one_way, other_way = reading.to_d, reading.to_s
     if one_way and other_way:
         out.append("MEMBERS_OPPOSED" if len(one_way) == len(other_way) else "MEMBER_REVERSED")
     if any(
@@ -1484,8 +1885,9 @@ def curve_problems(
     """(d)-(h) for one station's group curve against the case's solved state."""
     rec = CurveRecord()
     if curve.station != station:
-        # a station no member orients is oriented by its duty's flow
-        if station.oriented or curve.station != station.swapped():
+        # a station no member orients (through the parts or along a bypass: this module's own
+        # reading, and the API's) is oriented by its duty's flow
+        if station.oriented or curve.station != station.swapped() or oriented_here(graph, station):
             rec.problems.append("(s3) group_curve's station is not find_station's")
             return rec
         rec.counts["swapped"] += 1
@@ -1955,14 +2357,18 @@ def system_problems(
     label: str,
     case: Callable[[], SolvedState] | None = None,
     project: Project | None = None,
+    read: bool = False,
 ) -> CurveRecord:
     """(t1) for one response of curve 'system': ``station`` is find_station's; ``flow_min`` and
     ``flow_max`` the range expected (``exact``: given in the request, else recomputed and
     compared to ``EXACT_RTOL``); ``label`` names the check that asked for the curve; ``case``
     gives the case's own solve and ``project`` the project (read only to explain a disagreeing
-    system duty check)."""
+    system duty check); ``read``: this module's reading orients the station (``oriented_here``),
+    so its S is not set by the duty's flow."""
     rec = CurveRecord()
-    if curve.station != station and (station.oriented or curve.station != station.swapped()):
+    if curve.station != station and (
+        station.oriented or read or curve.station != station.swapped()
+    ):
         rec.problems.append(f"{label} the system curve's station is not find_station's")
         return rec
     if curve.points or curve.head_range is not None or curve.duty_check is not None:
@@ -2238,10 +2644,12 @@ def edited_members(project: Project, members: Sequence[str], change: str) -> Pro
 
 
 def invariance_problems(
-    base: GroupCurve, other: GroupCurve, change: str, num_points: int
+    base: GroupCurve, other: GroupCurve, change: str, num_points: int, read: bool = False
 ) -> CurveRecord:
     """(t2): ``other`` (the group with its members edited by ``change``, on the base's flows)
-    against ``base`` at every grid flow neither duty stands for: every field equal."""
+    against ``base`` at every grid flow neither duty stands for: every field equal. ``read``:
+    this module's reading orients the station (``oriented_here``), whose S then no edit of the
+    members moves."""
     rec = CurveRecord()
     label = f"(t2) {change}:"
     if base.duty is None or base.flow_range is None:
@@ -2250,6 +2658,9 @@ def invariance_problems(
         rec.counts["invariance_no_duty"] += 1
         return rec
     if (other.station.inlet, other.station.outlet) != (base.station.inlet, base.station.outlet):
+        if read:
+            rec.problems.append(f"{label} the station is read, but the edited case swaps S and D")
+            return rec
         rec.counts["invariance_swapped"] += 1
         return rec
     if other.flow_range != base.flow_range:
@@ -2436,6 +2847,9 @@ def system_checks(
         station, refusal = find_station(project, built, members, pressure_controls=False), None
     except NotAStationError as ex:
         station, refusal = None, ex
+    outcome = bypass_outcome(graph, members, station, refusal, mine)
+    if outcome is not None:
+        rec["bypass"], rec["bypass_ways"] = outcome
     if api is not None:
         if station != api:
             out.problems.append(
@@ -2486,6 +2900,7 @@ def system_checks(
     if sc.duty is not None:
         flow_max, rule = expected_flow_max(project, members, sc.duty.flow, group)
         out.counts[f"default_range: {rule}"] += 1
+    read = oriented_here(graph, station)
     out.merge(
         system_problems(
             sc,
@@ -2497,6 +2912,7 @@ def system_checks(
             label="(t1)",
             case=lambda: state,
             project=project,
+            read=read,
         )
     )
     if group is not None and (
@@ -2532,7 +2948,7 @@ def system_checks(
             out.problems.append(f"(t2) {change}: the edited group is refused: {ex}")
             continue
         rec.setdefault("t_invariance", []).append(time.perf_counter() - t)
-        out.merge(invariance_problems(sc, other, change, SYSTEM_POINTS))
+        out.merge(invariance_problems(sc, other, change, SYSTEM_POINTS, read))
     out.problems += _over_budget(rec, ["t_invariance"], "an invariance curve")
     return out
 
@@ -2798,9 +3214,12 @@ def check_group(
         rec["arrangement"] = api.arrangement
         view = view_of(graph, api)
         if view is not None:
-            forward = facing(structure(graph, view, members), view.s, view.d)
+            st = structure(graph, view, members)
+            reading = bypass_reading(graph, view, members, st)
+            forward = facing(st, view.s, view.d) if reading is None else reading.forward
             faces = "all" if forward >= set(members) else "some" if forward else "none"
-            rec["oriented"] = f"{api.oriented}, {faces} face S -> D"
+            where = "" if reading is None else " along a bypass"
+            rec["oriented"] = f"{api.oriented}, {faces} face S -> D{where}"
         if not skipped:
             if mine is None:
                 violations.append(
@@ -3081,6 +3500,12 @@ def system_lines(records: list[dict[str, Any]]) -> list[str]:
         f"{counts['system_curves']}, without {counts['system_no_duty']}; default flowMax by "
         f"{_tally(_prefixed(counts, 'default_range: '))}; the duty's flow outside the range "
         f"{counts['duty_outside_range']} ({_tally(_prefixed(counts, 'duty_outside_range: '))})",
+        "stations whose S's part is D's (a bypass inside; without the PRV/PSV rule), read along "
+        "the bypass by this module's oracle: "
+        + _tally(Counter(g["bypass"] for _, g in groups if "bypass" in g))
+        + f"; ways the oracle enumerated per station: largest "
+        f"{max((g['bypass_ways'] for _, g in groups if 'bypass' in g), default=0)} (cap "
+        f"{BYPASS_WAY_CAP})",
         "group system curve points by reason: " + _tally(_prefixed(counts, "point:")),
         f"system duty checks: agree {counts['system_agrees']}, on the vertical part (C2) "
         f"{counts['system_agrees_vertical']}; disagree, explained (listed with the notes): "

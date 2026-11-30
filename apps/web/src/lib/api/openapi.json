@@ -6393,7 +6393,7 @@
         "description": "The station at the case's own solve (exact identities of its reported values).",
         "properties": {
           "flow": {
-            "description": "Q_st, m³/s: the net flow from S into the station",
+            "description": "Q_st, m³/s: the net flow from S into the station; negative where the flow runs back from D through a bypass inside",
             "title": "Flow",
             "type": "number"
           },
@@ -6571,7 +6571,7 @@
           },
           "inlet": {
             "$ref": "#/components/schemas/StationPort",
-            "description": "S: where the station's flow enters it"
+            "description": "S: the side the station's pumps draw from (where their directions do not tell, the port the duty's flow enters)"
           },
           "interiorComponentIds": {
             "description": "Components with an element inside the station, in component order",
@@ -6599,7 +6599,7 @@
           },
           "outlet": {
             "$ref": "#/components/schemas/StationPort",
-            "description": "D: where it leaves"
+            "description": "D: the side they deliver to (likewise)"
           }
         },
         "required": [

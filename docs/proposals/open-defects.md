@@ -50,7 +50,7 @@ The three API items open since 1.6.1 (TSD §12 item 19; roadmap §2) still repro
 - F2: a new scenario that takes a deleted one's id comes in unticked under both charts' lists (`pumps-results-layout.md` §15 item 229). Prune the untick when the id is created, or reserve ids: the owner's choice.
 - F3: a base solve with the focus in Add cases sends it to the page, and the stop order and the methods come back closed (§15 item 133): the owner's choice between keeping them on screen busy and restoring them after.
 - F4's other half: the paired fields' "Converted from" note was still lost when the other end changed; kept since loose ends A3 (`loose-ends.md` §4 WEB-1).
-- The home page's How it works shots retaken (they show the navigator's old text; `landing-page.md` §7), when the owner says.
+- The home page's How it works shots retaken (they show the navigator's old text; `landing-page.md` §7), with the next visible UI change, so they are taken once (the owner's answer of 2026-11-28, `loose-ends.md` CS-7).
 - "What changed since the last solve" (`usability-entry.md` U5), the recommended next slice.
 
 ## 7. Review record

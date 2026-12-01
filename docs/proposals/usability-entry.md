@@ -82,7 +82,7 @@ Vitest: `units.test.ts` (every rule of §3, expected values the unit definitions
 - Gauge ⇄ absolute converted through the project's atmospheric pressure, shown, rather than refused.
 - The "Converted from" note on the paired fields drawn again when the other end changes (`{#key}` blocks): the allowable operating region's ends in the pump's manufacturer data and the design checks' minimum and maximum. The value is converted and shown there, but the note is not, and the focus drops to the page after Enter, as before this change (the `{#key}` blocks are older than it). *Since `open-defects.md` F4 (2026-11-25) the focus stays: the pump region's first entry, and clearing a draft's only end, drew the field typed in again (its key went between undefined and null), and the keys are `?? null`; the design checks' pairs never dropped it, as a test shows. The note's half stays open (`open-defects.md` §6).* *Done 2026-11-29 (`loose-ends.md` §4 WEB-1): the note stays, and Tab and Shift+Tab between the ends keep the focus, which went to the page in Chromium (WEB-1b).*
 - A column grouped with points ("1.000") reads as decimals (§6, Separators); refusing every value with three decimals would refuse ordinary data. *Since 2026-11-29 a flow or head column that may be grouped so warns (`loose-ends.md` §4 CS-14).*
-- The home page's How it works shots show the navigator's old text ("Next: Discharge isol…"); retaken by hand when next due (`landing-page.md` §7).
+- The home page's How it works shots show the navigator's old text ("Next: Discharge isol…"); retaken by hand with the next visible UI change, so they are taken once (`landing-page.md` §7; `loose-ends.md` CS-7).
 
 ## 10. As built
 

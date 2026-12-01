@@ -12,7 +12,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { Project, SolvedState } from '$lib/api/types';
+import type { Component, Project, SolvedState } from '$lib/api/types';
 import WorkspaceView from '$lib/components/workspace/Workspace.svelte';
 import { flag, pumpTransferSolved, response } from '$lib/testing/results';
 import { testWorkspace } from '$lib/testing/workspace';
@@ -202,5 +202,70 @@ describe('a solve whose energy balance overflowed, or whose Newton step lost a w
 		const item = results().getByText('Lost in rounding in the Newton step:').closest('li')!;
 		await fireEvent.click(within(item).getByRole('button', { name: 'Discharge isolation valve' }));
 		expect(ws.inspected).toEqual({ kind: 'component', id: 'V1' });
+	});
+});
+
+/** The singular-step message and details as the API gives them, naming `id` (test_singular_step.py). */
+function lostWeight(id: string): SolvedState {
+	const message =
+		'the linear system could not be solved (singular matrix): in Newton iteration 1, at the ' +
+		`starting flows, the weight 1/(dh/dQ) of '${id}' (a slope of 8.46e+17 s/m² at a flow of ` +
+		'0.00239 m³/s; loss coefficient K/(2 g A²) = 1.76758e+20 s²/m⁵) is lost in rounding: ' +
+		'added to the weights of the other links at its end beyond it, it leaves their sum ' +
+		'unchanged, so the network beyond it, which reaches a fixed or held head only through ' +
+		'it, has none in the Newton step';
+	return diverged(message, {
+		maxEnergyResidualAt: id,
+		singularStepAt: id,
+		singularStepFlow: 0.002393893602035422,
+		singularStepSlope: 8.462810398359405e17,
+		singularStepCoefficient: 1.7675828180425084e20
+	});
+}
+
+/** The pump transfer example with its valve V1 changed to `fields` (another valve kind). */
+function withValve(fields: Record<string, unknown>): Project {
+	const project = pumpTransferExample();
+	return {
+		...project,
+		components: project.components.map((c) =>
+			c.id === 'V1' ? ({ ...c, ...fields } as Component) : c
+		)
+	};
+}
+
+/** The hint under "Lost in rounding in the Newton step:", or null. */
+function closeHint(): HTMLElement | null {
+	const item = results().getByText('Lost in rounding in the Newton step:').closest('li')!;
+	return within(item).queryByText(/is meant to be closed/);
+}
+
+describe('a valve whose weight was lost in rounding: the hint to close it by its status', () => {
+	// A valve given a loss so large that rounding loses it, to close it, makes the network beyond
+	// it unsolvable; its closed status solves it exactly (proposal loose-ends.md SB-1, option 2).
+	it.each([
+		['an isolation valve', {}, 'Closed (isolated)'],
+		[
+			'a check valve',
+			{ valveType: 'check', status: 'active', crackingPressure: 0 },
+			'Locked closed'
+		],
+		['a PRV', { valveType: 'prv', status: 'active', setpoint: 200000 }, 'Failed closed']
+	])('names %s and its closed status', async (_kind, fields, label) => {
+		await solveWith(lostWeight('V1'), withValve(fields));
+		expect(closeHint()?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+			`If “Discharge isolation valve” is meant to be closed, set its status to “${label}” ` +
+				'rather than giving it a very small Cv or Kv: a closed valve is solved exactly, ' +
+				'where a loss this large is lost in rounding.'
+		);
+	});
+
+	it.each([
+		['a pipe connection', 'L2'],
+		['a pump', 'P1']
+	])('gives no hint for %s', async (_kind, id) => {
+		await solveWith(lostWeight(id));
+		expect(results().getByText('Lost in rounding in the Newton step:')).toBeInTheDocument();
+		expect(closeHint()).toBeNull();
 	});
 });

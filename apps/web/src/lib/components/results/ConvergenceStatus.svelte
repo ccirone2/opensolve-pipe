@@ -7,14 +7,15 @@
 	is not a finite number (the NOT_CONVERGED flag's nonFiniteLawAt, CLAUDE.md D7), or, with every
 	law finite, whose energy balance was not (nonFiniteBalanceAt); where a Newton step's matrix was
 	singular, the elements whose weight was lost in rounding (singularStepAt; method 1.6.2), each
-	under words of its own; then the other elements its message names (e.g. an assigned-flow node
+	under words of its own, with a hint under a valve listed there to close it by its status
+	(proposal loose-ends.md SB-1); then the other elements its message names (e.g. an assigned-flow node
 	that no reservoir or reference node reaches, and what closes it off, or the reservoir that fixes
 	the head an energy balance overflows from), components and pipe connections (by their piping,
 	"Tank → Pump"), each a link; where the largest continuity and energy errors are, and which
 	components kept switching state.
 -->
 <script lang="ts">
-	import type { SolveResponse } from '$lib/api/types';
+	import type { Component, SolveResponse } from '$lib/api/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { useWorkspace } from '$lib/state/workspace.svelte';
 	import {
@@ -25,7 +26,12 @@
 		singularStepIds
 	} from '$lib/utils/flag-text';
 	import { componentById, connectionById } from '$lib/utils/graph';
-	import { portLabel } from '$lib/utils/labels';
+	import {
+		CHECK_STATUS_LABELS,
+		CONTROL_STATUS_LABELS,
+		ISOLATION_STATUS_LABELS,
+		portLabel
+	} from '$lib/utils/labels';
 	import { connectionName, Formatter, type ElementRef } from '$lib/utils/results';
 
 	let { response }: { response: SolveResponse } = $props();
@@ -77,6 +83,31 @@
 	const balances = $derived(nonFiniteBalanceIds(notConverged));
 	/** Where the Newton step's matrix was singular: the elements whose weight was lost. */
 	const lostWeights = $derived(singularStepIds(notConverged));
+	/** The status that closes `valve`, as the Build panel names it. */
+	function closedStatus(valve: Extract<Component, { type: 'valve' }>): string {
+		switch (valve.valveType) {
+			case 'check':
+			case 'stop_check':
+				return CHECK_STATUS_LABELS.locked_closed;
+			case 'prv':
+			case 'psv':
+			case 'fcv':
+				return CONTROL_STATUS_LABELS.failed_closed;
+			default:
+				return ISOLATION_STATUS_LABELS.isolated;
+		}
+	}
+	/** The valves among them, each with its closed status: a valve given a loss so large that
+	 * rounding loses it, to close it, leaves the network beyond it without a head in the Newton
+	 * step, where its closed status solves it exactly (proposal loose-ends.md SB-1, option 2). */
+	const closableValves = $derived(
+		lostWeights.flatMap((elementId) => {
+			const component = componentById(ws.project, elementId);
+			return component?.type === 'valve'
+				? [{ id: elementId, name: component.name, status: closedStatus(component) }]
+				: [];
+		})
+	);
 	/** The elements listed under words of their own above the message's other names. */
 	const listed = $derived([...nonFinite, ...balances, ...lostWeights]);
 	/** The other components and pipe connections the message names, as links. */
@@ -174,6 +205,13 @@
 							<li>{@render link(locate(elementId) ?? { label: elementId, element: null })}</li>
 						{/each}
 					</ul>
+					{#each closableValves as valve (valve.id)}
+						<p class="pt-1">
+							If “{valve.name}” is meant to be closed, set its status to “{valve.status}” rather
+							than giving it a very small Cv or Kv: a closed valve is solved exactly, where a loss
+							this large is lost in rounding.
+						</p>
+					{/each}
 				</li>
 			{/if}
 			{#if named.length}

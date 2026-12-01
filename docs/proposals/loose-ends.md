@@ -1,6 +1,6 @@
 # Loose ends: an inventory (2026-11-28)
 
-**Status:** decided (owner, 2026-11-28): the owner's answers are in §9; A1 (§2) and A2 (§3) are built (`METHOD_VERSION` 1.6.3), A3 (§4, web only), and B1 (§5, OW-1 with CS-5; `METHOD_VERSION` 1.6.4, the as-built record after CS-5), the as-built records in each; §7's record corrections are done (docs only, the as-built record at §7's end). SB-1's convergence-card hint (option 2) is built too, on the owner's request (web only, the SB-1 bullet there). Open from the plan: CS-7's shots, to retake with the next visible UI change; B7, one walk-through of CS-15's Pumps-tab layout choices with the owner, not scheduled; and of §5 and §6, what is still open: a source for CS-4's wye, the owner's to supply (roadmap §1), Safari and iPhones once they can be tested (CS-11), and CS-13's look at the first docs-only pull request's checks.
+**Status:** decided (owner, 2026-11-28): the owner's answers are in §9; A1 (§2) and A2 (§3) are built (`METHOD_VERSION` 1.6.3), A3 (§4, web only), and B1 (§5, OW-1 with CS-5; `METHOD_VERSION` 1.6.4, the as-built record after CS-5), the as-built records in each; §7's record corrections are done (docs only, the as-built record at §7's end). SB-1's convergence-card hint (option 2) is built too, on the owner's request (web only, the SB-1 bullet there). Open from the plan: CS-7's shots, to retake with the next visible UI change; B7, one walk-through of CS-15's Pumps-tab layout choices with the owner, not scheduled; and of §5 and §6, what is still open: a source for CS-4's wye, the owner's to supply (roadmap §1), and Safari and iPhones once they can be tested (CS-11). CS-13 is answered: the shortcut skipped the browser suite on the first docs-only pull request (§6).
 
 The owner (2026-11-28): "Let's focus on loose ends before we start another major feature. Let's take a structured approach to the loose ends you described at the end of your turn. I didn't understand them because they were overly condensed."
 
@@ -599,6 +599,7 @@ What you would do (about a minute):
   - Look at the first docs-only pull request's checks (for example the one that records these loose ends) *Cost:* small. *Tier:* -. *Risk:* None.
 - **Recommendation.** Check it on the next docs-only pull request and note the result in history.md.
 - **Records:** docs/history.md, Session 18, gates by risk tier, CI paragraph; docs/workflow.md §4.2.
+- **Result (2026-12-01):** the first docs-only pull request, ccirone2/opensolve-pipe#296 (§7's record corrections), behaved as `workflow.md` §4.2 says. Its CI run 46552046974: *Changes* passed; the shard jobs were skipped (one check, listed under the matrix's unexpanded name, `End-to-end (Playwright, ${{ matrix.project }}, ${{ matrix.shard }}/6)`); *End-to-end (Playwright, desktop + mobile)* passed in 3 s; the API, Web and History line jobs ran and passed. The run took 10 min, the API job its critical path. Recorded in history.md, Session 19.
 
 ## 7. Leave as they are, with the records corrected
 

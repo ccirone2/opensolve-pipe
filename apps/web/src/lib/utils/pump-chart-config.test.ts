@@ -1714,20 +1714,31 @@ describe('the flow axis from zero flow (open-defects-2.md X)', () => {
 		expect(clipLeft(withMin)).toBe(0);
 	});
 
-	it('starts the group chart at 0 with the photo-like project’s shutoff point at −6.08·10⁻¹² L/s', () => {
+	it('starts the group chart at 0 with the photo-like project’s shutoff point at 0 or at −6.08·10⁻¹² L/s', () => {
 		const c = condenserCase('basin15');
 		const prefs = condenserCaseProject('basin15').settings.units;
 		const shutoff = c.groupCurve!.points.reduce((a, b) => ((b.flow ?? 1) < (a.flow ?? 1) ? b : a));
-		expect(shutoff.flow).toBe(-6.077682791319427e-15);
-		const data = groupChartData(condenserMembers('basin15'), prefs, c.groupCurve!, c.systemCurve!);
-		const config = pumpGroupConfig(data, { legendLabels, format });
-		expect(config.options!.scales!.x!.min).toBeUndefined();
-		const chart = laidOut(config, 390, 400);
-		try {
-			expect(chart.scales.x!.min).toBe(0);
-			expect(chart.scales.x!.ticks[0]!.value).toBe(0);
-		} finally {
-			chart.destroy();
+		// The API reads the station's flow as the solve reports it (1.6.5): exactly 0 at the
+		// shutoff rise, where 1.6.4 gave −6.077682791319427e-15 m³/s.
+		expect(shutoff.flow).toBe(0);
+		// Synthetic: that point at 1.6.4's round-off below zero flow, as a station's flow (a sum of
+		// reported flows) can still be.
+		const below = structuredClone(c.groupCurve!);
+		below.points[c.groupCurve!.points.indexOf(shutoff)]!.flow = -6.077682791319427e-15;
+		for (const groupCurve of [c.groupCurve!, below]) {
+			const data = groupChartData(condenserMembers('basin15'), prefs, groupCurve, c.systemCurve!);
+			// The synthetic curve draws a point below zero flow; the recorded one none.
+			const drawn = [...data.curve!.solid, ...data.curve!.beyond].flat().map((p) => p.x);
+			expect(Math.min(...drawn) < 0).toBe(groupCurve === below);
+			const config = pumpGroupConfig(data, { legendLabels, format });
+			expect(config.options!.scales!.x!.min).toBeUndefined();
+			const chart = laidOut(config, 390, 400);
+			try {
+				expect(chart.scales.x!.min).toBe(0);
+				expect(chart.scales.x!.ticks[0]!.value).toBe(0);
+			} finally {
+				chart.destroy();
+			}
 		}
 	});
 });

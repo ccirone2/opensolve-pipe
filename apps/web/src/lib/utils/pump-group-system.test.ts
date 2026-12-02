@@ -291,8 +291,13 @@ describe('Read along the curves', () => {
 			const l = (q: number) => `${f4(q * 1000)} L/s`;
 			const pa = p.members.find((x) => x.pumpId === 'PA')!;
 			const pb = p.members.find((x) => x.pumpId === 'PB')!;
+			// A member not running says its state; a running one at exactly zero flow says so too.
 			const state = (x: typeof pa) =>
-				x.status === 'running' ? '' : ` (${x.status === 'off' ? 'off' : 'no flow'})`;
+				x.status !== 'running'
+					? ` (${x.status === 'off' ? 'off' : 'no flow'})`
+					: x.flow === 0
+						? ' (running, no flow: at its shutoff head)'
+						: '';
 			expect(readout[i]!.text).toBe(
 				`At a rise of ${f4(p.head)} m: Pump PA ${l(pa.flow)}${state(pa)}, Pump PB ${l(pb.flow)}${state(pb)}, group ${l(p.flow!)}`
 			);
@@ -308,6 +313,11 @@ describe('Read along the curves', () => {
 		}
 		// PB stops on this curve: told as no flow, never as running at zero.
 		expect(readout.some((r) => r.text.includes('Pump PB 0 L/s (no flow)'))).toBe(true);
+		// PA runs at exactly zero flow at its shutoff head, 45 m, the curve's last rise, and the
+		// station passes exactly zero there: the API reads both as the solve reports them (1.6.5).
+		expect(readout.filter((r) => r.text.includes('(running, no flow')).map((r) => r.text)).toEqual([
+			'At a rise of 45 m: Pump PA 0 L/s (running, no flow: at its shutoff head), Pump PB 0 L/s (no flow), group 0 L/s'
+		]);
 	});
 
 	it('in the display units (US), and at a rise without a flow it says so', () => {

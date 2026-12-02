@@ -944,7 +944,7 @@ def test_with_every_member_off_the_range_comes_from_the_pumps_curves() -> None:
     assert at.flow == sc.duty.flow
     # the duty's flow 0.0 is the grid's first flow (flowMin 0), so it is marked there and adds no
     # point: the grid's five (on 1.6.4 the raw round-off added a sixth beside Q = 0)
-    assert [p.flow for p in sc.system_points][0] == 0.0
+    assert sc.system_points[0].flow == 0.0
     assert len(sc.system_points) == 5
 
 

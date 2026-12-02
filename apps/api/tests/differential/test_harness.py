@@ -1,13 +1,14 @@
 """Unit checks of the differential test's own pieces (TSD §10.4) for flow-controlled pumps,
 assigned-flow nodes and the corpus comparison: the rule checker written from proposal
-vfd-pump-modes.md §4.5 at its tolerance edges, the closed-form implied speed, the 'flow_control'
-generator profile, the EPANET substitutes, the control search's split of distinct valid states
-into multiple states and alternatives at rest, the networks without a steady state that
-assigned flows make (``checks.assigned_flow_expectations``), the 'assigned_flow' generator
-profile and its EPANET demands, ``compare --ignore``, ``--ignore-null`` and ``--ignore-empty``
-(with the orifice plate's proof command, proposal orifice-plate.md §3.9), and the check of
-pumps and valves without a result (``checks.missing_result_problems``: a result deleted from a
-solve where flow runs, in a floating section or from a dead-headed pump is reported, and the
+vfd-pump-modes.md §4.5 at its tolerance edges, the fixed-speed pump's rule with CLAUDE.md D9's pump
+held running up to its curve's highest point (none in the fuzz networks), the closed-form implied
+speed, the 'flow_control' generator profile, the EPANET substitutes, the control search's split of
+distinct valid states into multiple states and alternatives at rest, the networks without a steady
+state that assigned flows make (``checks.assigned_flow_expectations``), the 'assigned_flow'
+generator profile and its EPANET demands, ``compare --ignore``, ``--ignore-null`` and
+``--ignore-empty`` (with the orifice plate's proof command, proposal orifice-plate.md §3.9), and the
+check of pumps and valves without a result (``checks.missing_result_problems``: a result deleted
+from a solve where flow runs, in a floating section or from a dead-headed pump is reported, and the
 results the rule leaves out are not). Fast; no EPANET run (the WNTR model build is skipped where
 WNTR is not installed).
 """
@@ -148,6 +149,83 @@ def test_our_flow_at_the_setpoint_but_for_rounding_is_the_setpoint() -> None:
     assert ck.rule_flow_pump("min_speed", F_MIN, above, PUMP, CURVE, slack) == "active"
     assert ck.rule_flow_pump("max_speed", F_MAX, 0.99 * Q_SET, PUMP, CURVE, slack) == "max_speed"
     assert ck.rule_flow_pump("min_speed", F_MIN, 1.01 * Q_SET, PUMP, CURVE, slack) == "min_speed"
+
+
+RISING = pump_curve("PR", [(0.0, 30.0), (0.01, 31.0), (0.02, 28.0), (0.03, 20.0)])
+"""A test curve that rises above its shutoff head H₀(0) = 30 m to its highest point 31 m (random
+test inputs, the heads of loose ends C item 2's drooping curve), which EPANET 2.2 rejects (error
+227) and CLAUDE.md D9 (as of 1.6.5) may hold a fixed-speed pump running on."""
+
+
+@pytest.mark.parametrize("speed", [1.0, 0.8])
+def test_rule_pump_holds_a_fixed_speed_pump_up_to_its_curve_s_highest_point(speed: float) -> None:
+    """CLAUDE.md D9 as of 1.6.5: running, a fixed-speed pump on a curve that rises above its
+    shutoff head is tested against its curve's highest point s²H₀,max + Htol in place of
+    s²H₀(0) + Htol (``rule_pump``'s ``peak``); above that point, or at a reverse flow, it still
+    closes, and closed it re-opens only within its shutoff head, as before."""
+    shutoff = el.shutoff_head(RISING, speed)
+    assert shutoff == pytest.approx(speed * speed * 30.0, rel=1e-12)  # H₀(0) is a data point
+    peak = ck.curve_peak(RISING, speed)
+    assert peak == speed * speed * 31.0  # s² × the highest head of the curve's points
+    between, q = 0.5 * (shutoff + peak), 0.005
+    assert ck.rule_pump("running", between, q, shutoff) == "no_flow"  # EPANET 2.2's rule
+    assert ck.rule_pump("running", between, q, shutoff, peak) == "running"
+    assert ck.rule_pump("running", peak + HTOL, q, shutoff, peak) == "running"
+    assert ck.rule_pump("running", peak + 2 * HTOL, q, shutoff, peak) == "no_flow"
+    assert ck.rule_pump("running", between, -2 * QTOL, shutoff, peak) == "no_flow"
+    assert ck.rule_pump("no_flow", between, 0.0, shutoff, peak) == "no_flow"
+    assert ck.rule_pump("no_flow", shutoff, 0.0, shutoff, peak) == "running"
+    # a speed-controlled pump is never held: at a speed limit its rule is EPANET 2.2's
+    on_rising = pump("PU", 0.0, "PR", speed=speed).model_copy(
+        update={"control": PumpControl(mode="flow", setpoint=Q_SET, min_speed=0.5 * speed)}
+    )
+    assert ck.rule_flow_pump("max_speed", between, 0.5 * Q_SET, on_rising, RISING) == "no_flow"
+    # a curve highest at zero flow has no peak: the rule is EPANET 2.2's alone
+    assert ck.curve_peak(CURVE, speed) is None
+
+
+def test_the_fuzz_curves_hold_no_pump() -> None:
+    """Every curve the fuzz generator draws (collinear points falling from Q = 0, every profile)
+    is highest at zero flow, so ``rule_pump``'s exception never applies to a fuzz network."""
+    seeds = [
+        *((s, DEFAULT) for s in range(40)),
+        *((s, FLOW_CONTROL) for s in range(10_000, 10_040)),
+        *((s, ASSIGNED_FLOW) for s in range(20_000, 20_040)),
+    ]
+    for seed, profile in seeds:
+        project = generate(seed, profile)
+        curves = {c.id: c for c in project.pump_library}
+        for c in project.components:
+            if isinstance(c, Pump):
+                assert ck.curve_peak(curves[c.curve_id], c.speed) is None, (seed, c.id)
+
+
+def test_status_problems_accept_a_held_pump_and_list_it() -> None:
+    """unit_parallel_51221 (loose ends C, item 2): the solve holds PU1 running above its shutoff
+    head, within its curve's highest point (CLAUDE.md D9 as of 1.6.5). ``status_problems``
+    accepts it and lists it in ``held``; with its head raised above the highest point + Htol it
+    is a problem again."""
+    path = Path(__file__).parents[1] / "unit" / "data" / "held_pumps" / "parallel_51221.json"
+    project = Project.model_validate(json.loads(path.read_text())["project"])
+    result = solve_project(project)
+    assert result.converged
+    flows, egl, states = ck.ours_solution(project, result)
+    held: list[str] = []
+    assert ck.status_problems(project, flows, egl, states, held=held) == []
+    assert len(held) == 1
+    assert held[0].startswith("PU1 (running at a head")
+    pu1 = next(c for c in project.components if isinstance(c, Pump) and c.id == "PU1")
+    curve = next(cv for cv in project.pump_library if cv.id == pu1.curve_id)
+    shutoff = el.shutoff_head(curve, pu1.speed)
+    peak = ck.curve_peak(curve, pu1.speed)
+    assert peak is not None
+    gain = egl["PU1:discharge"] - egl["PU1:suction"]
+    q = nc.port_inflow(project, "PU1:suction", flows)
+    assert shutoff + HTOL < gain <= peak + HTOL
+    assert ck.rule_pump("running", gain, q, shutoff) == "no_flow"  # without D9's exception
+    raised = dict(egl)
+    raised["PU1:discharge"] = egl["PU1:suction"] + peak + 2 * HTOL
+    assert ck.status_problems(project, flows, raised, states) == ["PU1 (running)"]
 
 
 @pytest.mark.parametrize("gain", [F_MIN + 0.1, 0.5 * (F_MIN + F_MAX), F_MAX - 0.1])

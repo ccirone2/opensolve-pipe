@@ -128,3 +128,30 @@ def test_a_station_whose_members_all_read_zero_has_a_flow_of_exactly_zero(model:
     assert gc.duty is not None
     total = math.fsum(m.flow for m in gc.duty.members if m.status == "running")
     assert gc.duty.flow == pytest.approx(total, rel=1e-9, abs=1e-12)
+
+
+@pytest.mark.parametrize("stopped", [[], ["P4"], ["P3"], ["P1"]])
+def test_a_lineup_whose_running_members_all_read_zero_has_a_flow_of_exactly_zero(
+    stopped: list[str],
+) -> None:
+    """Four pumps on a Crane-tee ladder (``lineups``, D24), each lineup's group curve: at the
+    shutoff rise every running member reads exactly 0.0, and the station's flow then reads 0.0 too.
+    The members' round-off adds up in the header that leads from S, where one link can carry more
+    than the reporting floor (10⁻¹⁴ m³/s; on the first 1.6.5 build, −1.15·10⁻¹⁴ m³/s with P4 off
+    and 1.01·10⁻¹⁴ with P3 off), so the station's flow is taken as zero within the solver's
+    continuity tolerance summed over the station's nodes, the resolution to which the solve
+    determines the net flow from S (``pump_groups.point_station_flow``)."""
+    data = pgi.lineups_project()
+    for comp in data["components"]:
+        if comp["id"] in stopped:
+            comp["status"] = "off"
+    members = ["P1", "P2", "P3", "P4"]
+    gc = group_curve(Project.model_validate(data), members)
+    assert gc.converged, gc.message
+    all_zero = [
+        p
+        for p in gc.points
+        if p.converged and all(m.flow == 0.0 for m in p.members if m.status == "running")
+    ]
+    assert all_zero  # the grid's top reaches the shutoff head (D21 §(h)): the premise
+    assert [(p.head, p.flow) for p in all_zero if p.flow != 0.0] == []

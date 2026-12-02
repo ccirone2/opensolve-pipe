@@ -10,7 +10,10 @@ every coefficient is a cited library call or a definition written out below.
   (the PumpCurve model: "Curves are fitted with a monotone piecewise cubic"). A flow-controlled
   pump (CLAUDE.md D11) follows this law at its solved or limit speed; its state rules are
   written out in ``controlled_pump_state_problem`` from proposal vfd-pump-modes.md §4.5, with
-  rule A2 on the stable bracket's lowest head F(s_lo, Q_set) (§4.3, ``stable_min_speed``).
+  rule A2 on the stable bracket's lowest head F(s_lo, Q_set) (§4.3, ``stable_min_speed``). A
+  fixed-speed pump's status rule is EPANET 2.2's pumpstatus on the EGL with METHOD_VERSION
+  1.6.5's hold of a pump that has no state consistent with it (CLAUDE.md D9;
+  ``pump_state_problem``, ``held_running_problem``).
 - Valve K (design §2.3) at the inner diameter of the pipe on the valve's inlet port: the Crane
   TP-410 full-bore K from ``fluids.fittings`` when no resistance is given (control valves: ideal,
   K = 0); a K as entered; Cv and Kv from their definitions (below), not from fluids' converters.
@@ -120,6 +123,19 @@ def pump_head(curve: PumpCurve, speed: float, q: float) -> float:
 def shutoff_head(curve: PumpCurve, speed: float) -> float:
     """s² H₀(0): the largest EGL rise the pump holds against (design §5.1)."""
     return pump_head(curve, speed, 0.0)
+
+
+def highest_head(curve: PumpCurve, speed: float) -> float:
+    """s² H₀,max: the curve's highest head at speed s, m, over its flows from 0 to s × its last
+    point (CLAUDE.md D9 as decided for METHOD_VERSION 1.6.5: a held pump's head stays within it).
+    SciPy's PCHIP is monotone between consecutive data points (Fritsch and Carlson 1980: its slope
+    is 0 at an interior point where the secants change sign or one is zero), and below a first
+    point at Q > 0 the law is the straight start tangent, monotone too, so the highest value is
+    at a data point or at Q = 0: s² max(H₀(0), max hᵢ) (the self-checks sample the law). Beyond
+    the last point the straight end tangent is an extrapolation (PUMP_OUTSIDE_CURVE) and is not
+    taken, as for CS-2's peak (TSD §12, Open item 3)."""
+    fit = head_fit(curve)
+    return speed * speed * max(fit.value(0.0), *(p.head for p in curve.points))
 
 
 def pump_in_curve_range(curve: PumpCurve, speed: float, q: float) -> bool:
@@ -845,6 +861,75 @@ def setpoint_head(z: float, p_set: float, rho: float, q: float, d: float) -> flo
     return z + p_set / (rho * G) + v * v / (2.0 * G)
 
 
+@dataclass(frozen=True)
+class ClosedAlternative:
+    """What the reference establishes, on its own laws, about a running fixed-speed pump's
+    closed state: the pump closed and every other element in its reported status, solved
+    (CLAUDE.md D9 as decided for METHOD_VERSION 1.6.5: the state a held pump is tested against;
+    ``network_check.closed_alternative`` solves it, a derivation may write it out)."""
+
+    lift: float
+    """EGL(discharge) − EGL(suction) there at zero flow, m; NaN where a side has no head."""
+    changes: tuple[str, ...] = ()
+    """The other elements whose own status rule clearly selects another status there."""
+
+
+def in_held_band(curve: PumpCurve, speed: float, q: float, lift: float, margin: float) -> bool:
+    """Whether a running fixed-speed pump lies where 1.6.5 may hold it (CLAUDE.md D9), each
+    inequality cleared by ``margin`` (m; −HTOL: the rule exactly): forward flow Q > 0, a lift
+    EPANET 2.2's pumpstatus closes, lift − s²H₀(0) ≥ margin (at −HTOL, with the running test
+    failed, lift > s²H₀(0) + Htol), and a lift within the curve's highest point,
+    s²H₀,max − lift ≥ margin (``highest_head``)."""
+    return (
+        q > 0.0
+        and lift - shutoff_head(curve, speed) >= margin
+        and highest_head(curve, speed) - lift >= margin
+    )
+
+
+def closed_state_changes(
+    curve: PumpCurve, speed: float, closed: ClosedAlternative, margin: float
+) -> bool:
+    """Whether a pump's closed state is shown not to hold: a status rule there clearly selects
+    another status, against a tolerance |margin| in the closed state's favour. Its own rule
+    re-opens it, s²H₀(0) − lift > |margin| (the 'no_flow' test of ``pump_state_problem`` fails
+    at margin −|margin|; a NaN lift shows nothing), or another element's rule changes its
+    status (``closed.changes``, found at margin −|margin|). At margin −HTOL a closed lift
+    within Htol of s²H₀(0) shows nothing: the 'no_flow' test accepts it."""
+    reopens = shutoff_head(curve, speed) - closed.lift > abs(margin)
+    return reopens or bool(closed.changes)
+
+
+def held_running_problem(
+    curve: PumpCurve,
+    speed: float,
+    q: float,
+    lift: float,
+    margin: float,
+    closed: ClosedAlternative | None,
+) -> str | None:
+    """None when a running fixed-speed pump that EPANET 2.2's pumpstatus would close (lift
+    above s²H₀(0) − margin) is one 1.6.5 holds running (CLAUDE.md D9): ``in_held_band`` (Q > 0,
+    lift − s²H₀(0) ≥ margin, s²H₀,max − lift ≥ margin), and its closed state, solved with every
+    other element in its status, is shown not to hold (``closed_state_changes``): then the pump
+    has no state consistent with the rule, since open it closes and closed some rule moves.
+    Without ``closed`` nothing is shown, and the pump is not clearly running, as before 1.6.5."""
+    shutoff, top = shutoff_head(curve, speed), highest_head(curve, speed)
+    if not in_held_band(curve, speed, q, lift, margin):
+        return "is not clearly running"
+    if closed is None:
+        return (
+            f"is not clearly running (lift {lift} m above s²H₀(0) {shutoff} m, within "
+            f"s²H₀,max {top} m: its closed state is not given)"
+        )
+    if not closed_state_changes(curve, speed, closed, margin):
+        return (
+            f"is not clearly running (lift {lift} m above s²H₀(0) {shutoff} m, within "
+            f"s²H₀,max {top} m: closed, lift {closed.lift} m, no status rule moves)"
+        )
+    return None
+
+
 def pump_state_problem(
     status: Literal["on", "off"],
     curve: PumpCurve,
@@ -853,10 +938,19 @@ def pump_state_problem(
     q: float,
     lift: float,
     margin: float,
+    closed: ClosedAlternative | None = None,
 ) -> str | None:
     """None when ``state`` ('running', 'no_flow', 'off') is the pump status design §5.1 selects
     at flow q and EGL rise lift = EGL(discharge) − EGL(suction), inequalities cleared by
-    ``margin`` (m); otherwise what is wrong."""
+    ``margin`` (m; −HTOL reproduces the rules exactly); otherwise what is wrong.
+
+    EPANET 2.2 pumpstatus on the EGL (TSD §5.4), S = s²H₀(0): running needs Q > 0 and
+    S − lift ≥ margin; no_flow needs Q = 0 and lift − S ≥ margin. A fixed-speed pump with no
+    state consistent with it is held running from METHOD_VERSION 1.6.5 (CLAUDE.md D9): a
+    running pump that fails the running test is accepted only by ``held_running_problem``,
+    which needs its head within s²H₀,max and ``closed``, the reference's own closed state, to
+    show the closed state does not hold. Speed-controlled pumps are never held
+    (``controlled_pump_state_problem`` is unchanged)."""
     if status == "off":
         return None if state == "off" and q == 0.0 else "a pump that is off is closed"
     shutoff = shutoff_head(curve, speed)
@@ -867,7 +961,9 @@ def pump_state_problem(
         dead_end = abs(lift - shutoff) <= 1.0e-9 * max(1.0, shutoff)
         return None if dead_end else "is not clearly running"
     if state == "running":
-        return None if q > 0.0 and shutoff - lift >= margin else "is not clearly running"
+        if q > 0.0 and shutoff - lift >= margin:
+            return None
+        return held_running_problem(curve, speed, q, lift, margin, closed)
     if state == "no_flow":
         return None if q == 0.0 and lift - shutoff >= margin else "is not clearly at no flow"
     return f"a pump that is on cannot be {state}"

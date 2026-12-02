@@ -66,8 +66,10 @@ there is solved again from the initial state). The duty check compares that firs
 the duty (D13: another steady state at the same rise is possible). A member's flow and the
 station's flow, at a point and at the duty, are read from the solve's flows as reported
 (``results.reported_flows``: round-off flows and dead-end trees exactly zero, as /solve reports
-them; 1.6.5), so a member on behind a closed valve reads 0.0 at every rise, is beyond its data
-only where its reported flow is, and a station whose members all read 0.0 has a flow of 0.0.
+them; 1.6.5), so a member on behind a closed valve reads 0.0 at every rise and is beyond its data
+only where its reported flow is; at a point, a station's flow within the solver's continuity
+tolerance summed over its nodes is 0.0 (``point_station_flow``), so a station whose members all
+read 0.0 has a flow of 0.0.
 
 **Group system curve** (slice 4b). The rest of the network with the station's flow Q forced from
 S to D: a copy of the network in which every link inside the station is held closed and one
@@ -1426,6 +1428,26 @@ def station_flow(built: BuiltNetwork, station: Station, flows: FloatArray) -> fl
     return math.fsum(terms)
 
 
+def point_station_flow(
+    built: BuiltNetwork, station: Station, outer: OuterLoopResult, flows: FloatArray
+) -> float:
+    """Q_st at a point of the group curve (the station solved alone at a rise), m³/s: the net
+    flow from S into the station read from ``flows``, the solve's flows as reported
+    (``results.reported_flows``), and exactly zero where it lies within the solver's continuity
+    tolerance (``zero_flow_tolerance``) summed over the station's nodes. The solve determines each
+    node's net flow only to that tolerance, so the net flow from S is resolved only to their sum:
+    where every member reads 0.0, their round-off can add up in a header from S past the
+    reporting floor of one link (a lineup at its shutoff rise: −1.15·10⁻¹⁴ m³/s), and is still
+    round-off (1.6.5; CLAUDE.md D21)."""
+    q = station_flow(built, station, flows)
+    nodes = {
+        end
+        for link in station.interior_links
+        for end in (built.network.links[link].start, built.network.links[link].end)
+    }
+    return 0.0 if abs(q) <= len(nodes) * zero_flow_tolerance(outer.gga.flows) else q
+
+
 def zero_flow_tolerance(flows: FloatArray) -> float:
     """m³/s: the solver's continuity tolerance at a solve's flows, CONTINUITY_RTOL × the largest
     |flow| + CONTINUITY_ATOL (gga.py). The solve resolves a node's net flow only to it, so a
@@ -1534,7 +1556,7 @@ def _solve_point(
     return _Point(
         rise,
         outer,
-        flow=station_flow(built, station, flows),
+        flow=point_station_flow(built, station, outer, flows),
         members=[_member_point(built, m, outer, flows) for m in station.members],
     )
 

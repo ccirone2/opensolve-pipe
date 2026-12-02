@@ -413,21 +413,7 @@ def test_method_1_6_4_says_what_reading_the_pumps_along_a_bypass_changes() -> No
     changes the reported duty and group curves of such stations (their frame) and refuses some,
     so it is method 1.6.4, after 1.6.3, with one entry saying what changes, what is refused, the
     known limit and what is unchanged."""
-    assert METHOD_VERSION == "1.6.4"
-    assert [e["version"] for e in METHOD_CHANGELOG] == [
-        "1.0.0",
-        "1.1.0",
-        "1.2.0",
-        "1.3.0",
-        "1.4.0",
-        "1.5.0",
-        "1.6.0",
-        "1.6.1",
-        "1.6.2",
-        "1.6.3",
-        "1.6.4",
-    ]
-    entry = METHOD_CHANGELOG[-1]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.4"]
     assert entry["date"] == "2026-11-30"
     frame, refused, limit, unchanged = entry["changes"]
     assert frame.startswith("A pump group whose station holds a bypass (a way between its inlet")
@@ -445,3 +431,100 @@ def test_method_1_6_4_says_what_reading_the_pumps_along_a_bypass_changes() -> No
         "every other pump group's /pump-group-curve answer, both curves, apart from the method "
         "version (every corpus group and every pump alone, against 1.6.3)."
     )
+
+
+def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
+    """GOALS §4.3 (docs/roadmap.md §2, loose ends C; docs/proposals/pump-lineups.md §12.2, E1): an
+    element left closed beyond a Crane tee's leg held at zero flow now opens where its rule opens
+    it (item 1), a fixed-speed pump whose status rule has no state it can keep runs where 1.6.4
+    ended not converged (item 2), and a pump group's curve and duty read the solve's flows as
+    /solve reports them (item 3). Each changes solved values, so it is method 1.6.5, after 1.6.4,
+    with one entry holding an item for each, its known limits and what it did before, and one
+    saying what is unchanged. The 1.6.4 entry keeps its words."""
+    assert METHOD_VERSION == "1.6.5"
+    assert [e["version"] for e in METHOD_CHANGELOG] == [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0",
+        "1.4.0",
+        "1.5.0",
+        "1.6.0",
+        "1.6.1",
+        "1.6.2",
+        "1.6.3",
+        "1.6.4",
+        "1.6.5",
+    ]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-12-02"
+    held_leg, held_pump, group_flows, unchanged = entry["changes"]
+    # Item 1: the held leg's zero-flow band in the closed-off re-test, and the runaway release.
+    assert held_leg.startswith(
+        "A pump, pressure reducing or flow control valve, check valve or relief valve that closed "
+        "beyond a Crane tee's leg held at zero flow"
+    )
+    assert "between its two flow patterns' zero-flow limits" in held_leg
+    assert "the leg is then released by its own test" in held_leg
+    assert "On 1.6.4 the leg's release test read the section's missing head as a dead end" in (
+        held_leg
+    )  # what it did before
+    assert "reported closed off with that section (ISOLATED_SECTION) or closed" in held_leg
+    assert "ran at 0.01 m³/s with the PRV closed off, and now runs at 0.0328 m³/s" in held_leg
+    assert "(down with a net demand, up with a net supply)" in held_leg
+    assert "saying that no steady state carries the assigned flows, where one exists" in held_leg
+    # its known limits, described by what happens
+    assert "one stops at the limit on outer iterations although a steady state exists" in held_leg
+    assert "two flow control valves in series at equal setpoints" in held_leg
+    assert "is now reported as over-controlled, its pressure undetermined, which is right" in (
+        held_leg
+    )
+    assert held_leg.count("(a known limit)") == 2
+    # Item 2: the pump held running between its shutoff head and its curve's highest point.
+    assert held_pump.startswith(
+        "A fixed-speed pump on a curve that rises above its shutoff head, whose status rule has "
+        "no state it can keep"
+    )
+    assert "its head stays within its curve's highest point at its speed, s²H₀,max + Htol" in (
+        held_pump
+    )
+    assert "its reverse-flow test is kept" in held_pump
+    assert "saying that statuses oscillate between states already solved" in held_pump
+    assert "now runs at 0.01388 m³/s and 30.40 m" in held_pump
+    assert "is solved once closed, every other element in its final status" in held_pump
+    assert "where no status rule changes any status there, that closed state holds" in held_pump
+    assert "A speed-controlled pump is never held" in held_pump
+    assert "so such a solve still ends not converged (statuses oscillate)" in held_pump
+    assert "is still reported at no flow, even where a running point exists" in held_pump
+    assert "EGL_d − EGL_s ≤ s²H₀,max + Htol at s·Q₀,peak" in held_pump
+    assert "only where a pump is held; no flag is added" in held_pump
+    assert "the solve reports the operating point at the lower flow" in held_pump
+    assert held_pump.endswith("nothing in the method chooses it deliberately (a known limit).")
+    # Item 3 (G): the group curve's and the duty's flows as /solve reports them.
+    assert group_flows.startswith(
+        "A pump group's curve, at every point and at the duty, now reads each pump's flow and "
+        "the station's flow from the solve's flows as /solve reports them"
+    )
+    assert "A pump that runs behind a closed valve reads 0 at every rise" in group_flows
+    assert "a station whose pumps all read 0 has a flow of exactly 0" in group_flows
+    assert "on 1.6.4 they carried the solver's round-off" in group_flows  # what it did before
+    assert "A duty whose flow was round-off" in group_flows
+    assert "(every pump off, or every pump at its shutoff head) now has a flow of exactly 0" in (
+        group_flows
+    )
+    assert "where 1.6.4 had 6" in group_flows
+    # the point's station flow within the continuity tolerance summed over the station's nodes
+    assert "within the solver's continuity tolerance summed over the station's nodes" in (
+        group_flows
+    )
+    # a round-off duty's group system duty check is now made at zero flow, its verdict unchanged
+    assert "its duty check is made at zero flow, in the words its point at zero flow" in (
+        group_flows
+    )
+    assert "said that the forced flow passes nowhere or that no steady state carries it" in (
+        group_flows
+    )
+    assert group_flows.endswith("no verdict changes (corpus comparison).")
+    assert unchanged.startswith("Every other result is unchanged: where none of these applies")
+    assert "trace and methods text of a solve" in unchanged
+    assert unchanged.endswith("are as before (corpus comparison).")

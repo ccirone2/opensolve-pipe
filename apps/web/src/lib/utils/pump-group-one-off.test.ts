@@ -1898,8 +1898,9 @@ describe('the station inside, and the other cases’ own group curves (D24 slice
 			['S4', 'no_flow', null]
 		]);
 		expect(states[3]!.curveWords).toBe('not drawn: no flow at any rise');
-		// Synthetic: S1's flows all positive round-off (the base's own shutoff point carries
-		// +5.99e-15 m³/s), then all at the floor itself: no flow above DUTY_CHECK_FLOOR, not drawn.
+		// Synthetic: S1's flows all positive round-off (1.6.4 gave the base's own shutoff point
+		// +5.99e-15 m³/s; 1.6.5 reads the station's flow as the solve reports it, exactly 0 there),
+		// then all at the floor itself: no flow above DUTY_CHECK_FLOOR, not drawn.
 		// One point a little above the floor: drawn.
 		const flowsOf = (q: (i: number) => number | null) =>
 			otherGroupCases(
@@ -1913,7 +1914,7 @@ describe('the station inside, and the other cases’ own group curves (D24 slice
 				})
 			)[0]!;
 		const baseFlows = body(lineupAnswers('').groupCurve).points.map((p) => p.flow);
-		expect(baseFlows.some((q) => q !== null && q > 0 && q < 1e-14)).toBe(true);
+		expect(baseFlows.filter((q) => q !== null && Math.abs(q) < 1e-9)).toEqual([0]);
 		for (const q of [5e-15, DUTY_CHECK_FLOOR]) {
 			const roundOff = flowsOf(() => q);
 			expect([q, roundOff.key, roundOff.curveState, roundOff.curve]).toEqual([

@@ -1054,7 +1054,12 @@ describe('a member running at exactly zero flow at a point of its group curve (r
 		const held = named('dead-headed');
 		const words = groupReadout(responseOf(held), (id) => id, prefsOf(held)).map((r) => r.text);
 		expect(words.some((t) => t.includes('PB 0 L/s (no flow)'))).toBe(true);
-		expect(words.some((t) => t.includes('running, no flow'))).toBe(false);
+		expect(words.some((t) => t.includes('PB 0 L/s (running'))).toBe(false);
+		// Its PA runs at exactly zero flow at its shutoff head, 45 m, the curve's last rise (the API
+		// reads it as the solve reports it, 1.6.5), and says so there alone.
+		expect(words.filter((t) => t.includes('running, no flow'))).toEqual([
+			'At a rise of 45 m: PA 0 L/s (running, no flow: at its shutoff head), PB 0 L/s (no flow), group 0 L/s'
+		]);
 	});
 });
 
@@ -1064,17 +1069,17 @@ describe('the methods heading and lines (the card and the export, slice 4c)', ()
 		expect(groupMethodsHeading(r)).toBe(
 			`${r.methods.title} (calculation methods ${r.methodVersion})`
 		);
-		expect(groupMethodsHeading(r)).toBe('Pump group (calculation methods 1.6.4)');
+		expect(groupMethodsHeading(r)).toBe('Pump group (calculation methods 1.6.5)');
 		expect(r.methods.references.length).toBeGreaterThan(0);
 		expect(groupMethodsLines(r)).toEqual([
-			'Pump group (calculation methods 1.6.4)',
+			'Pump group (calculation methods 1.6.5)',
 			...r.methods.items.map((item) => `- ${item}`),
 			'References:',
 			...r.methods.references.map((ref) => `- ${ref}`)
 		]);
 		const bare = { ...r, methods: { ...r.methods, references: [] } };
 		expect(groupMethodsLines(bare)).toEqual([
-			'Pump group (calculation methods 1.6.4)',
+			'Pump group (calculation methods 1.6.5)',
 			...r.methods.items.map((item) => `- ${item}`)
 		]);
 	});

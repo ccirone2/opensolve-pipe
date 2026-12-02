@@ -99,7 +99,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 
@@ -1883,6 +1883,20 @@ class HeldPump:
     that closed state: no closed state is shown to hold (``closed_head`` is None)."""
 
 
+class ClosedTrial(NamedTuple):
+    """The closed-state check of a held pump (``_closed_state_holds``)."""
+
+    holds: bool
+    held: HeldPump
+    """The record the trace reports."""
+    solve: GgaResult
+    """The trial's last solve."""
+    settled: dict[str, BranchTracker]
+    """Copies of the branch trackers, their losses settled for the closed state."""
+    iterations: int
+    """Newton iterations over every solve of the trial."""
+
+
 @dataclass
 class OuterLoopResult:
     gga: GgaResult
@@ -2161,10 +2175,10 @@ def run_outer_loop(
                 report = _disconnected_report(built, result, controls, states)
                 return finish(outer, False, note + report, named)
             held: dict[str, HeldPump] = {}
-            closing: tuple[str, GgaResult, dict[str, BranchTracker]] | None = None
+            closing: tuple[str, ClosedTrial] | None = None
             tests = pump_tests.get(history[-1], {})
             for pid in _running_above(built, controls, held_pumps, tests):
-                holds, held[pid], trial, settled = _closed_state_holds(
+                trial = _closed_state_holds(
                     built,
                     controls,
                     branches,
@@ -2176,22 +2190,23 @@ def run_outer_loop(
                     tolerance=tolerance,
                     max_iterations=max_iterations,
                 )
+                held[pid] = trial.held
                 inner += trial.iterations
-                if holds:
-                    closing = pid, trial, settled
+                if trial.holds:
+                    closing = pid, trial
                     break
             if closing is not None:
                 # Its closed state holds with every other element's status as solved: EPANET
                 # 2.2's rule has a state there, which it keeps (the owner's CS-2 choice, CLAUDE.md
                 # D9). The loop goes on from that state, its branch losses as settled there.
-                pid, trial, settled = closing
+                pid, trial = closing
                 held_pumps.discard(pid)
                 released_pumps.add(pid)
                 controls[pid].status = Status.CLOSED
-                branches.update(settled)
+                branches.update(trial.settled)
                 history = [_vector(controls, branches)]
                 states = link_states(built, controls, branches, forced, links_forced)
-                flows = np.asarray(trial.flows, dtype=np.float64)
+                flows = np.asarray(trial.solve.flows, dtype=np.float64)
                 continue
             _fill_held_pairs(built, branches, result)
             message = f"converged: {inner} Newton iterations in {outer} outer iteration(s)"
@@ -2281,7 +2296,7 @@ def run_outer_loop(
                 states = link_states(built, controls, branches, forced, links_forced)
                 flows = np.asarray(result.flows, dtype=np.float64)
                 continue
-            if single and _backtrack(controls, splits, [*history, *tried, vector]):
+            if single and _backtrack(controls, splits, [*history, *tried, vector], held_pumps):
                 # Single-change mode came back to a state: take a change not taken before.
                 history.append(_vector(controls, branches))
                 states = link_states(built, controls, branches, forced, links_forced)
@@ -2476,7 +2491,7 @@ def _closed_state_holds(
     *,
     tolerance: float,
     max_iterations: int,
-) -> tuple[bool, HeldPump, GgaResult, dict[str, BranchTracker]]:
+) -> ClosedTrial:
     """Whether a pump held running above its shutoff head (``_no_fixed_point``) could stay
     closed instead, with every other element in its final status: the network solved with it
     closed, from ``flows``, the crane-model branches' losses updated for that state and the
@@ -2493,7 +2508,7 @@ def _closed_state_holds(
     held state, which does, is kept; where a solve fails, or the branches' losses still change
     after MAX_OUTER_ITERATIONS solves, closed is not shown to hold either.
 
-    Returns (holds, the record the trace reports, the last solve, the settled trackers). The
+    Returns the outcome (``ClosedTrial``), with the Newton iterations of all its solves. The
     trial updates only copies of the trackers, but the branch laws it solves with are the
     network's own: where closed holds they are the settled trackers' on return, which the caller
     takes; otherwise, and if the trial raises (a request's deadline), the given trackers' laws
@@ -2502,6 +2517,7 @@ def _closed_state_holds(
     trial[pump_id].status = Status.CLOSED
     settled = {bid: replace(t, history=list(t.history)) for bid, t in branches.items()}
     holds = False
+    iterations = 0
     try:
         start: FloatArray | None = flows
         for solves in range(1, MAX_OUTER_ITERATIONS + 1):
@@ -2514,8 +2530,9 @@ def _closed_state_holds(
                 max_iterations=max_iterations,
                 initial_flows=start,
             )
+            iterations += result.iterations
             if not result.converged:
-                return False, HeldPump(None, False), result, settled
+                return ClosedTrial(False, HeldPump(None, False), result, settled, iterations)
             q_scale = float(np.max(np.abs(result.flows), initial=0.0))
             moving = [
                 bid
@@ -2526,7 +2543,8 @@ def _closed_state_holds(
                 break
             start = np.asarray(result.flows, dtype=np.float64)
         else:
-            return False, HeldPump(None, True, unsettled=tuple(sorted(moving))), result, settled
+            unsettled = HeldPump(None, True, unsettled=tuple(sorted(moving)))
+            return ClosedTrial(False, unsettled, result, settled, iterations)
         record: dict[str, PumpTest] = {}
         changed = _update_controls(
             built, result, trial, states, None, settled, set(held) - {pump_id}, record
@@ -2534,7 +2552,8 @@ def _closed_state_holds(
         test = record.get(pump_id)
         gain = None if test is None else test.gain
         holds = not changed
-        return holds, HeldPump(gain, True, tuple(sorted(set(changed)))), result, settled
+        outcome = HeldPump(gain, True, tuple(sorted(set(changed))))
+        return ClosedTrial(holds, outcome, result, settled, iterations)
     finally:
         if not holds:  # the held state stands (or the solve stops): its branch laws again
             for tracker in branches.values():
@@ -2596,15 +2615,22 @@ def _backtrack(
     controls: dict[str, Control],
     splits: list[tuple[dict[str, Status], dict[str, Status]]],
     reached: list[StatusVector],
+    held: Collection[str] = (),
 ) -> bool:
     """Single-change mode came back to a state already reached: go back to the latest state
     where the rules asked for several changes (``splits``) and take one of them, in component
     id order, that leads to pump and valve statuses not in ``reached``. False when there is
-    none; then nothing changes."""
+    none; then nothing changes. A pump held running (``_no_fixed_point``) keeps its current
+    status: a split recorded before its hold would close it again, and the hold is a decision
+    the rules' cycle made, not one of their steps (the second review of loose ends C, H1: with
+    one of two pumps in parallel held, the backtrack closed it, so the other was never held)."""
     seen = {vector[: len(controls)] for vector in reached}
     for before, asked in reversed(splits):
         for cid in sorted(asked):
+            if cid in held:
+                continue
             statuses = {**before, cid: asked[cid]}
+            statuses.update({k: controls[k].status for k in held})
             if tuple((k, statuses[k].value) for k in sorted(statuses)) not in seen:
                 for k, status in statuses.items():
                     controls[k].status = status

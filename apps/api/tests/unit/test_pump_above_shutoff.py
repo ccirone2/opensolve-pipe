@@ -275,9 +275,8 @@ def test_the_note_says_why_a_closed_state_was_not_taken(
     check = solver_status._closed_state_holds
     record = solver_status.HeldPump(*held)
 
-    def substitute(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any, Any]:
-        _, _, solve, settled = check(*args, **kwargs)
-        return False, record, solve, settled
+    def substitute(*args: Any, **kwargs: Any) -> solver_status.ClosedTrial:
+        return check(*args, **kwargs)._replace(holds=False, held=record)
 
     monkeypatch.setattr(solver_status, "_closed_state_holds", substitute)
     state = solve_line(DROOPING, 31.5)
@@ -372,10 +371,11 @@ STATIONS = {
     "crane_released_16": "a closed trial with the running state's tee K values",
     "crane_untested_29_5": "cycle states solved while the tees' losses settled",
     "ideal_both_held_29_5": "two pumps held at once, from a state with one closed",
+    "crane_backtrack_c37": "a backtrack to a split recorded before the hold",
 }
-"""Two pumps in parallel on drooping curves (the review of loose ends C, findings I2-1 to I2-3):
-the first 1.6.5 build ended "statuses oscillate" on each, through the path named, although a
-state the rules keep exists (found by the review with one pump off)."""
+"""Two pumps in parallel on drooping curves (the reviews of loose ends C, findings I2-1 to I2-3
+and H1): the first 1.6.5 build ended not converged on each, through the path named, although a
+state the rules keep exists (found by the review with one pump off, or for c37 with both held)."""
 
 
 @pytest.mark.parametrize("name", sorted(STATIONS))
@@ -430,11 +430,11 @@ def test_a_closed_trial_that_does_not_hold_leaves_the_loop_as_it_was(
         }
         return {"laws": laws, "trackers": trackers}
 
-    def watched(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any, Any]:
+    def watched(*args: Any, **kwargs: Any) -> solver_status.ClosedTrial:
         built, branches, pump_id = args[0], args[2], args[3]
         before = snapshot(built, branches)
         out = check(*args, **kwargs)
-        if not out[0] and branches:
+        if not out.holds and branches:
             assert snapshot(built, branches) == before, pump_id
             seen.append(pump_id)
         return out
@@ -443,3 +443,37 @@ def test_a_closed_trial_that_does_not_hold_leaves_the_loop_as_it_was(
     state = solve_project(_load("crane_released_16"))
     assert state.converged, state.convergence.message
     assert seen  # a trial with Crane tees that does not hold: the premise
+
+
+@pytest.mark.parametrize("name", ["crane_released_16", "crane_untested_29_5"])
+def test_the_newton_count_includes_every_solve_of_the_closed_trial(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The solve reports its Newton iterations summed over every inner solve it ran (the
+    convergence message and the methods summary's "This solve" line), the closed-state
+    trial's included: since the trial solves until the tees' losses settle, it can run several
+    (the second review of loose ends C, H2: the first fix counted only the trial's last)."""
+    real = solver_status.solve_gga
+    ran: list[int] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        ran.append(result.iterations)
+        return result
+
+    trials: list[int] = []
+    check = solver_status._closed_state_holds
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        before = len(ran)
+        out = check(*args, **kwargs)
+        trials.append(len(ran) - before)
+        return out
+
+    monkeypatch.setattr(solver_status, "solve_gga", counted)
+    monkeypatch.setattr(solver_status, "_closed_state_holds", watched)
+    state = solve_project(_load(name))
+    assert state.converged, state.convergence.message
+    assert max(trials) >= 2  # a trial of several solves: the premise
+    assert state.convergence.inner_iterations == sum(ran)
+    assert f"converged: {sum(ran)} Newton iterations" in state.convergence.message

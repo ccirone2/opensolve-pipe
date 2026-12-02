@@ -494,6 +494,7 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
     # the cycles the review of loose ends C found (I2-1 to I2-3), held too
     assert "too where the cycle passes through a Crane tee's loss updates" in held_pump
     assert "where two pumps in parallel are held at once" in held_pump
+    assert "a pump held stays held where the loop goes back to an earlier state" in held_pump
     assert "is solved closed, every other element in its final status and the tees' losses" in (
         held_pump
     )

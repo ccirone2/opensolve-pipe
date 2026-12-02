@@ -18,13 +18,18 @@ now accepts a running pump whose lift fails the running test **only when it can 
 - and its closed state, the pump at no flow with every other element in its reported state, is
   shown not to hold (``element_laws.closed_state_changes``), against a tolerance |margin| in the
   closed state's favour: its own rule re-opens it, S − lift_closed > |margin| (its own no_flow
-  test fails at margin −|margin|), or another element's own rule changes that element's status
-  there. ``network_check.closed_alternative`` solves that closed state on the suite's own laws
+  test fails at margin −|margin|), or another element's own rule moves it from its reported
+  status there: its EPANET 2.2 transition (``network_check.element_status_move``), every
+  inequality that moves it clear by |margin|. An element whose state holds beside another does
+  not move: a check valve left open at zero flow with no head across it stays open (cvstatus,
+  hydstatus.c:197-200), though it is not *clearly* open (``valve_state_problem``).
+  ``network_check.closed_alternative`` solves that closed state on the suite's own laws
   (``solve_network``, SciPy's fsolve, from the reported answer); a caller may give it instead.
 
 Every other case is exactly as strict as before: a running pump above its highest point, one
-whose closed state holds (CS-2's band), one with no closed state given or solvable, one within
-|margin| of a threshold, one with no forward flow, an 'off' pump and every speed-controlled pump
+whose closed state holds (CS-2's band, with or without a discharge check valve), one with no
+closed state given or solvable, one within |margin| of a threshold, one with no forward flow,
+an 'off' pump and every speed-controlled pump
 (CLAUDE.md D11: never held; ``controlled_pump_state_problem`` is unchanged) are flagged as they
 were. A closed lift within Htol of S shows nothing: there the no_flow test itself accepts the
 closed state, so a static rise equal to the shutoff head (R2 32.0 m on the PumpLine, which 1.6.5
@@ -36,9 +41,11 @@ input; the liquid is the suite's test liquid A (998 kg/m³, 1 mPa·s). Pump head
 ``PchipInterpolator`` through the points (``element_laws.pump_head``); pipe losses are
 Darcy–Weisbach with f from ``fluids.friction.Colebrook`` (``line.Line``); the check valve's K is
 ``fluids.fittings.K_swing_check_valve_Crane`` (``element_laws.valve_k``); every root is a
-``brentq`` on those laws (``derivations_running_point`` for the PumpLine, ``TeeLine`` below). At
-zero flow no pipe loses anything, so a closed pump's lift on the PumpLine is the static rise
-h2 − H_R1. The one API test checks the solver's reported answers against the law, nothing else.
+``brentq`` on those laws (``derivations_running_point`` for the PumpLine, ``TeeLine`` and
+``CheckValveLine`` below). At zero flow no pipe loses anything and an open check valve with no
+cracking pressure has no head across it, so a closed pump's lift on the PumpLine and the
+CheckValveLine is the static rise h2 − H_R1. The two API tests check the solver's reported
+answers against the law, and the CheckValveLine's against D6 and the status rules, nothing else.
 """
 
 import itertools
@@ -54,8 +61,9 @@ from fastapi.testclient import TestClient
 from scipy.optimize import brentq
 
 from opensolve_pipe.main import app
-from opensolve_pipe.models.components import Component, Pump
+from opensolve_pipe.models.components import CheckValve, Component, ControlValve, Pump
 from opensolve_pipe.models.project import Project
+from opensolve_pipe.services.solver import solve_project
 from tests.reference import derivations as dv
 from tests.reference import derivations_messages_a2 as dm
 from tests.reference import derivations_running_point as rp
@@ -63,6 +71,7 @@ from tests.reference import element_laws as el
 from tests.reference import network_check as nc
 from tests.reference.case_format import (
     check_valve,
+    control_valve,
     custom_fluid,
     flow_control,
     ideal_tee,
@@ -70,6 +79,7 @@ from tests.reference.case_format import (
     pump,
     reservoir,
 )
+from tests.reference.free_levels import free_level_problems
 from tests.reference.line import Line
 
 HTOL = el.HTOL
@@ -155,6 +165,8 @@ REOPENS = el.ClosedAlternative(29.5)
 """A closed state whose own rule re-opens the pump: lift 0.5 m below S."""
 HOLDS = el.ClosedAlternative(30.3)
 """A closed state that holds: lift 0.3 m above S (CS-2's band), no other element moves."""
+OTHER_MOVES = el.ClosedAlternative(30.3, ("CV: its rule moves it from open to closed",))
+"""A closed state PU's own rule keeps (lift 30.3 m) in which another element's rule moves it."""
 
 
 @pytest.mark.parametrize(
@@ -172,15 +184,8 @@ HOLDS = el.ClosedAlternative(30.3)
         pytest.param(30.5, el.ClosedAlternative(S - 0.5 * HTOL), False, id="reopens-within-Htol"),
         pytest.param(30.5, el.ClosedAlternative(S), False, id="closed-at-S"),
         pytest.param(30.5, el.ClosedAlternative(math.nan), False, id="closed-lift-unknown"),
-        pytest.param(
-            30.5, el.ClosedAlternative(30.3, ("CV: is not clearly open",)), True, id="other-moves"
-        ),
-        pytest.param(
-            TOP + 2.0 * HTOL,
-            el.ClosedAlternative(30.3, ("CV: is not clearly open",)),
-            False,
-            id="other-moves-above-top",
-        ),
+        pytest.param(30.5, OTHER_MOVES, True, id="other-moves"),
+        pytest.param(TOP + 2.0 * HTOL, OTHER_MOVES, False, id="other-moves-above-top"),
     ],
 )
 def test_the_held_band_and_its_closed_state(
@@ -505,7 +510,9 @@ STAYS = TeeLine(h2=32.5, h3=32.2, d3=0.1, l3=20.0)
 STATES = {"PU": "running", "CV": "open"}
 
 
-def check_answer(line: TeeLine, flows: dict[str, float], egl: dict[str, float]) -> None:
+def check_answer(
+    line: "TeeLine | CheckValveLine", flows: dict[str, float], egl: dict[str, float]
+) -> None:
     """The closed form against the project JSON: every connection's energy equation, both
     elements' laws and continuity hold, and every flow is turbulent (D8: Colebrook)."""
     project = line.project()
@@ -578,6 +585,213 @@ def test_a_closed_state_in_which_nothing_moves_keeps_the_pump_flagged() -> None:
         assert problem.startswith("PU: is not clearly running")
 
 
+# --------------------------------------------------------------------------- a valve that stays
+
+BAND_SHAPES = [s for s in rp.SHAPES if s != "droop_then_rise"]
+"""The shapes CS-2's band is tested on (``test_cs2s_band_stays_at_no_flow``)."""
+D6_FLOW_FLOOR = 1.0e-9
+"""m³/s: CLAUDE.md D6's flow floor (``test_reference_cases``); D6 heads: 0.5 % or 0.01 m."""
+P_SET = 20.0 * dm.RHO * dv.G
+"""Pa: a PRV's or PSV's gauge setpoint, 20 m of test liquid A at elevation 0 (a test input)."""
+QTOL = el.QTOL
+
+
+def zero_flow_moves(q: float) -> list[tuple[str, str | None, str | None]]:
+    """(what, its transition at tol = Htol, the expected move) for a check valve (cracking 0),
+    a PRV and a PSV (P_SET, elevation 0, ideal: hml = 0) at flow q, each head written from
+    EPANET 2.2's hydstatus.c (tag v2.2) with h_set = ``setpoint_head`` at q, 0.5·Htol inside or
+    2·Htol beyond each threshold; a reverse flow −2·Qtol beside them."""
+    rho = dm.RHO
+    cv = check_valve("CV", 0.0, "check")
+    prv = control_valve("PRV", 0.0, "prv", P_SET)
+    psv = control_valve("PSV", 0.0, "psv", P_SET)
+    h = el.setpoint_head(0.0, P_SET, rho, q, D)
+    inside, beyond, reverse = 0.5 * HTOL, 2.0 * HTOL, -2.0 * QTOL
+
+    def move(
+        valve: CheckValve | ControlValve, state: str, h_in: float, h_out: float, flow: float = q
+    ) -> str | None:
+        return el.valve_move(valve, state, flow, h_in, h_out, rho, HTOL, D, D)
+
+    return [
+        # cvstatus: |dh| <= Htol keeps it (lines 197-200); dh < −Htol (193) or q < −Qtol closes it
+        ("cv open, no head", move(cv, "open", h, h), None),
+        ("cv open, reverse head inside", move(cv, "open", h, h + inside), None),
+        ("cv open, reverse head beyond", move(cv, "open", h, h + beyond), "closed"),
+        ("cv open, reverse flow", move(cv, "open", h, h, reverse), "closed"),
+        ("cv closed, forward head inside", move(cv, "closed", h + inside, h), None),
+        ("cv closed, forward head beyond", move(cv, "closed", h + beyond, h), "open"),
+        # prvstatus ACTIVE: H1 − hml < Hset − Htol opens it (275); OPEN: H2 >= Hset + Htol (281)
+        ("prv active, inlet inside", move(prv, "active", h - inside, h), None),
+        ("prv active, inlet beyond", move(prv, "active", h - beyond, h), "open"),
+        ("prv active, reverse flow", move(prv, "active", h + 1.0, h, reverse), "closed"),
+        ("prv open, outlet inside", move(prv, "open", h + inside, h + inside), None),
+        ("prv open, outlet beyond", move(prv, "open", h + beyond, h + beyond), "active"),
+        ("prv open, reverse flow", move(prv, "open", h - 1.0, h - 1.0, reverse), "closed"),
+        # psvstatus ACTIVE: H2 + hml > Hset + Htol opens it (335); OPEN: H1 < Hset − Htol (341)
+        ("psv active, outlet inside", move(psv, "active", h, h + inside), None),
+        ("psv active, outlet beyond", move(psv, "active", h, h + beyond), "open"),
+        ("psv active, reverse flow", move(psv, "active", h, h - 1.0, reverse), "closed"),
+        ("psv open, inlet inside", move(psv, "open", h - inside, h - inside), None),
+        ("psv open, inlet beyond", move(psv, "open", h - beyond, h - beyond), "active"),
+        ("psv open, reverse flow", move(psv, "open", h + 1.0, h + 1.0, reverse), "closed"),
+    ]
+
+
+@pytest.mark.parametrize("q", [0.0, 0.5 * QTOL, -0.5 * QTOL])
+def test_a_valve_at_zero_flow_keeps_its_status_within_htol(q: float) -> None:
+    """A check valve, PRV or PSV open (or active) at |Q| ≤ Qtol keeps its status while its head
+    test lies within Htol, as EPANET 2.2's cvstatus, prvstatus and psvstatus keep it, though
+    its state test finds it not clearly open; beyond Htol, or on a reverse flow beyond Qtol, its
+    rule moves it (``element_laws.valve_move`` at tol = Htol, the rules exactly). The held
+    pump's closed state counts these moves, not the state tests (``closed_alternative``)."""
+    for what, got, want in zero_flow_moves(q):
+        assert got == want, what
+    h = el.setpoint_head(0.0, P_SET, dm.RHO, q, D)
+    cv, psv = check_valve("CV", 0.0, "check"), control_valve("PSV", 0.0, "psv", P_SET)
+    assert el.valve_state_problem(cv, "open", q, h, h, dm.RHO, -HTOL, D, D)
+    assert el.valve_state_problem(psv, "open", q, h, h, dm.RHO, -HTOL, D, D)
+
+
+@dataclass(frozen=True)
+class CheckValveLine:
+    """CS-2's band with a discharge check valve, the usual arrangement: R1 (2 m) → L1 (10 m) →
+    PU (an item II shape) → L2 (2 m) → CV (a swing check valve, cracking pressure 0, the Crane
+    K) → L3 (18 m) → R2 (h2), every pipe 0.1 m, all at elevation 0 (test inputs): the PumpLine
+    with its 20 m discharge split around the valve.
+
+    Running with flow Q: H(Q) = (h2 − H_R1) + h_L1(Q) + h_L2(Q) + K v|v|/2g + h_L3(Q)
+    (``running_point``). Closed (Q = 0): no pipe loses anything and the open CV's law gives
+    EGL_in − EGL_out = h_c = 0, so every port from PU's discharge to R2 sits at h2 and PU's
+    lift is the static rise h2 − H_R1. There EPANET 2.2's cvstatus leaves the open CV open
+    (hydstatus.c:197-200: |dh| ≤ Htol and q ≥ −Qtol keep its status) and, at h2 32.3 m (a
+    lift of 30.3 m, above S), pumpstatus keeps PU closed: the closed state holds."""
+
+    shape: str
+    h2: float = rp.IN_BAND
+
+    @property
+    def points(self) -> rp.Points:
+        return rp.SHAPES[self.shape]
+
+    @property
+    def lines(self) -> dict[str, Line]:
+        return {"L1": Line(D, 10.0), "L2": Line(D, 2.0), "L3": Line(D, 18.0)}
+
+    def loss(self, line: str, q: float) -> float:
+        return self.lines[line].head_loss(q, dm.NU)
+
+    def system_head(self, q: float) -> float:
+        """H_sys(Q): the static rise and every loss from R1 to R2 through the open CV."""
+        return (
+            dm.static_rise(self.h2)
+            + self.loss("L1", q)
+            + self.loss("L2", q)
+            + el.valve_loss(CHECK_VALVE_K, q, D)
+            + self.loss("L3", q)
+        )
+
+    def running_point(self) -> float:
+        """The first stable forward root of g(Q) = H(Q) − H_sys(Q) on the curve's data: a grid
+        of 3,000 flows, brentq on each sign change; stable where the PCHIP's slope lies below
+        H_sys' (a central difference of ``rp.SLOPE_STEP``), as ``rp.forward_roots`` reads it."""
+        curve = dm.curve(self.points)
+        fit = el.head_fit(curve)
+
+        def g(q: float) -> float:
+            return el.pump_head(curve, 1.0, q) - self.system_head(q)
+
+        grid = [float(q) for q in np.linspace(1.0e-4, self.points[-1][0], 3001)]
+        values = [g(q) for q in grid]
+        for a, b, ga, gb in zip(grid, grid[1:], values, values[1:], strict=False):
+            if ga * gb < 0.0:
+                q = float(brentq(g, a, b, xtol=1.0e-18, rtol=1.0e-15))
+                step = rp.SLOPE_STEP
+                system_slope = (self.system_head(q + step) - self.system_head(q - step)) / (
+                    2.0 * step
+                )
+                if fit.slope(q) < system_slope:
+                    return q
+        raise ValueError(f"{self.shape}: no stable forward root on the curve's data")
+
+    def answer(self, q: float) -> tuple[dict[str, float], dict[str, float]]:
+        """Flows and port EGLs with flow q through the line (q = 0: PU closed, CV open)."""
+        h_cv_out = self.h2 + self.loss("L3", q)
+        h_cv_in = h_cv_out + el.valve_loss(CHECK_VALVE_K, q, D)
+        egl = {
+            "R1:port_1": H_R1,
+            "PU:suction": H_R1 - self.loss("L1", q),
+            "PU:discharge": h_cv_in + self.loss("L2", q),
+            "CV:inlet": h_cv_in,
+            "CV:outlet": h_cv_out,
+            "R2:port_1": self.h2,
+        }
+        return {"L1": q, "L2": q, "L3": q}, egl
+
+    def project(self) -> Project:
+        ends = {
+            "L1": ("R1:port_1", "PU:suction"),
+            "L2": ("PU:discharge", "CV:inlet"),
+            "L3": ("CV:outlet", "R2:port_1"),
+        }
+        return make_project(
+            "ref-held-pump-check-valve-line",
+            "CS-2's band with a discharge check valve",
+            custom_fluid(dm.FLUID_NAME, dm.RHO, dm.MU),
+            [
+                reservoir("R1", 0.0, H_R1),
+                pump("PU", 0.0, "C1"),
+                check_valve("CV", 0.0, "check"),
+                reservoir("R2", 0.0, self.h2),
+            ],
+            [self.lines[cid].connect(cid, *ends[cid]) for cid in ends],
+            pump_library=[dm.curve(self.points)],
+        )
+
+
+@pytest.mark.parametrize("shape", BAND_SHAPES)
+def test_a_check_valve_open_at_zero_flow_does_not_show_the_hold(shape: str) -> None:
+    """``CheckValveLine`` at CS-2's 32.3 m: running at its first stable forward root PU's lift
+    lies in the held band, more than 0.05 m above S, and CV is open forward. Closed, PU's lift
+    is the static rise 32.3 − 2 = 30.3 m, more than 0.05 m above S and within the highest
+    point, so its own rule keeps it closed; CV is open at zero flow with no head across it,
+    which EPANET 2.2's cvstatus leaves open. No rule moves (``status_moves`` at Htol finds
+    nothing, though CV's state test calls it not clearly open): the closed state holds,
+    CLAUDE.md D9 keeps PU closed, and the law flags PU reported running at either margin, as on
+    the line without the valve (``test_cs2s_band_stays_at_no_flow``). Counting the open CV at
+    Q ≤ Qtol as a change, as its state test would, accepted PU held running."""
+    line = CheckValveLine(shape)
+    curve = dm.curve(line.points)
+    q = line.running_point()
+    flows, egl = line.answer(q)
+    check_answer(line, flows, egl)
+    lift = egl["PU:discharge"] - egl["PU:suction"]
+    assert lift - S > el.STATE_MARGIN
+    assert el.in_held_band(curve, 1.0, q, lift, -HTOL)
+    assert egl["CV:inlet"] - egl["CV:outlet"] > el.STATE_MARGIN  # CV clearly open, running
+    closed_flows, closed_egl = line.answer(0.0)
+    check_answer(line, closed_flows, closed_egl)
+    closed_lift = closed_egl["PU:discharge"] - closed_egl["PU:suction"]
+    assert closed_lift == pytest.approx(dm.static_rise(rp.IN_BAND), abs=1.0e-12)
+    assert closed_lift - S > el.STATE_MARGIN  # its own rule keeps it closed
+    assert el.highest_head(curve, 1.0) - closed_lift >= el.STATE_MARGIN
+    assert closed_egl["CV:inlet"] - closed_egl["CV:outlet"] == 0.0  # no head across CV
+    project = line.project()
+    closed_states = {"PU": "no_flow", "CV": "open"}
+    assert nc.status_moves(project, closed_flows, closed_egl, closed_states, HTOL) == []
+    [ambiguous] = nc.state_problems(project, closed_flows, closed_egl, closed_states, -HTOL)
+    assert ambiguous.startswith("CV: is not clearly open")  # its state test, not its rule
+    for margin in (-HTOL, el.STATE_MARGIN):
+        closed = nc.closed_alternative(project, flows, egl, STATES, "PU", margin)
+        assert closed is not None
+        assert closed.lift == pytest.approx(closed_lift, abs=1.0e-9)
+        assert closed.changes == ()
+        [problem] = nc.state_problems(project, flows, egl, STATES, margin)
+        assert problem.startswith("PU: is not clearly running")
+    [problem] = nc.state_problems(project, flows, egl, STATES, -HTOL)
+    assert "no status rule moves" in problem  # the closed state was solved and holds
+
+
 # --------------------------------------------------------------------------- the solver's answers
 
 SOLVE = "/api/v1/solve"
@@ -610,3 +824,39 @@ def test_the_solvers_held_answer_follows_the_law(client: TestClient, shape: str,
     flows = {cid: link["flow"] for cid, link in state["linkResults"].items()}
     egl = {key: node["egl"] for key, node in state["nodeResults"].items()}
     assert nc.state_problems(project, flows, egl, {"PU": "running"}, -HTOL) == []
+
+
+@pytest.mark.parametrize("shape", BAND_SHAPES)
+def test_the_solver_keeps_the_pump_closed_behind_a_check_valve(shape: str) -> None:
+    """``solve_project`` on each ``CheckValveLine`` at CS-2's 32.3 m: PU at no flow, not held
+    running; every flow zero (D6's floor); R1's side at 2 m and R2's at 32.3 m (D6). At zero
+    flow CV may be reported open, PU's discharge and CV's ports at 32.3 m and PU's lift the
+    static rise 30.3 m, or closed with PU around a closed-off section, which has no heads and
+    CV no result (SDD §4.10): two zero-flow labels of one answer (CLAUDE.md D13). Either way no
+    status rule moves: open, EPANET 2.2's rules keep PU and CV where they are reported
+    (``status_moves`` at Htol); closed off, a level of the section holds both closed
+    (``free_levels``: any level in (H_R1 + S, h2 + Htol] = (32, 32.3001] m)."""
+    line = CheckValveLine(shape)
+    project = line.project()
+    result = solve_project(project)
+    assert result.converged, result.convergence.message
+    assert result.pump_results["PU"].status == "no_flow"
+    flows = {cid: link.flow for cid, link in result.link_results.items()}
+    egl = {key: node.egl for key, node in result.node_results.items()}
+    assert all(abs(q) <= D6_FLOW_FLOOR for q in flows.values()), flows
+    for key, want in (("R1:port_1", H_R1), ("PU:suction", H_R1), ("R2:port_1", line.h2)):
+        assert egl[key] == pytest.approx(want, rel=0.005, abs=0.01), key
+    states = {"PU": "no_flow"}
+    if "CV" in result.valve_results:
+        assert result.valve_results["CV"].state == "open"
+        for key in ("PU:discharge", "CV:inlet", "CV:outlet"):
+            assert egl[key] == pytest.approx(line.h2, rel=0.005, abs=0.01), key
+        lift = egl["PU:discharge"] - egl["PU:suction"]
+        assert lift == pytest.approx(dm.static_rise(line.h2), rel=0.005, abs=0.01)
+        states["CV"] = "open"
+        assert nc.status_moves(project, flows, egl, states, HTOL) == []
+    else:
+        assert "PU:discharge" not in egl
+        assert "CV:inlet" not in egl
+        assert egl["CV:outlet"] == pytest.approx(line.h2, rel=0.005, abs=0.01)
+        assert free_level_problems(project, flows, egl, states, nc.our_model(project)) == []

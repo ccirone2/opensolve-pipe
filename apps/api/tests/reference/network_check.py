@@ -921,11 +921,80 @@ def may_be_held(
     )
 
 
+def element_status_move(
+    project: Project,
+    component: StatusElement,
+    flows: Mapping[str, float],
+    egl: Mapping[str, float],
+    state: str,
+    tol: float,
+) -> str | None:
+    """The status one pump's or valve's own rule moves it to from ``state`` at these flows and
+    EGLs, or None where the rule keeps it there: its transition (EPANET 2.2's rules from the
+    current status in EGL form, design §5; ``element_laws.one_way_move`` and the rest), each
+    head inequality that moves it holding by ``tol`` (m; HTOL is the rules exactly)."""
+    rho = density(project)
+    key_in, key_out = two_port_ends(component)
+    q = port_inflow(project, key_in, flows)
+    h_in, h_out = egl.get(key_in, math.nan), egl.get(key_out, math.nan)
+    if isinstance(component, ReliefValve):
+        return el.relief_move(component, state, q, h_in, h_out, rho, tol)
+    if isinstance(component, Pump):
+        curve = pump_curve_of(project, component)
+        if component.control is not None:
+            return el.controlled_pump_move(
+                component.status,
+                curve,
+                component.control,
+                component.speed,
+                state,
+                q,
+                h_out - h_in,
+                tol,
+            )
+        return el.pump_move(component.status, curve, component.speed, state, q, h_out - h_in, tol)
+    return el.valve_move(
+        component,
+        state,
+        q,
+        h_in,
+        h_out,
+        rho,
+        tol,
+        port_diameter(project, key_in),
+        port_diameter(project, key_out),
+    )
+
+
+def status_moves(
+    project: Project,
+    flows: Mapping[str, float],
+    egl: Mapping[str, float],
+    states: Mapping[str, str],
+    tol: float,
+) -> list[str]:
+    """The pumps and valves in ``states`` with a head at both ports whose own rule moves them
+    from their state at these flows and EGLs (``element_status_move``): [] where the state is
+    one every rule keeps. Unlike ``state_problems`` this accepts a state that holds beside
+    another, as a check valve open at zero flow with no head across it (EPANET 2.2 cvstatus,
+    hydstatus.c:197-200)."""
+    moves = []
+    for component in project.components:
+        if not isinstance(component, STATUS_ELEMENTS) or component.id not in states:
+            continue
+        if not all(math.isfinite(egl.get(key, math.nan)) for key in two_port_ends(component)):
+            continue
+        state = states[component.id]
+        move = element_status_move(project, component, flows, egl, state, tol)
+        if move:
+            moves.append(f"{component.id}: its rule moves it from {state} to {move}")
+    return moves
+
+
 ALTERNATIVE_FLOW_RTOL = 1.0e-9
 """A relative flow tolerance of the closed state solved by fsolve (xtol 10⁻¹², relative): a
-flow within this fraction of the largest flow is zero, and an active control's flow within this
-fraction of its setpoint is at it. Far above fsolve's resolution and, on flows of order 10⁻²
-m³/s, far below Qtol (10⁻⁸ m³/s)."""
+flow within this fraction of the largest flow is zero. Far above fsolve's resolution and, on
+flows of order 10⁻² m³/s, far below Qtol (10⁻⁸ m³/s)."""
 
 
 def closed_alternative(
@@ -935,23 +1004,28 @@ def closed_alternative(
     states: Mapping[str, str],
     pump_id: str,
     margin: float,
-    q_rel_tol: float = 1.0e-12,
-    fcv_leak: float = 0.0,
     model: Model | None = None,
 ) -> el.ClosedAlternative | None:
     """A running fixed-speed pump's closed state, established on the reference's own laws
     (CLAUDE.md D9 as decided for METHOD_VERSION 1.6.5: a held pump's closed state is solved with
-    every other element in its final status): ``solve_network`` with the pump at no flow and
+    every other element in its final status, and it holds where closing the pump leaves every
+    element's EPANET 2.2 status rule unchanged): ``solve_network`` with the pump at no flow and
     every other element in its reported state (equipment and plates 'open'), started from the
     reported flows and EGLs, under ``model`` (our model by default). Returns the lift across the
-    pump there and the other elements whose own rule clearly selects another status there: at
-    margin −|margin|, a tolerance in the closed state's favour, counting only elements with a
-    head at both ports, and not a running fixed-speed pump that may be held there itself
-    (``may_be_held`` at −|margin|: it need not move). Flows within ALTERNATIVE_FLOW_RTOL of the
-    largest are read as zero. None when the reference cannot establish it: the reported answer
-    holds a pipe between two Crane legs (``held_pairs``), fsolve fails, or a Crane branch has a
-    leg at zero flow in the closed state, whose port head is then any head in the leg's
-    zero-flow band (design §5.4), which one solve does not represent."""
+    pump there and the other elements whose own rule moves them from their status there
+    (``element_status_move``: the rule's transition, each inequality that moves it clear by
+    |margin|, a tolerance in the closed state's favour; at margin −HTOL the rules exactly),
+    counting only elements with a head at both ports, and not a running fixed-speed pump that
+    may be held there itself (``may_be_held`` at −|margin|: it need not move). An element whose
+    state holds beside another is no change: a check valve, PRV or PSV left open (or active) at
+    zero flow with its head test within |margin| keeps its status, as EPANET 2.2's cvstatus,
+    prvstatus and psvstatus keep it (hydstatus.c:197-200, 273-283, 333-343), though its state
+    test (``element_state_problem``) finds it not clearly open there. Flows within
+    ALTERNATIVE_FLOW_RTOL of the largest are read as zero. None when the reference cannot
+    establish it: the reported answer holds a pipe between two Crane legs (``held_pairs``),
+    fsolve fails, or a Crane branch has a leg at zero flow in the closed state, whose port head
+    is then any head in the leg's zero-flow band (design §5.4), which one solve does not
+    represent."""
     if held_pairs(project, flows):
         return None
     alternative = {
@@ -992,18 +1066,9 @@ def closed_alternative(
         state = alternative[component.id]
         if may_be_held(project, component, alt_flows, alt_egl, state, tolerance):
             continue
-        problem = element_state_problem(
-            project,
-            component,
-            alt_flows,
-            alt_egl,
-            state,
-            tolerance,
-            max(q_rel_tol, ALTERNATIVE_FLOW_RTOL),
-            fcv_leak,
-        )
-        if problem:
-            changes.append(f"{component.id}: {problem}")
+        move = element_status_move(project, component, alt_flows, alt_egl, state, abs(margin))
+        if move:
+            changes.append(f"{component.id}: its rule moves it from {state} to {move}")
     return el.ClosedAlternative(lift, tuple(changes))
 
 
@@ -1038,7 +1103,7 @@ def state_problems(
         alternative = closed.get(component.id)
         if alternative is None and may_be_held(project, component, flows, egl, state, margin):
             alternative = closed_alternative(
-                project, flows, egl, states, component.id, margin, q_rel_tol, fcv_leak, model
+                project, flows, egl, states, component.id, margin, model
             )
         problem = element_state_problem(
             project, component, flows, egl, state, margin, q_rel_tol, fcv_leak, alternative

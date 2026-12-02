@@ -1721,8 +1721,8 @@ describe('the flow axis from zero flow (open-defects-2.md X)', () => {
 		// The API reads the station's flow as the solve reports it (1.6.5): exactly 0 at the
 		// shutoff rise, where 1.6.4 gave −6.077682791319427e-15 m³/s.
 		expect(shutoff.flow).toBe(0);
-		// Synthetic: that point at 1.6.4's round-off below zero flow, as a station's flow (a sum of
-		// reported flows) can still be.
+		// Synthetic: that point at 1.6.4's round-off below zero flow, as a curve's flow read from
+		// the solve can still be (a duty's station flow).
 		const below = structuredClone(c.groupCurve!);
 		below.points[c.groupCurve!.points.indexOf(shutoff)]!.flow = -6.077682791319427e-15;
 		for (const groupCurve of [c.groupCurve!, below]) {

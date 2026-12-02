@@ -2395,10 +2395,29 @@ describe('the curve family: the chart configuration (pumpGroupConfig, the UI hal
 				chart.destroy();
 			}
 		};
-		const { data } = lineupView('');
-		const below = data.otherCurves.flatMap((c) =>
-			[...c.solid, ...c.beyond].flat().filter((p) => p.x < 0)
+		const belowOf = (d: GroupChartData) =>
+			d.otherCurves.flatMap((c) => [...c.solid, ...c.beyond].flat().filter((p) => p.x < 0));
+		const recorded = lineupView('');
+		// The API reads a point's station flow within the solve's resolution as exactly 0 (1.6.5,
+		// D21), so no lineup's curve reaches below zero flow; on 1.6.4 S1's shutoff point did, at
+		// −1.1473528313269823e-14 m³/s.
+		expect(belowOf(recorded.data)).toEqual([]);
+		expect(drawnMin(recorded.data)).toBe(0);
+		// Synthetic: that point back at 1.6.4's round-off below zero flow, as a curve's flow read
+		// from the solve can still be (a duty's station flow), with the chart data made again.
+		const others = structuredClone(recorded.others) as typeof recorded.others;
+		const s1 = others.find((o) => o.key === 'S1')!;
+		const shutoff = s1.curve!.points.find((p) => p.converged && p.flow === 0)!;
+		(shutoff as { flow: number | null }).flow = -1.1473528313269823e-14;
+		const data = groupChartData(
+			recorded.members,
+			lineupPrefs,
+			recorded.response,
+			recorded.system,
+			others,
+			4
 		);
+		const below = belowOf(data);
 		expect(below.length).toBeGreaterThan(0);
 		for (const p of below) expect(p.x).toBeGreaterThan(-1e-9);
 		expect(drawnMin(data)).toBe(0);

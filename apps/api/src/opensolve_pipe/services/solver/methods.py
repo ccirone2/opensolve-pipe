@@ -638,9 +638,10 @@ def methods_summary(
             "a head curve that rises with flow, error 227). Such a pump runs, the one of the "
             "two states that holds: its head test is left out while its head stays within its "
             f"curve's highest point, s² H₀,max + {HTOL:g} m, and its reverse-flow test is kept. "
-            "Where it closed, with every other element as solved, keeps every status rule (the "
-            "head across it at zero flow above s² H₀(0), no other status changing), that closed "
-            "state holds and EPANET's rule closes it.",
+            "Where it closed, with every other element's status as solved and the tees' "
+            "losses settled for that state, keeps every status rule (the head across it at zero "
+            "flow above s² H₀(0), no other status changing), that closed state holds and "
+            "EPANET's rule closes it.",
         ]
     reliefs = relief_section(built)
     equipment = equipment_section(built)

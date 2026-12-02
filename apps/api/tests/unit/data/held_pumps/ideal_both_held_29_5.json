@@ -1,0 +1,365 @@
+{
+ "source": "Loose ends C review, item 2 finding I2-3: two identical pumps on the drooping curve 30/31/28/20 m in parallel, ideal tees, R2 at 31.5 m; test input only, no expected values",
+ "note": "pipes of 5, 2, 2, 2, 2 and 10 m of 0.1 m bore. Both pumps were held at once, and the first 1.6.5 build started their solve from a state in which PA was closed; Newton reached reverse flow through PA and the solve ended 'statuses oscillate (components: PA)'",
+ "project": {
+  "schemaVersion": 1,
+  "methodVersion": "",
+  "id": "parallel",
+  "metadata": {
+   "name": "parallel",
+   "description": null,
+   "created": "2026-10-21T00:00:00Z",
+   "modified": "2026-10-21T00:00:00Z"
+  },
+  "settings": {
+   "units": {
+    "length": "m",
+    "diameter": "mm",
+    "pressure": "kPa",
+    "head": "m",
+    "flow": "L/s",
+    "velocity": "m/s",
+    "temperature": "C",
+    "density": "kg/m3",
+    "viscosity": "mPa.s"
+   },
+   "siteElevation": 0.0,
+   "atmosphericPressure": null,
+   "solverOptions": {
+    "frictionMethod": "colebrook",
+    "maxIterations": 100,
+    "tolerance": 1e-09
+   }
+  },
+  "fluid": {
+   "kind": "custom",
+   "name": "t",
+   "temperature": null,
+   "density": 998.0,
+   "dynamicViscosity": 0.001,
+   "vaporPressure": null
+  },
+  "components": [
+   {
+    "id": "R1",
+    "name": "Reservoir R1",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "port_1",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "reservoir",
+    "liquidLevel": 2.0,
+    "surfacePressure": 0.0
+   },
+   {
+    "id": "T1",
+    "name": "Tee T1",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "run_inlet",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "run_outlet",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "branch",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "branch",
+    "branchType": "tee",
+    "lossModel": "ideal"
+   },
+   {
+    "id": "PA",
+    "name": "Pump PA",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "suction",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "discharge",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "pump",
+    "curveId": "CA",
+    "speed": 1.0,
+    "status": "on",
+    "control": null
+   },
+   {
+    "id": "PB",
+    "name": "Pump PB",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "suction",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "discharge",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "pump",
+    "curveId": "CB",
+    "speed": 1.0,
+    "status": "on",
+    "control": null
+   },
+   {
+    "id": "T2",
+    "name": "Tee T2",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "run_inlet",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "run_outlet",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     },
+     {
+      "id": "branch",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "branch",
+    "branchType": "tee",
+    "lossModel": "ideal"
+   },
+   {
+    "id": "R2",
+    "name": "Reservoir R2",
+    "elevation": 0.0,
+    "ports": [
+     {
+      "id": "port_1",
+      "nominalSize": 0.1,
+      "direction": "bidirectional",
+      "elevation": null
+     }
+    ],
+    "type": "reservoir",
+    "liquidLevel": 31.5,
+    "surfacePressure": 0.0
+   }
+  ],
+  "connections": [
+   {
+    "id": "L1",
+    "fromComponentId": "R1",
+    "fromPortId": "port_1",
+    "toComponentId": "T1",
+    "toPortId": "run_inlet",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 5.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   },
+   {
+    "id": "L2",
+    "fromComponentId": "T1",
+    "fromPortId": "run_outlet",
+    "toComponentId": "PA",
+    "toPortId": "suction",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 2.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   },
+   {
+    "id": "L3",
+    "fromComponentId": "T1",
+    "fromPortId": "branch",
+    "toComponentId": "PB",
+    "toPortId": "suction",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 2.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   },
+   {
+    "id": "L4",
+    "fromComponentId": "PA",
+    "fromPortId": "discharge",
+    "toComponentId": "T2",
+    "toPortId": "run_inlet",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 2.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   },
+   {
+    "id": "L5",
+    "fromComponentId": "PB",
+    "fromPortId": "discharge",
+    "toComponentId": "T2",
+    "toPortId": "branch",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 2.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   },
+   {
+    "id": "L6",
+    "fromComponentId": "T2",
+    "fromPortId": "run_outlet",
+    "toComponentId": "R2",
+    "toPortId": "port_1",
+    "piping": {
+     "pipes": [
+      {
+       "materialId": "custom",
+       "schedule": null,
+       "nominalSize": null,
+       "innerDiameter": 0.1,
+       "length": 10.0,
+       "roughness": 4.5e-05
+      }
+     ],
+     "fittings": []
+    }
+   }
+  ],
+  "pumpLibrary": [
+   {
+    "id": "CA",
+    "name": "Curve CA",
+    "manufacturer": null,
+    "model": null,
+    "points": [
+     {
+      "flow": 0.0,
+      "head": 30.0
+     },
+     {
+      "flow": 0.01,
+      "head": 31.0
+     },
+     {
+      "flow": 0.02,
+      "head": 28.0
+     },
+     {
+      "flow": 0.03,
+      "head": 20.0
+     }
+    ],
+    "efficiencyCurve": null,
+    "npshrCurve": null,
+    "allowableOperatingRegion": null,
+    "minimumContinuousStableFlow": null,
+    "minimumThermalFlow": null,
+    "motorRatedPower": null
+   },
+   {
+    "id": "CB",
+    "name": "Curve CB",
+    "manufacturer": null,
+    "model": null,
+    "points": [
+     {
+      "flow": 0.0,
+      "head": 30.0
+     },
+     {
+      "flow": 0.01,
+      "head": 31.0
+     },
+     {
+      "flow": 0.02,
+      "head": 28.0
+     },
+     {
+      "flow": 0.03,
+      "head": 20.0
+     }
+    ],
+    "efficiencyCurve": null,
+    "npshrCurve": null,
+    "allowableOperatingRegion": null,
+    "minimumContinuousStableFlow": null,
+    "minimumThermalFlow": null,
+    "motorRatedPower": null
+   }
+  ]
+ }
+}

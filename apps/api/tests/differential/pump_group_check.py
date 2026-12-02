@@ -136,28 +136,27 @@ names), and then a message and nothing else. The checks read the station as the 
   that sum less the rise and equals the reported losses along the walk from S through every
   member to D (else no shares or interstage loss); a mixed station has no shares, route or
   interstage losses;
-- (g) every converged point has a flow and its members in member order; in parallel the flow is
-  the sum of the running members' flows, in series each running member's flow is the point's,
-  within the continuity tolerance summed over the interior's nodes; a member that is not
-  running has no flow; a running member that is not regulating (a fixed-speed pump, or a
-  speed-controlled one at a limit) has a head at most its shutoff head s²H₀(0) + Htol at its
-  speed (EPANET 2.2 pumpstatus), but for CLAUDE.md D9's exception as of 1.6.5: a fixed-speed
-  member at forward flow (Q >= −Qtol) with no EPANET-consistent state is held running above
-  it, up to its curve's highest point s²H₀,max + Htol at its speed
-  (``PumpCurveModel.highest_point``; ``_held_member``). A head above that point, a
+- (g) every converged point has a flow and its members in member order; in parallel the flow is the
+  sum of the running members' flows, in series each running member's flow is the point's, within the
+  continuity tolerance summed over the interior's nodes; a member that is not running has no flow; a
+  running member that is not regulating (a fixed-speed pump, or a speed-controlled one at a limit)
+  has a head at most its shutoff head s²H₀(0) + Htol at its speed (EPANET 2.2 pumpstatus), but for
+  CLAUDE.md D9's exception as of 1.6.5: a fixed-speed member at forward flow (Q >= −Qtol) with no
+  EPANET-consistent state is held running above it, up to its curve's highest point s²H₀,max + Htol
+  at its speed (``PumpCurveModel.highest_point``; ``_held_member``). A head above that point, a
   speed-controlled member (never held) or a reverse flow stays a violation; every member held is
-  counted (``held_above_shutoff``) and listed with its numbers. Where its head closed is the
-  rise at any rise (``closed_head_is_rise``: its suction reaches S, and its discharge D, through
-  pipes and ideal-junction legs that carry its flow alone, ending at S or D or at an ideal
-  junction one of whose ports S or D is: closed, they carry no flow and lose no head, and the
-  junction stays at S's or D's level, so closing it moves no other element's head or flow),
-  the condition is decided here without a solve: a rise within s²H₀(0) (to ``ROUTE_TOL``)
-  re-opens it closed, so it has no consistent state and the hold is verified (counted); a rise
-  above it keeps it closed with every other element as solved, a consistent state, so the hold
-  is a violation. Elsewhere (a header or a Crane tee on its way, a series or mixed station) the
-  hold is counted as not verified, not a violation. A parallel member with flow at a rise above
-  its shutoff head (its own head below the rise: a negative loss on its way, a Crane converging
-  tee) is counted and listed; a point that did not converge has no flow and a reason;
+  counted (``held_above_shutoff``) and listed with its numbers. Where its head closed is the rise at
+  any rise (``closed_head_is_rise``: its suction reaches S, and its discharge D, through pipes and
+  ideal-junction legs that carry its flow alone, ending at S or D or at an ideal junction one of
+  whose ports S or D is: closed, they carry no flow and lose no head, and the junction stays at S's
+  or D's level, so closing it moves no other element's head or flow), the condition is decided here
+  without a solve: a rise within s²H₀(0) (to ``ROUTE_TOL``) re-opens it closed, so it has no
+  consistent state and the hold is verified (counted); a rise above it keeps it closed with every
+  other element's status as solved, a consistent state, so the hold is a violation. Elsewhere (a
+  header or a Crane tee on its way, a series or mixed station) the hold is counted as not verified,
+  not a violation. A parallel member with flow at a rise above its shutoff head (its own head below
+  the rise: a negative loss on its way, a Crane converging tee) is counted and listed; a point that
+  did not converge has no flow and a reason;
 - (h) the grid: the head range's minimum min(0, the rise), its maximum the larger of the rise
   and the largest sum, over the ways from S's part to D's, of the shutoff heads of the members
   the way passes forward and of those whose two ends lie in a part it passes (a bypass beside

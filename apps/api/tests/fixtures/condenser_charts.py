@@ -21,7 +21,8 @@ Each case is the shipped project with ``edits`` (component fields set, in order)
 - ``winter``: its own Winter case, S1 (P1 alone, F2 to F7 failed closed), with P1's system curve
   (its limit point at F1's setpoint, C3).
 - ``basin15``: the base case with the basin's level 15.0 m (the photo's 14.4 m lower curve; its
-  group curve's point at the shutoff rise falls at -6.08e-15 m3/s).
+  group curve's point at the shutoff rise fell at -6.08e-15 m3/s on 1.6.4, and is 0.0 since
+  1.6.5, CLAUDE.md D21).
 - ``p6off``: a status-only case S2 "5 of 6 running", P6 off, as D24's lineups make one; only its
   group curve is kept (its ring: the station duty).
 - ``single24``: one pump and one chiller line (P2 to P6 off, F2 to F7 failed closed, no

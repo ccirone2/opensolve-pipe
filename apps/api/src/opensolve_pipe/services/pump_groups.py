@@ -1440,12 +1440,18 @@ def point_station_flow(
     reporting floor of one link (a lineup at its shutoff rise: −1.15·10⁻¹⁴ m³/s), and is still
     round-off (1.6.5; CLAUDE.md D21)."""
     q = station_flow(built, station, flows)
+    return 0.0 if abs(q) <= station_tolerance(built, station, outer) else q
+
+
+def station_tolerance(built: BuiltNetwork, station: Station, outer: OuterLoopResult) -> float:
+    """m³/s: the solver's continuity tolerance (``zero_flow_tolerance``) summed over the
+    station's nodes, the resolution of the net flow from S at a solve (``point_station_flow``)."""
     nodes = {
         end
         for link in station.interior_links
         for end in (built.network.links[link].start, built.network.links[link].end)
     }
-    return 0.0 if abs(q) <= len(nodes) * zero_flow_tolerance(outer.gga.flows) else q
+    return len(nodes) * zero_flow_tolerance(outer.gga.flows)
 
 
 def zero_flow_tolerance(flows: FloatArray) -> float:
@@ -1553,10 +1559,21 @@ def _solve_point(
             component_ids=tuple(outer.oscillating_components),
         )
     flows, _ = reported_flows(built.network, outer)
+    q_st = point_station_flow(built, station, outer, flows)
+    if q_st == 0.0:
+        # No net flow from S: the station's links read 0.0 within the same resolution, so a
+        # member at its shutoff head reads 0.0 beside the station's 0.0, not the round-off its
+        # link kept past one link's reporting floor (the review of loose ends C, F1). A flow
+        # circulating inside the station (a bypass) lies far above it and stays.
+        bound = station_tolerance(built, station, outer)
+        flows = flows.copy()
+        for link in station.interior_links:
+            if abs(float(flows[link])) <= bound:
+                flows[link] = 0.0
     return _Point(
         rise,
         outer,
-        flow=point_station_flow(built, station, outer, flows),
+        flow=q_st,
         members=[_member_point(built, m, outer, flows) for m in station.members],
     )
 

@@ -27,6 +27,8 @@ were dashed only because of PB.
 """
 
 import math
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -155,3 +157,46 @@ def test_a_lineup_whose_running_members_all_read_zero_has_a_flow_of_exactly_zero
     ]
     assert all_zero  # the grid's top reaches the shutoff head (D21 §(h)): the premise
     assert [(p.head, p.flow) for p in all_zero if p.flow != 0.0] == []
+
+
+def _lineup(stopped: tuple[str, ...]) -> dict[str, Any]:
+    data = pgi.lineups_project()
+    for comp in data["components"]:
+        if comp["id"] in stopped:
+            comp["status"] = "off"
+    return data
+
+
+ZERO_FLOW_STATIONS: dict[str, tuple[Callable[[], dict[str, Any]], list[str]]] = {
+    "closed-leg": (pgi.closed_leg_project, MEMBERS),
+    "parallel-ideal": (lambda: pgi._parallel("ideal"), MEMBERS),
+    "parallel-crane": (lambda: pgi._parallel("crane"), MEMBERS),
+    "lineup": (lambda: _lineup(()), ["P1", "P2", "P3", "P4"]),
+    "lineup-P4-off": (lambda: _lineup(("P4",)), ["P1", "P2", "P3", "P4"]),
+    "lineup-P3-off": (lambda: _lineup(("P3",)), ["P1", "P2", "P3", "P4"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(ZERO_FLOW_STATIONS))
+def test_where_the_station_s_flow_is_zero_every_member_reads_zero(name: str) -> None:
+    """At a point where the station's flow is 0.0 (no net flow from S, within the solver's
+    continuity tolerance summed over its nodes), every member reads exactly 0.0 too, within its
+    data: a member at its shutoff head beside the station's 0.0 does not carry the round-off its
+    link kept past one link's reporting floor (on the first 1.6.5 build PA read 1.10·10⁻¹⁴ m³/s
+    at 45 m on ``lineups-closed-leg``, and −1.82·10⁻¹⁴, dashed beyond its data, in the web
+    fixture's scenario S2 of it; the review of loose ends C, F1). By continuity at S, no flow
+    from S means none through the members here (each station's only way from S is through
+    them; none has a bypass)."""
+    make, members = ZERO_FLOW_STATIONS[name]
+    gc = group_curve(Project.model_validate(make()), members)
+    assert gc.converged, gc.message
+    zero = [p for p in gc.points if p.converged and p.flow == 0.0]
+    assert zero  # the grid reaches the shutoff heads (D21 §(h)): the premise
+    bad = [
+        (p.head, m.pump_id, m.flow, m.beyond_data)
+        for p in zero
+        for m in p.members
+        if m.status == "running"
+        and (m.flow != 0.0 or math.copysign(1.0, m.flow) < 0.0 or m.beyond_data)
+    ]
+    assert bad == []

@@ -170,7 +170,16 @@ from .relief import (
     kv_api520,
 )
 from .relief import LAW as RELIEF_LAW
-from .status import HTOL, QTOL, HeldPump, OuterLoopResult, Status, active_state, open_loss
+from .status import (
+    HTOL,
+    MAX_OUTER_ITERATIONS,
+    QTOL,
+    HeldPump,
+    OuterLoopResult,
+    Status,
+    active_state,
+    open_loss,
+)
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import CRANE_DEFAULTS, IDEAL_CONTROL_VALVE
 
@@ -1409,7 +1418,8 @@ def _held_running_note(
     t.value("Curve's highest head s² H₀,max", peak.head, M)
     t.value("Flow at the curve's highest head s Q₀,peak", peak.flow, M3S)
     t.value(
-        "Head across the pump closed, every other element as solved, EGL_d − EGL_s at Q = 0",
+        "Head across the pump closed, every other element's status as solved, EGL_d − EGL_s at "
+        "Q = 0",
         held.closed_head,
         M,
     )
@@ -1418,8 +1428,14 @@ def _held_running_note(
     runs = "It runs, the state that holds"
     if not held.closed_converged:
         closed = (
-            "closed, with every other element as solved, the network's solve does not "
+            "closed, with every other element's status as solved, the network's solve does not "
             "converge, so no closed state of it is shown to hold"
+        )
+    elif held.unsettled:
+        closed = (
+            "closed, with every other element's status as solved, the losses of "
+            f"{', '.join(held.unsettled)} still change after {MAX_OUTER_ITERATIONS} solves, so "
+            "no closed state of it is shown to hold"
         )
     elif t.element_id not in held.changed:
         keeps = (
@@ -1428,7 +1444,7 @@ def _held_running_note(
             else f", {_ineq('EGL_d − EGL_s', held.closed_head, '>', 's² H₀(0)', shutoff)}"
         )
         closed = (
-            "closed, with every other element as solved, its own rule would keep it closed"
+            "closed, with every other element's status as solved, its own rule would keep it closed"
             f"{keeps}, but the rules of {', '.join(others)} change their statuses there, so "
             "that closed state does not hold"
         )
@@ -1436,13 +1452,14 @@ def _held_running_note(
         runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
         within = _ineq("EGL_d − EGL_s", held.closed_head, "≤", "s² H₀(0)", shutoff)
         closed = (
-            "closed, with every other element as solved, the head across it at zero flow is "
-            f"within its shutoff head, {within}, so its rule re-opens it"
+            "closed, with every other element's status as solved, the head across it at zero "
+            f"flow is within its shutoff head, {within}, so its rule re-opens it"
         )
     else:
         closed = (
-            "closed, with every other element as solved, a side of it has no solved head and "
-            "its rules re-open it at every head that side can take (status.zero_flow_openings)"
+            "closed, with every other element's status as solved, a side of it has no solved "
+            "head and its rules re-open it at every head that side can take "
+            "(status.zero_flow_openings)"
         )
         runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
     within = _ineq("EGL_d − EGL_s", head, "≤", "s² H₀,max + Htol", peak.head + HTOL)

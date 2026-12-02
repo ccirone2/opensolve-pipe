@@ -219,8 +219,9 @@ def test_the_held_pump_states_true_inequalities() -> None:
     )
     static = f"{h2 - H_R1:.10g}"  # closed, the head across it is the static head
     assert (
-        "closed, with every other element as solved, the head across it at zero flow is within "
-        f"its shutoff head, EGL_d − EGL_s = {static} m ≤ s² H₀(0) = 30 m, so its rule re-opens it"
+        "closed, with every other element's status as solved, the head across it at zero flow "
+        f"is within its shutoff head, EGL_d − EGL_s = {static} m ≤ s² H₀(0) = 30 m, so its rule "
+        "re-opens it"
     ) in note
     assert (
         f"EGL_d − EGL_s = {head:.10g} m ≤ s² H₀,max + Htol = 31.0001 m (at s Q₀,peak = 0.01 m³/s)"
@@ -246,30 +247,37 @@ def test_the_held_pump_states_true_inequalities() -> None:
     ("held", "words"),
     [
         (
+            (None, True, (), ("T1",)),
+            "closed, with every other element's status as solved, the losses of T1 still change "
+            f"after {solver_status.MAX_OUTER_ITERATIONS} solves, so no closed state of it is "
+            "shown to hold. It runs, the state that holds:",
+        ),
+        (
             (None, False, ()),
-            "closed, with every other element as solved, the network's solve does not converge, "
-            "so no closed state of it is shown to hold. It runs, the state that holds:",
+            "closed, with every other element's status as solved, the network's solve does not "
+            "converge, so no closed state of it is shown to hold. It runs, the state that holds:",
         ),
         (
             (None, True, ("PU",)),
-            "closed, with every other element as solved, a side of it has no solved head and its "
-            "rules re-open it at every head that side can take (status.zero_flow_openings). Its "
-            "rule has no state it can keep",
+            "closed, with every other element's status as solved, a side of it has no solved "
+            "head and its rules re-open it at every head that side can take "
+            "(status.zero_flow_openings). Its rule has no state it can keep",
         ),
     ],
 )
 def test_the_note_says_why_a_closed_state_was_not_taken(
-    monkeypatch: pytest.MonkeyPatch, held: tuple[None, bool, tuple[str, ...]], words: str
+    monkeypatch: pytest.MonkeyPatch, held: tuple[Any, ...], words: str
 ) -> None:
     """The closed-state check's other outcomes (``status.HeldPump``: no head, whether that solve
-    converged, the elements whose rules change), substituted on the drooping line, give their own
-    words (the check itself is ``test_a_closed_state_that_holds_is_taken``)."""
+    converged, the elements whose rules change, the branches whose losses did not settle),
+    substituted on the drooping line, give their own words (the check itself is
+    ``test_a_closed_state_that_holds_is_taken``)."""
     check = solver_status._closed_state_holds
     record = solver_status.HeldPump(*held)
 
-    def substitute(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any]:
-        _, _, solve = check(*args, **kwargs)
-        return False, record, solve
+    def substitute(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any, Any]:
+        _, _, solve, settled = check(*args, **kwargs)
+        return False, record, solve, settled
 
     monkeypatch.setattr(solver_status, "_closed_state_holds", substitute)
     state = solve_line(DROOPING, 31.5)
@@ -358,3 +366,80 @@ def test_a_closed_state_that_moves_another_pump_is_not_taken() -> None:
     closed, stated = float(found.group(1)), float(found.group(2))
     assert stated == pytest.approx(shutoff, rel=1e-9)
     assert closed > shutoff
+
+
+STATIONS = {
+    "crane_released_16": "a closed trial with the running state's tee K values",
+    "crane_untested_29_5": "cycle states solved while the tees' losses settled",
+    "ideal_both_held_29_5": "two pumps held at once, from a state with one closed",
+}
+"""Two pumps in parallel on drooping curves (the review of loose ends C, findings I2-1 to I2-3):
+the first 1.6.5 build ended "statuses oscillate" on each, through the path named, although a
+state the rules keep exists (found by the review with one pump off)."""
+
+
+@pytest.mark.parametrize("name", sorted(STATIONS))
+def test_a_parallel_station_reaches_a_state_its_rules_keep(name: str) -> None:
+    """Every pump is either running at forward flow within its curve's highest point (held, with
+    its note, where above its shutoff head) or at no flow with the head across it above its
+    shutoff head, where EPANET 2.2's rule keeps it closed; every element's energy law holds (the
+    reference's own laws, ``network_check``). The heads are compared with the curve's points
+    (test inputs), not with any solver value."""
+    project = _load(name)
+    state = solve_project(project)
+    assert state.converged, f"{STATIONS[name]}: {state.convergence.message}"
+    assert not _energy_problems(project, state)
+    running = 0
+    for pump_id, pump in sorted(state.pump_results.items()):
+        shutoff, peak = _shutoff_and_peak(project, pump_id)
+        head = _head_across(state, pump_id)
+        if pump.status == "running":
+            running += 1
+            assert pump.operating_flow > 0.0, (pump_id, pump.operating_flow)
+            assert head <= peak + HTOL, (pump_id, head, peak)
+            if head > shutoff + HTOL:
+                [note] = [n for n in notes(state, pump_id) if n.startswith("Running")]
+                assert note.startswith("Running above its shutoff head"), note
+        else:
+            assert pump.status == "no_flow", (pump_id, pump.status)
+            assert head > shutoff, (pump_id, head, shutoff)  # closed holds by EPANET 2.2's rule
+    assert running >= 1
+
+
+def test_a_closed_trial_that_does_not_hold_leaves_the_loop_as_it_was(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The closed-state check updates copies of the Crane tees' trackers, but solves with the
+    network's own leg laws (``status._closed_state_holds``). Where closed does not hold, the
+    held state stands: every tracker (its K values in use, its history, its final correlation)
+    and every leg law are as before the trial. The first fix of the review put the laws back
+    through ``_apply``, which also records a change: it appended to each history and dropped
+    each final correlation the results report."""
+    check = solver_status._closed_state_holds
+    seen: list[str] = []
+
+    def snapshot(built: Any, branches: dict[str, Any]) -> dict[str, Any]:
+        laws = {
+            leg: dict(vars(built.network.links[leg].law))
+            for tracker in branches.values()
+            for leg in tracker.geometry.legs.values()
+        }
+        trackers = {
+            bid: (t.solution, list(t.history), t.final, t.final_flows, t.held_step)
+            for bid, t in branches.items()
+        }
+        return {"laws": laws, "trackers": trackers}
+
+    def watched(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any, Any]:
+        built, branches, pump_id = args[0], args[2], args[3]
+        before = snapshot(built, branches)
+        out = check(*args, **kwargs)
+        if not out[0] and branches:
+            assert snapshot(built, branches) == before, pump_id
+            seen.append(pump_id)
+        return out
+
+    monkeypatch.setattr(solver_status, "_closed_state_holds", watched)
+    state = solve_project(_load("crane_released_16"))
+    assert state.converged, state.convergence.message
+    assert seen  # a trial with Crane tees that does not hold: the premise

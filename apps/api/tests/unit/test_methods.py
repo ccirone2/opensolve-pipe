@@ -491,34 +491,45 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
     assert "its reverse-flow test is kept" in held_pump
     assert "saying that statuses oscillate between states already solved" in held_pump
     assert "now runs at 0.01388 m³/s and 30.40 m" in held_pump
-    assert "is solved once closed, every other element in its final status" in held_pump
+    # the cycles the review of loose ends C found (I2-1 to I2-3), held too
+    assert "too where the cycle passes through a Crane tee's loss updates" in held_pump
+    assert "where two pumps in parallel are held at once" in held_pump
+    assert "is solved closed, every other element in its final status and the tees' losses" in (
+        held_pump
+    )
+    assert "where the losses do not settle within the limit on outer iterations" in held_pump
     assert "where no status rule changes any status there, that closed state holds" in held_pump
     assert "A speed-controlled pump is never held" in held_pump
     assert "so such a solve still ends not converged (statuses oscillate)" in held_pump
     assert "is still reported at no flow, even where a running point exists" in held_pump
     assert "EGL_d − EGL_s ≤ s²H₀,max + Htol at s·Q₀,peak" in held_pump
     assert "only where a pump is held; no flag is added" in held_pump
-    assert "the solve reports the operating point at the lower flow" in held_pump
-    assert held_pump.endswith("nothing in the method chooses it deliberately (a known limit).")
+    # which of several points: not chosen, either may be reported (I2-4)
+    assert "the solve reports the one its iterations reach" in held_pump
+    assert "at the lower flow on some networks and at the higher on others" in held_pump
+    assert held_pump.endswith("a pump started from rest reaches the lowest (a known limit).")
     # Item 3 (G): the group curve's and the duty's flows as /solve reports them.
     assert group_flows.startswith(
         "A pump group's curve, at every point and at the duty, now reads each pump's flow and "
         "the station's flow from the solve's flows as /solve reports them"
     )
     assert "A pump that runs behind a closed valve reads 0 at every rise" in group_flows
-    assert "a station whose pumps all read 0 has a flow of exactly 0" in group_flows
+    # at a point with no flow from the inlet, the station's links within that tolerance read 0
+    assert "so a pump at its shutoff head reads 0 beside the station's 0" in group_flows
+    assert "a flow circulating inside the station, through a bypass" in group_flows
     assert "on 1.6.4 they carried the solver's round-off" in group_flows  # what it did before
-    assert "A duty whose flow was round-off" in group_flows
-    assert "(every pump off, or every pump at its shutoff head) now has a flow of exactly 0" in (
+    assert "Every duty's flow is read from the reported flows too" in group_flows
+    assert "or a pump whose flow circulates inside the station with none from its inlet" in (
         group_flows
     )
     assert "where 1.6.4 had 6" in group_flows
+    assert "where it was below zero it was already the grid's first flow" in group_flows
     # the point's station flow within the continuity tolerance summed over the station's nodes
     assert "within the solver's continuity tolerance summed over the station's nodes" in (
         group_flows
     )
     # a round-off duty's group system duty check is now made at zero flow, its verdict unchanged
-    assert "its duty check is made at zero flow, in the words its point at zero flow" in (
+    assert "The duty check is then made at zero flow, in the words its point at zero flow" in (
         group_flows
     )
     assert "said that the forced flow passes nowhere or that no steady state carries it" in (

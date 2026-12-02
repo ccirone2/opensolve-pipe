@@ -74,6 +74,8 @@ import {
 import { notLabelledNote, type NotLabelledPoint } from './point-labels';
 import { pressureControlOnly } from './pump-groups';
 import {
+	AT_SHUTOFF_DETAIL,
+	AT_SHUTOFF_WORDS,
 	Formatter,
 	hiddenByDefault,
 	npshRatioCell,
@@ -81,6 +83,7 @@ import {
 	npshRatioSortKeys,
 	pumpStatusLabel,
 	pumpStatusParts,
+	runsAtShutoff,
 	type Column,
 	type PumpStatusParts
 } from './results';
@@ -2195,6 +2198,22 @@ export const MEMBER_STATUS_WORDS: Readonly<Record<string, string>> = {
 	off: 'Off',
 	no_flow: 'No flow'
 };
+
+/**
+ * A member's status at a point or at the duty in words (MEMBER_STATUS_WORDS; `unknown` words a
+ * status this app does not know), a running member at exactly zero flow qualified as the State
+ * column qualifies a pump: "Running (no flow: at its shutoff head)" (AT_SHUTOFF_DETAIL). A
+ * member's flow at a point is reported by the solve's own rules (exactly 0 at round-off or in a
+ * dead end, METHOD_VERSION 1.6.5), so a member on behind a closed valve reads so at every rise.
+ */
+export function memberStatusWords(
+	m: { status: string; flow: number },
+	unknown: (status: string) => string = (status) => status
+): string {
+	const word = MEMBER_STATUS_WORDS[m.status] ?? unknown(m.status);
+	return runsAtShutoff(m.status, m.flow) ? `${word} ${AT_SHUTOFF_DETAIL}` : word;
+}
+
 const CONTROL_WORDS: Readonly<Record<string, string>> = {
 	active: 'holding its setpoint',
 	max_speed: 'at maximum speed',
@@ -2254,7 +2273,7 @@ function sampleRows(
 				const m = p.members.find((x) => x.pumpId === id);
 				if (!m) return { flow: '—', head: '—', state: '—' };
 				const control = m.controlState ? CONTROL_WORDS[m.controlState] : null;
-				const state = `${MEMBER_STATUS_WORDS[m.status] ?? m.status}${control && m.status === 'running' ? `, ${control}` : ''}${m.beyondData ? ', beyond its data' : ''}`;
+				const state = `${memberStatusWords(m)}${control && m.status === 'running' ? `, ${control}` : ''}${m.beyondData ? ', beyond its data' : ''}`;
 				return {
 					flow: fmt(fromSI(m.flow, flowUnit)),
 					head: m.head === null ? '—' : fmt(fromSI(m.head, headUnit)),
@@ -2433,7 +2452,9 @@ export interface GroupReadoutSample {
 /**
  * "Read along the curves": the group curve's samples in rise order, each with every member's
  * flow and the station's at that rise, exactly as the response gives them (display units, the
- * card's four figures), and the points to mark. Nothing between samples is read.
+ * card's four figures), and the points to mark. Nothing between samples is read. A member that is
+ * not running says its state after its flow ("(no flow)"), and a running one at exactly zero flow
+ * "(running, no flow: at its shutoff head)" (memberStatusWords' qualifier).
  */
 export function groupReadout(
 	response: PumpGroupCurveResponse,
@@ -2463,9 +2484,11 @@ export function groupReadout(
 				const m = p.members.find((x) => x.pumpId === id);
 				if (!m) return [];
 				const state =
-					m.status === 'running'
-						? ''
-						: ` (${MEMBER_STATUS_WORDS[m.status]?.toLowerCase() ?? m.status})`;
+					m.status !== 'running'
+						? ` (${MEMBER_STATUS_WORDS[m.status]?.toLowerCase() ?? m.status})`
+						: runsAtShutoff(m.status, m.flow)
+							? ` (running, ${AT_SHUTOFF_WORDS})`
+							: '';
 				return [{ name: name(id), value: `${fmt(fromSI(m.flow, flowUnit))} ${flowLabel}${state}` }];
 			});
 			const members = pairs.map((pair) => `${pair.name} ${pair.value}`);

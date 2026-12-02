@@ -37,8 +37,10 @@ import {
 	groupMethodsLines,
 	groupNoteLines,
 	groupNotes,
+	groupReadout,
 	groupSampleRows,
 	MEMBER_STATUS_WORDS,
+	memberStatusWords,
 	groupSummary,
 	groupTable,
 	stopRise,
@@ -981,6 +983,78 @@ describe('the data table', () => {
 				{ flow: '—', head: '—', state: '—' }
 			]
 		});
+	});
+});
+
+describe('a member running at exactly zero flow at a point of its group curve (review item 3, C and G)', () => {
+	/**
+	 * Synthetic, and labelled so: lineups-closed-leg's group curve with PB's member points as the
+	 * API reports them from METHOD_VERSION 1.6.5 (G: a member's flow by the solve's own rules, so
+	 * PB, on behind the closed valve VB, is exactly 0 and within its data at every rise). The
+	 * fixture's 1.6.4 response carries the solver's noise there (−2.6e-21 m³/s at most) until the
+	 * fixture is regenerated.
+	 */
+	function closedLeg(): PumpGroupCurveResponse {
+		const response = structuredClone(responseOf(named('lineups-closed-leg')));
+		for (const p of response.points) {
+			for (const member of p.members) {
+				if (member.pumpId === 'PB') Object.assign(member, { flow: 0, beyondData: false });
+			}
+		}
+		return response;
+	}
+
+	it('words a member by its status and flow: running at exactly zero flow says so, nothing else changes', () => {
+		expect(memberStatusWords({ status: 'running', flow: 0 })).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
+		expect(memberStatusWords({ status: 'running', flow: -0 })).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
+		expect(memberStatusWords({ status: 'running', flow: 1e-14 })).toBe('Running');
+		expect(memberStatusWords({ status: 'no_flow', flow: 0 })).toBe('No flow');
+		expect(memberStatusWords({ status: 'off', flow: 0 })).toBe('Off');
+		expect(memberStatusWords({ status: 'surging', flow: 0 }, (x) => `[${x}]`)).toBe('[surging]');
+		for (const [status, word] of Object.entries(MEMBER_STATUS_WORDS)) {
+			expect(memberStatusWords({ status, flow: 0.01 })).toBe(word);
+		}
+	});
+
+	it("the data table says it at every rise, the other member's words as before", () => {
+		const c = named('lineups-closed-leg');
+		const response = closedLeg();
+		const rows = groupSampleRows(response, response.station.memberIds, prefsOf(c));
+		expect(response.station.memberIds).toEqual(['PA', 'PB']);
+		expect(rows).toHaveLength(response.points.length);
+		for (const row of rows) {
+			expect(row.members[1]).toEqual({
+				flow: '0',
+				head: expect.any(String),
+				state: 'Running (no flow: at its shutoff head)'
+			});
+			// PA's reported flow is not zero at any rise of this curve, so its words are unchanged.
+			expect(row.members[0]!.state).toMatch(/^Running(, beyond its data)?$/);
+		}
+	});
+
+	it('the readout names its state after its flow, as it does for a member that is not running', () => {
+		const c = named('lineups-closed-leg');
+		const response = closedLeg();
+		const name = (id: string) => c.project.components.find((x) => x.id === id)!.name;
+		const readout = groupReadout(response, name, prefsOf(c));
+		expect(readout).toHaveLength(response.points.length);
+		for (const sample of readout) {
+			expect(sample.text).toContain('Pump PB 0 L/s (running, no flow: at its shutoff head), group');
+			expect(sample.parts.pairs[1]).toEqual({
+				name: 'Pump PB',
+				value: '0 L/s (running, no flow: at its shutoff head)'
+			});
+		}
+		// A member held at zero flow keeps its words: dead-headed's PB, where it is held.
+		const held = named('dead-headed');
+		const words = groupReadout(responseOf(held), (id) => id, prefsOf(held)).map((r) => r.text);
+		expect(words.some((t) => t.includes('PB 0 L/s (no flow)'))).toBe(true);
+		expect(words.some((t) => t.includes('running, no flow'))).toBe(false);
 	});
 });
 

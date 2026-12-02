@@ -35,14 +35,16 @@ the ports' EGLs following from EGL(S) = 0, EGL(D) = ΔH, the header pipes and th
 the flows; a leg whose pump is stopped carries no flow, which holds when the head across it at
 zero flow exceeds the pump's shutoff head s²H₀(0) (the status rule, CLAUDE.md D9, EPANET 2.2
 pumpstatus; a check valve closes it the same way), and a running pump's head never exceeds its
-shutoff head (the same rule, which on a drooping curve leaves rises with no state at all,
-``no_state_band``). The running legs are found with ``scipy.optimize.root`` (hybr) and the
-stopped ones by that rule (``ladder_state``, every subset of running legs tried); the rise at
-which a leg stops is the root of its equation at q → 0⁺ with the others running (``stop_rise``;
-with Crane tees also read at the tie pattern of a dead leg, one end of the band of heads a dead
-leg's port can have). The case's own solve (the duty) is the same station between its outside
-pipes, EGL(S) = H_R1 − h_L0(Q) and EGL(D) = H_R2 + h_Lout(Q) (``ladder_duty``). A leg may hold
-pumps in series (``Leg.boosters``): the 2 × 2 mixed station.
+shutoff head (the same rule, which on a drooping curve leaves rises with no consistent state,
+``no_state_band``; there, from METHOD_VERSION 1.6.5, the pump runs at its running point when
+that point's head stays within its curve's highest point, loose ends C item II, CLAUDE.md D9:
+``drooping_point``, ``drooping_duty``). The running legs are found with
+``scipy.optimize.root`` (hybr) and the stopped ones by that rule (``ladder_state``, every subset
+of running legs tried); the rise at which a leg stops is the root of its equation at q → 0⁺ with
+the others running (``stop_rise``; with Crane tees also read at the tie pattern of a dead leg,
+one end of the band of heads a dead leg's port can have). The case's own solve (the duty) is the
+same station between its outside pipes, EGL(S) = H_R1 − h_L0(Q) and EGL(D) = H_R2 + h_Lout(Q)
+(``ladder_duty``). A leg may hold pumps in series (``Leg.boosters``): the 2 × 2 mixed station.
 
 Series and single-pump stations are scalar: Q from Σ s_i² H₀ᵢ(Q/s_i) − h_between(Q) = ΔH by
 brentq; a flow-controlled member (CLAUDE.md D11) holds Q_set while the head across it lies in
@@ -1285,11 +1287,15 @@ def pump_flow_at_head(curve: PumpCurve, speed: float, head: float) -> float:
 
 def no_state_band(leg: Leg) -> tuple[float, float]:
     """For a drooping leg between ideal tees (its ends a held rise apart): the rises (r_lo,
-    s²H₀(0)) at which no state satisfies v1's rules. Below the shutoff head the leg has one
-    running state, on the falling side of the hump (``leg_flow_alone``), whose pump head
-    rise + losses exceeds s²H₀(0) from r_lo up, so the rule closes it; closed, the head across
-    it is the rise, below s²H₀(0), so the rule opens it again. Physically the pump runs there
-    (its curve reaches above s²H₀(0)): the solver finds no steady state and says so."""
+    s²H₀(0)) at which EPANET 2.2's rule alone has no consistent state for its pump (CLAUDE.md
+    D9). Below the shutoff head the leg has one running state, on the falling side of the hump
+    (``leg_flow_alone``), whose pump head rise + losses exceeds s²H₀(0) from r_lo up, so the
+    rule closes it; closed, the head across it is the rise, below s²H₀(0), so the rule opens it
+    again. Physically the pump runs there (its curve reaches above s²H₀(0)). To METHOD_VERSION
+    1.6.4 the solver found no steady state there and said so; from 1.6.5 (loose ends C, item II:
+    a fixed-speed pump with no consistent state is reported running at its running point when
+    that point's head stays within the curve's highest point) the pump runs there at
+    ``band_running_flow``."""
 
     def excess(rise: float) -> float:
         q = leg_flow_alone(leg, rise)
@@ -1301,6 +1307,133 @@ def no_state_band(leg: Leg) -> tuple[float, float]:
         raise ValueError("the leg runs at zero rise")
     r_lo = float(brentq(excess, low, shutoff - 1.0e-9, xtol=1.0e-13))
     return r_lo, shutoff
+
+
+def curve_top(curve: PumpCurve, speed: float) -> float:
+    """s² × the curve's largest data head: SciPy's PCHIP is monotone between data points, so this
+    is its highest value over the data (``drooping_peak`` finds the same on ``curve_droop``)."""
+    return speed * speed * max(p.head for p in curve.points)
+
+
+def forward_leg_roots(leg: Leg, rise: float, n: int = 4000) -> list[float]:
+    """Every flow q > 0 with g(q) = rise on the leg (its ends ``rise`` apart): sign changes of
+    g − rise on n flows up to 1.5 × s × the curve's last flow, each refined by brentq. Past the
+    last point a falling end tangent and growing losses keep g falling, so no root lies beyond
+    once g − rise is negative there (asserted: g's slope is negative at the grid's end)."""
+    top = 1.5 * leg.speed * leg.curve.points[-1].flow
+
+    def fn(q: float) -> float:
+        return leg.gain(q) - rise
+
+    grid = np.linspace(top / n, top, n)
+    values = [fn(float(q)) for q in grid]
+    end_slope = (fn(top + 1.0e-9) - fn(top - 1.0e-9)) / 2.0e-9
+    if values[-1] >= 0.0 or end_slope >= 0.0:
+        raise ValueError("the leg's gain does not fall below the rise past the curve")
+    roots = []
+    for a, b, fa, fb in zip(grid, grid[1:], values, values[1:], strict=False):
+        if fb == 0.0 or fa * fb < 0.0:
+            roots.append(float(brentq(fn, a, b, xtol=1.0e-16, rtol=1.0e-15, maxiter=500)))
+    if values[0] <= 0.0:
+        raise ValueError("the leg's gain is below the rise at its smallest flow sampled")
+    return roots
+
+
+def band_running_flow(leg: Leg, rise: float) -> float:
+    """Item II's running point of a drooping leg held at a rise in its band (``no_state_band``):
+    the leg's one forward root (``forward_leg_roots``: g(0) = s²H₀(0) − 0 exceeds the rise, so g
+    falls through it once), stable (the pump's slope below the losses' along the leg, the
+    held rise fixed), its pump head above s²H₀(0) and within the curve's highest point."""
+    roots = forward_leg_roots(leg, rise)
+    if len(roots) != 1:
+        raise ValueError(f"{len(roots)} forward roots at rise {rise}")
+    [q] = roots
+    if abs(q - leg_flow_alone(leg, rise)) > 1.0e-12:
+        raise ValueError("the root differs from leg_flow_alone's")
+    head = el.pump_head(leg.curve, leg.speed, q)
+    if not el.shutoff_head(leg.curve, leg.speed) < head <= curve_top(leg.curve, leg.speed):
+        raise ValueError(f"the pump head {head} is not in (shutoff, top]")
+    pump_slope = leg.speed * el.head_fit(leg.curve).slope(q / leg.speed)
+    loss_slope = (leg.losses(q + 1.0e-9) - leg.losses(q - 1.0e-9)) / 2.0e-9
+    if pump_slope >= loss_slope:
+        raise ValueError("the running point is not stable")
+    return q
+
+
+def drooping_point(ladder: Ladder, rise: float) -> LadderPoint:
+    """The drooping ladder (``drooping_ladder``) at a held rise by EPANET 2.2's rule and, where
+    that leaves PD without a consistent state, item II (CLAUDE.md D9, METHOD_VERSION 1.6.5). Its
+    tees are ideal and it has no headers, so each leg's ends are S and D themselves and each leg
+    is solved alone: PA (falling curve) by ``leg_flow_alone``; PD running at its one forward root
+    below r_lo (head at or below its shutoff head) and in its band (r_lo, s²H₀(0)] (item II,
+    ``band_running_flow``), closed above s²H₀(0) (the head across it at zero flow exceeds its
+    shutoff head: EPANET's rule holds it there)."""
+    assert ladder.loss_model == "ideal"
+    assert ladder.suction_headers == ()
+    assert ladder.discharge_headers == ()
+    leg_d, leg_a = ladder.legs
+    r_lo, shutoff = no_state_band(leg_d)
+    if rise > shutoff:
+        q_d = 0.0
+    elif rise > r_lo:
+        q_d = band_running_flow(leg_d, rise)
+    else:
+        q_d = leg_flow_alone(leg_d, rise)
+    flows = [q_d, leg_flow_alone(leg_a, rise)]
+    running = [k for k, q in enumerate(flows) if q > 0.0]
+    point = LadderPoint(rise, flows, running, port_heads(ladder, flows, rise))
+    for k in running:
+        assert abs(point.heads.suction[k]) <= 1.0e-12
+        assert abs(point.heads.discharge[k] - rise) <= 1.0e-12
+    return point
+
+
+def drooping_outside(r2_level: float) -> Outside:
+    """``drooping_project``'s outside: R1 (H 3 m) → L1 → S; D → L2 → R2 (H 20 m + its level)."""
+    return Outside(3.0, 20.0 + r2_level, LADDER_INLET, Line(0.1541, 60.0, (("exit", 1),)))
+
+
+def drooping_duty(r2_level: float) -> Duty:
+    """``drooping_project``'s own solve with PD in its band (item II): both legs running
+    (``ladder_duty``), checked to be the one state the rules allow.
+
+    - PD's head at the duty lies above its shutoff head and within its curve's highest point,
+      so EPANET's rule would close it; closed (PA alone, ``ladder_duty`` with PA running), the
+      rise across the station, which is the head across PD at zero flow, is below its shutoff
+      head, so the rule opens it again: no consistent state, and item II runs it.
+    - Uniqueness: parametrized by PD's flow q_d (its leg sets the rise, g_d(q_d), on either side
+      of the hump), PA's flow follows from that rise (``leg_flow_alone``), and the outside's rise
+      at the total, H_R2 − H_R1 + h_L1(Q) + h_L2(Q), must equal it; that residual changes sign
+      once over q_d from 0 to the curve's last flow (sampled), so PD has one running point."""
+    ladder, outside = drooping_ladder(), drooping_outside(r2_level)
+    leg_d, leg_a = ladder.legs
+    duty = ladder_duty(ladder, outside, [0.024, 0.035])
+    head_d = el.pump_head(leg_d.curve, leg_d.speed, duty.flows[0])
+    if not leg_d.shutoff < head_d <= curve_top(leg_d.curve, leg_d.speed):
+        raise ValueError(f"PD's head {head_d} at the duty is not in its band")
+    alone = ladder_duty(ladder, outside, [0.035], running=[1])
+    if alone.rise >= leg_d.shutoff:
+        raise ValueError("closed, PD would stay closed: EPANET's rule has a state")
+
+    def outside_rise(total: float) -> float:
+        assert outside.inlet is not None
+        return (
+            outside.h2
+            - outside.h1
+            + outside.inlet.head_loss(total, NU)
+            + outside.outlet.head_loss(total, NU)
+        )
+
+    def residual(q_d: float) -> float:
+        rise = leg_d.gain(q_d)
+        return outside_rise(q_d + leg_flow_alone(leg_a, rise)) - rise
+
+    grid = np.linspace(1.0e-6, leg_d.curve.points[-1].flow, 2000)
+    values = [residual(float(q)) for q in grid]
+    changes = sum(1 for a, b in itertools.pairwise(values) if a * b <= 0.0)
+    if changes != 1:
+        raise ValueError(f"{changes} sign changes: PD's running point is not unique")
+    return duty
 
 
 # --------------------------------------------------------------------------- a bypass (PG12)

@@ -1,0 +1,360 @@
+"""A fixed-speed pump on a curve that rises above its shutoff head (loose ends C, item 2; CLAUDE.md
+D9, a deliberate departure from EPANET 2.2; ``status._no_fixed_point``, ``_closed_state_holds``).
+
+EPANET 2.2's pumpstatus closes a running pump whose head exceeds its shutoff head s²H₀(0) + Htol
+and re-opens a closed one once the head across it is within s²H₀(0) (``status.pump_status``).
+EPANET accepts only head curves that fall with flow, where no running point lies above the
+shutoff head. On a curve that rises above it, with the static head just below it, the running
+point does: open, the rule closes the pump; closed, with the static head across it, the rule
+re-opens it. 1.6.4 ended "statuses oscillate". The one state of the two that holds is running:
+the pump is held open, its head test against its curve's highest point, while closed it would
+re-open. With the static head above the shutoff head (loose ends CS-2's band) the closed state
+holds and the pump stays at no flow, as the owner decided (B2).
+
+The line is the reference suite's ``derivations_messages_a2.PumpLine``: R1 (2 m) → L1, 10 m of
+0.1 m pipe → PU → L2, 20 m of 0.1 m pipe → R2, roughness 4.5·10⁻⁵ m, 998 kg/m³ and 1 mPa·s (test
+inputs). Its running point is the root of H(Q) = (h2 − 2 m) + h_L1(Q) + h_L2(Q), written out here
+from the cited functions (CLAUDE.md D8): H(Q) SciPy's PchipInterpolator through the curve's
+points (Fritsch–Carlson; design §2.2), h_L = f (L/D) v²/(2g) with f from fluids.friction.Colebrook
+and g fluids.constants.g, solved by brentq; no expected number comes from solver code.
+"""
+
+import json
+import math
+import re
+from collections.abc import Callable, Sequence
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from fluids.constants import g
+from fluids.friction import Colebrook
+from scipy.interpolate import PchipInterpolator
+from scipy.optimize import brentq
+
+from opensolve_pipe.models.components import Pump
+from opensolve_pipe.models.project import Project
+from opensolve_pipe.models.results import SolvedState
+from opensolve_pipe.services.solver import solve_project
+from opensolve_pipe.services.solver import status as solver_status
+from tests.reference import network_check as nc
+from tests.reference.derivations_messages_a2 import (
+    DROOPING,
+    H_R1,
+    NU,
+    PumpLine,
+)
+from tests.reference.line import ROUGHNESS
+
+D = 0.1
+"""m: the bore of both pipes of the line (``PumpLine``)."""
+L1, L2 = 10.0, 20.0
+"""m: the suction and discharge pipes (``PumpLine`` defaults)."""
+HTOL = 1.0e-4
+"""m: the status head tolerance (design §5, EPANET's Htol)."""
+Q_LOW = 0.002
+"""m³/s: the low end of the root search, turbulent in both pipes (Re ≈ 2.5·10⁴, asserted)."""
+
+F4 = (0.0, 0.01, 0.02, 0.03)
+F5 = (0.0, 0.01, 0.02, 0.03, 0.04)
+SHAPES: dict[str, tuple[tuple[float, float], ...]] = {
+    "drooping": DROOPING,
+    "flat_top": tuple(zip(F4, (30.0, 31.0, 31.0, 20.0), strict=True)),
+    "rise_level": tuple(zip(F4, (30.0, 31.0, 31.0, 31.0), strict=True)),
+    "rising": tuple(zip(F4, (30.0, 31.0, 32.0, 33.0), strict=True)),
+    "droop_then_rise": tuple(zip(F4, (30.0, 31.0, 28.0, 33.0), strict=True)),
+    "two_maxima": tuple(zip(F5, (30.0, 31.0, 29.0, 31.0, 20.0), strict=True)),
+}
+"""Curves (m³/s, m) that rise above their 30 m shutoff head to a highest point of 31 to 33 m
+(test inputs)."""
+OSCILLATE = "statuses oscillate between states already solved (components: PU)"
+
+
+def pipe_loss(q: float, length: float) -> float:
+    """Darcy–Weisbach head loss of one line pipe, m (turbulent; asserted)."""
+    area = math.pi * D * D / 4.0
+    v = q / area
+    reynolds = v * D / NU
+    assert reynolds >= 4000.0, reynolds
+    return float(Colebrook(reynolds, ROUGHNESS / D)) * length / D * v * v / (2.0 * g)
+
+
+def mismatch(points: Sequence[tuple[float, float]], h2: float) -> Callable[[float], float]:
+    """Q -> pump head minus system head, m, on the curve's points (PCHIP)."""
+    flows, heads = zip(*points, strict=True)
+    curve = PchipInterpolator(flows, heads)
+
+    def f(q: float) -> float:
+        return float(curve(q)) - (h2 - H_R1 + pipe_loss(q, L1) + pipe_loss(q, L2))
+
+    return f
+
+
+def running_points(points: Sequence[tuple[float, float]], h2: float) -> list[float]:
+    """Every root of ``mismatch`` on [Q_LOW, the last point's flow], refined by brentq."""
+    f = mismatch(points, h2)
+    grid = np.linspace(Q_LOW, points[-1][0], 3001)
+    roots: list[float] = []
+    for a, b in pairwise(float(q) for q in grid):
+        if f(a) == 0.0:
+            roots.append(a)
+        elif f(a) * f(b) < 0.0:
+            roots.append(float(brentq(f, a, b, xtol=1.0e-15)))
+    return roots
+
+
+def pump_head(points: Sequence[tuple[float, float]], q: float) -> float:
+    flows, heads = zip(*points, strict=True)
+    return float(PchipInterpolator(flows, heads)(q))
+
+
+def solve_line(
+    points: Sequence[tuple[float, float]], h2: float, max_iterations: int = 100
+) -> SolvedState:
+    project = PumpLine(tuple(points), h2).project()
+    options = project.settings.solver_options.model_copy(update={"max_iterations": max_iterations})
+    settings = project.settings.model_copy(update={"solver_options": options})
+    return solve_project(project.model_copy(update={"settings": settings}))
+
+
+def notes(state: SolvedState, element: str = "PU") -> list[str]:
+    return state.trace.elements[element].notes
+
+
+def pumps_section(state: SolvedState) -> tuple[list[str], list[str]]:
+    [section] = [s for s in state.trace.methods.sections if s.title == "Pumps"]
+    return section.items, section.references
+
+
+@pytest.mark.parametrize("max_iterations", [100, 1000])
+@pytest.mark.parametrize("h2", [31.5, 31.0])
+def test_a_drooping_curve_just_below_its_shutoff_head_runs(h2: float, max_iterations: int) -> None:
+    """Static heads 29.5 and 29.0 m against the drooping curve's 30 m shutoff head: one running
+    point, above the shutoff head and within the curve's 31 m peak, at both Maximum iterations
+    (Newton converges in a few iterations; the limit plays no part)."""
+    [q] = running_points(DROOPING, h2)
+    head = pump_head(DROOPING, q)
+    assert 30.0 + HTOL < head <= 31.0  # EPANET's head test would close it; within the peak
+    state = solve_line(DROOPING, h2, max_iterations)
+    assert state.converged, state.convergence.message
+    pump = state.pump_results["PU"]
+    assert pump.status == "running"
+    assert pump.operating_flow == pytest.approx(q, rel=1e-9)
+    assert pump.operating_head == pytest.approx(head, rel=1e-9)
+    assert not [f.code for f in state.flags if f.component_id == "PU"]  # a valid running point
+
+
+@pytest.mark.parametrize("static", [29.5, 30.0])
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_every_shape_runs_at_its_running_point(shape: str, static: float) -> None:
+    """At the shutoff head less 0.5 m and at the shutoff head itself, where closed the head
+    across the pump, the static head, is within its shutoff head: each curve runs at its one
+    running point within its points, above the shutoff head and within its highest point. On
+    'two_maxima' Newton's default start lands on a reverse root of the rising start tangent,
+    which the open state solved again from zero flow does not (``_no_fixed_point``'s retry)."""
+    points = SHAPES[shape]
+    h2 = H_R1 + static
+    [q] = running_points(points, h2)
+    head = pump_head(points, q)
+    peak = max(h for _, h in points)
+    assert 30.0 + HTOL < head <= peak + HTOL
+    state = solve_line(points, h2)
+    assert state.converged, state.convergence.message
+    pump = state.pump_results["PU"]
+    assert pump.status == "running"
+    assert pump.operating_flow == pytest.approx(q, rel=1e-9)
+    assert pump.operating_head == pytest.approx(head, rel=1e-9)
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+def test_the_cs2_band_stays_at_no_flow(shape: str) -> None:
+    """R2 at 32.3 m: the static head, 30.3 m, is above the shutoff head, so the closed state
+    holds and EPANET 2.2's rule keeps the pump at no flow (loose ends CS-2, the owner's answer
+    B2), although running points exist on the curve."""
+    state = solve_line(SHAPES[shape], 32.3)
+    assert state.converged, state.convergence.message
+    pump = state.pump_results["PU"]
+    assert pump.status == "no_flow"
+    assert pump.operating_head == pytest.approx(32.3 - H_R1, abs=1e-9)
+    assert not any("rises above its shutoff head" in item for item in pumps_section(state)[0])
+
+
+def test_a_running_point_above_the_highest_point_is_not_held() -> None:
+    """The rising curve at a static head of 28 m: its running point lies beyond its last point,
+    on the rising end tangent, above the curve's highest point (33 m). No pump is held there:
+    the solve ends not converged with 1.6.4's words."""
+    points = SHAPES["rising"]
+    h2 = H_R1 + 28.0
+    flows, heads = zip(*points, strict=True)
+    slope = float(PchipInterpolator(flows, heads).derivative()(flows[-1]))
+
+    def beyond(q: float) -> float:  # the end tangent past the last point
+        return (
+            heads[-1] + slope * (q - flows[-1]) - (h2 - H_R1 + pipe_loss(q, L1) + pipe_loss(q, L2))
+        )
+
+    assert not running_points(points, h2)
+    q = brentq(beyond, flows[-1], 2.0 * flows[-1], xtol=1.0e-15)
+    assert heads[-1] + slope * (q - flows[-1]) > max(heads) + HTOL
+    state = solve_line(points, h2)
+    assert not state.converged
+    assert state.convergence.message.endswith(OSCILLATE)
+
+
+def test_the_held_pump_states_true_inequalities() -> None:
+    """CLAUDE.md D10: the trace states the inequalities that hold at the solved state (the
+    running note's 'within its shutoff head' would be false), and the methods summary says what
+    was done, only in a solve in which a pump was held."""
+    h2 = 31.5
+    [q] = running_points(DROOPING, h2)
+    head = pump_head(DROOPING, q)
+    state = solve_line(DROOPING, h2)
+    assert state.converged, state.convergence.message
+    [note] = [n for n in notes(state) if n.startswith("Running")]
+    assert note.startswith(
+        f"Running above its shutoff head: EGL_d − EGL_s = {head:.10g} m > s² H₀(0) + Htol = "
+        "30.0001 m, which EPANET 2.2's pumpstatus would close"
+    )
+    static = f"{h2 - H_R1:.10g}"  # closed, the head across it is the static head
+    assert (
+        "closed, with every other element as solved, the head across it at zero flow is within "
+        f"its shutoff head, EGL_d − EGL_s = {static} m ≤ s² H₀(0) = 30 m, so its rule re-opens it"
+    ) in note
+    assert (
+        f"EGL_d − EGL_s = {head:.10g} m ≤ s² H₀,max + Htol = 31.0001 m (at s Q₀,peak = 0.01 m³/s)"
+    ) in note
+    assert f"Q = {q:.10g} m³/s ≥ −Qtol" in note
+    assert "CLAUDE.md D9: a deliberate departure from EPANET 2.2" in note
+    items, references = pumps_section(state)
+    [held] = [item for item in items if "rises above its shutoff head" in item]
+    assert "(this solve: PU)" in held
+    assert any("decision D9" in r for r in references)
+
+    normal = solve_line(DROOPING, 30.0)  # static 28 m: running within its shutoff head
+    assert normal.converged
+    assert any(
+        n.startswith("Running: the head across the pump stays within") for n in notes(normal)
+    )
+    items, references = pumps_section(normal)
+    assert not any("rises above its shutoff head" in item for item in items)
+    assert not any("decision D9" in r for r in references)
+
+
+@pytest.mark.parametrize(
+    ("held", "words"),
+    [
+        (
+            (None, False, ()),
+            "closed, with every other element as solved, the network's solve does not converge, "
+            "so no closed state of it is shown to hold. It runs, the state that holds:",
+        ),
+        (
+            (None, True, ("PU",)),
+            "closed, with every other element as solved, a side of it has no solved head and its "
+            "rules re-open it at every head that side can take (status.zero_flow_openings). Its "
+            "rule has no state it can keep",
+        ),
+    ],
+)
+def test_the_note_says_why_a_closed_state_was_not_taken(
+    monkeypatch: pytest.MonkeyPatch, held: tuple[None, bool, tuple[str, ...]], words: str
+) -> None:
+    """The closed-state check's other outcomes (``status.HeldPump``: no head, whether that solve
+    converged, the elements whose rules change), substituted on the drooping line, give their own
+    words (the check itself is ``test_a_closed_state_that_holds_is_taken``)."""
+    check = solver_status._closed_state_holds
+    record = solver_status.HeldPump(*held)
+
+    def substitute(*args: Any, **kwargs: Any) -> tuple[bool, Any, Any]:
+        _, _, solve = check(*args, **kwargs)
+        return False, record, solve
+
+    monkeypatch.setattr(solver_status, "_closed_state_holds", substitute)
+    state = solve_line(DROOPING, 31.5)
+    assert state.converged
+    [note] = [n for n in notes(state) if n.startswith("Running above its shutoff head")]
+    assert words in note
+
+
+# --------------------------------------------------------------------------- pumps in parallel
+
+DATA = Path(__file__).parent / "data" / "held_pumps"
+
+
+def _load(name: str) -> Project:
+    record: dict[str, Any] = json.loads((DATA / f"{name}.json").read_text())
+    return Project.model_validate(record["project"])
+
+
+def _shutoff_and_peak(project: Project, pump_id: str) -> tuple[float, float]:
+    """(s² H₀(0), s² × the highest point's head) from the curve's points (its first at Q = 0)."""
+    [pump] = [c for c in project.components if isinstance(c, Pump) and c.id == pump_id]
+    [curve] = [c for c in project.pump_library if c.id == pump.curve_id]
+    assert curve.points[0].flow == 0.0
+    s2 = pump.speed**2
+    return s2 * curve.points[0].head, s2 * max(p.head for p in curve.points)
+
+
+def _head_across(state: SolvedState, pump_id: str) -> float:
+    nodes = state.node_results
+    return nodes[f"{pump_id}:discharge"].egl - nodes[f"{pump_id}:suction"].egl
+
+
+def _energy_problems(project: Project, state: SolvedState) -> dict[str, float]:
+    flows = {cid: link.flow for cid, link in state.link_results.items()}
+    egl = {key: node.egl for key, node in state.node_results.items()}
+    residuals = nc.energy_residuals(project, flows, egl, nc.our_model(project))
+    return {cid: r for cid, r in residuals.items() if abs(r) > 1.0e-6}
+
+
+def test_a_closed_state_that_holds_is_taken() -> None:
+    """Two pumps in parallel (random network 50647): the loop holds both running, PU1 above its
+    shutoff head. With PU1 closed and PU2 as solved, the head across PU1 at zero flow is above
+    its shutoff head and every other rule keeps its status: that closed state holds, so EPANET
+    2.2's rule closes PU1 (the owner's CS-2 choice) and the loop goes on with PU2 alone, which
+    is held: closed, the static head across it is within its shutoff head."""
+    project = _load("parallel_50647")
+    state = solve_project(project)
+    assert state.converged, state.convergence.message
+    assert not _energy_problems(project, state)
+    assert state.pump_results["PU1"].status == "no_flow"
+    shutoff, _ = _shutoff_and_peak(project, "PU1")
+    assert _head_across(state, "PU1") > shutoff  # EPANET 2.2's rule keeps it closed
+    pump = state.pump_results["PU2"]
+    assert pump.status == "running"
+    assert pump.operating_flow > 0.0
+    shutoff, peak = _shutoff_and_peak(project, "PU2")
+    assert shutoff + HTOL < _head_across(state, "PU2") <= peak + HTOL  # held: above, within
+    [note] = [n for n in notes(state, "PU2") if n.startswith("Running")]
+    assert note.startswith("Running above its shutoff head")
+    assert "so its rule re-opens it" in note
+
+
+def test_a_closed_state_that_moves_another_pump_is_not_taken() -> None:
+    """Two pumps in parallel (random network 51221): PU1 is held running above its shutoff head.
+    Closed, its own rule would keep it closed, but PU2 alone would run beyond its curve's
+    highest point, where its rule closes it: that closed state does not hold, and no other state
+    of the two pumps does. Both run, PU2 within its shutoff head (EPANET 2.2's rule)."""
+    project = _load("parallel_51221")
+    state = solve_project(project)
+    assert state.converged, state.convergence.message
+    assert not _energy_problems(project, state)
+    for pump_id in ("PU1", "PU2"):
+        assert state.pump_results[pump_id].status == "running"
+        assert state.pump_results[pump_id].operating_flow > 0.0
+    shutoff, peak = _shutoff_and_peak(project, "PU1")
+    assert shutoff + HTOL < _head_across(state, "PU1") <= peak + HTOL
+    shutoff2, _ = _shutoff_and_peak(project, "PU2")
+    assert _head_across(state, "PU2") <= shutoff2 + HTOL
+    [note] = [n for n in notes(state, "PU1") if n.startswith("Running")]
+    found = re.search(
+        r"its own rule would keep it closed, EGL_d − EGL_s = ([0-9.]+) m > s² H₀\(0\) = "
+        r"([0-9.]+) m, but the rules of PU2 change their statuses there",
+        note,
+    )
+    assert found is not None, note
+    closed, stated = float(found.group(1)), float(found.group(2))
+    assert stated == pytest.approx(shutoff, rel=1e-9)
+    assert closed > shutoff

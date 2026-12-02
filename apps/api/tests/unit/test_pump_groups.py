@@ -928,7 +928,9 @@ def test_with_every_member_off_the_range_comes_from_the_pumps_curves() -> None:
     built = build_network(project, fluid_properties(project.fluid))
     sc = group_system_curve(project, ["PA", "PB"], num_points=5)
     assert sc.duty is not None
-    assert abs(sc.duty.flow) < 1e-15  # round-off of the closed members' flows
+    # The closed members' round-off flows are reported as exactly zero, as /solve reports them
+    # (results.reported_flows; 1.6.5): the duty's flow is 0.0, not their raw sum.
+    assert sc.duty.flow == 0.0
     total = sum(
         built.pumps[p].curve.flow_range[1] * built.pumps[p].component.speed for p in ("PA", "PB")
     )
@@ -940,7 +942,10 @@ def test_with_every_member_off_the_range_comes_from_the_pumps_curves() -> None:
     )
     [at] = [p for p in sc.system_points if p.is_duty]
     assert at.flow == sc.duty.flow
-    assert len(sc.system_points) == 6
+    # the duty's flow 0.0 is the grid's first flow (flowMin 0), so it is marked there and adds no
+    # point: the grid's five (on 1.6.4 the raw round-off added a sixth beside Q = 0)
+    assert [p.flow for p in sc.system_points][0] == 0.0
+    assert len(sc.system_points) == 5
 
 
 def test_messages_name_the_station_not_a_pump() -> None:

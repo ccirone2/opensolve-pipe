@@ -52,6 +52,7 @@
 		loadHiddenPanels,
 		loadTableShown,
 		caseNamed,
+		caseStateWords,
 		caseTagOf,
 		MAX_CHART_CASES,
 		offCasesNote,
@@ -567,7 +568,7 @@
 			flow: data.operating ? fmt(data.operating.x) : data.held ? '0' : '—',
 			head: data.operating ? fmt(data.operating.y) : data.held ? fmt(data.held.y) : '—',
 			speed: off ? '—' : formatNumber(result.speed * 100, 4),
-			state: off ? 'Off' : data.held ? 'Held at zero flow' : 'Running'
+			state: caseStateWords(result)
 		},
 		...otherData.map((o) => ({
 			key: o.key,

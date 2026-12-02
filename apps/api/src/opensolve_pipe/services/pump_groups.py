@@ -63,7 +63,13 @@ PSV, whose setpoint is a pressure, is refused. The duty's rise is solved
 first, from the case's solve; then the rises outward, each from its converged neighbour toward
 the duty, so the curve is the branch through the duty (a point that does not converge from
 there is solved again from the initial state). The duty check compares that first point with
-the duty (D13: another steady state at the same rise is possible).
+the duty (D13: another steady state at the same rise is possible). A member's flow and the
+station's flow, at a point and at the duty, are read from the solve's flows as reported
+(``results.reported_flows``: round-off flows and dead-end trees exactly zero, as /solve reports
+them; 1.6.5), so a member on behind a closed valve reads 0.0 at every rise and is beyond its data
+only where its reported flow is; at a point, a station's flow within the solver's continuity
+tolerance summed over its nodes is 0.0 (``point_station_flow``), so a station whose members all
+read 0.0 has a flow of 0.0.
 
 **Group system curve** (slice 4b). The rest of the network with the station's flow Q forced from
 S to D: a copy of the network in which every link inside the station is held closed and one
@@ -133,7 +139,7 @@ from .solver.gga import CONTINUITY_ATOL, CONTINUITY_RTOL, FloatArray
 from .solver.network import LinkKind, SolverLink
 from .solver.npsh import atmospheric_pressure
 from .solver.pumps import operating_speed
-from .solver.results import CONTROL_STATES, RUNNING, build_solved_state
+from .solver.results import CONTROL_STATES, RUNNING, build_solved_state, reported_flows
 from .solver.status import Control, OuterLoopResult, Status, run_outer_loop
 from .solver.system_curve import (
     DEFAULT_RANGE_FACTOR,
@@ -1422,6 +1428,32 @@ def station_flow(built: BuiltNetwork, station: Station, flows: FloatArray) -> fl
     return math.fsum(terms)
 
 
+def point_station_flow(
+    built: BuiltNetwork, station: Station, outer: OuterLoopResult, flows: FloatArray
+) -> float:
+    """Q_st at a point of the group curve (the station solved alone at a rise), m³/s: the net
+    flow from S into the station read from ``flows``, the solve's flows as reported
+    (``results.reported_flows``), and exactly zero where it lies within the solver's continuity
+    tolerance (``zero_flow_tolerance``) summed over the station's nodes. The solve determines each
+    node's net flow only to that tolerance, so the net flow from S is resolved only to their sum:
+    where every member reads 0.0, their round-off can add up in a header from S past the
+    reporting floor of one link (a lineup at its shutoff rise: −1.15·10⁻¹⁴ m³/s), and is still
+    round-off (1.6.5; CLAUDE.md D21)."""
+    q = station_flow(built, station, flows)
+    return 0.0 if abs(q) <= station_tolerance(built, station, outer) else q
+
+
+def station_tolerance(built: BuiltNetwork, station: Station, outer: OuterLoopResult) -> float:
+    """m³/s: the solver's continuity tolerance (``zero_flow_tolerance``) summed over the
+    station's nodes, the resolution of the net flow from S at a solve (``point_station_flow``)."""
+    nodes = {
+        end
+        for link in station.interior_links
+        for end in (built.network.links[link].start, built.network.links[link].end)
+    }
+    return len(nodes) * zero_flow_tolerance(outer.gga.flows)
+
+
 def zero_flow_tolerance(flows: FloatArray) -> float:
     """m³/s: the solver's continuity tolerance at a solve's flows, CONTINUITY_RTOL × the largest
     |flow| + CONTINUITY_ATOL (gga.py). The solve resolves a node's net flow only to it, so a
@@ -1458,7 +1490,12 @@ def _status(data: PumpData, control: Control | None) -> PumpStatus:
     return "off" if data.component.status == "off" else "running" if running else "no_flow"
 
 
-def _member_point(built: BuiltNetwork, pid: str, outer: OuterLoopResult) -> GroupMemberPoint:
+def _member_point(
+    built: BuiltNetwork, pid: str, outer: OuterLoopResult, flows: FloatArray
+) -> GroupMemberPoint:
+    """A member at a solve: ``flows`` are the solve's flows as reported (``reported_flows``:
+    round-off and dead-end flows exactly zero, as /solve's), so a member on behind a closed
+    valve reads 0.0 and ``beyond_data`` follows the reported flow, not the sign of the noise."""
     data = built.pumps[pid]
     control = outer.controls.get(pid)
     status = _status(data, control)
@@ -1468,7 +1505,7 @@ def _member_point(built: BuiltNetwork, pid: str, outer: OuterLoopResult) -> Grou
     head = h_d - h_s if math.isfinite(h_s) and math.isfinite(h_d) else None
     solver_status = control.status if control is not None else None
     speed = _speed(data, solver_status, head)
-    q = float(gga.flows[data.link_index]) if status == "running" else 0.0
+    q = float(flows[data.link_index]) if status == "running" else 0.0
     state: ControlState | None = None
     if data.control is not None:
         state = "off" if status == "off" or solver_status is None else CONTROL_STATES[solver_status]
@@ -1521,11 +1558,23 @@ def _solve_point(
             message=f"not converged: {outer.message}",
             component_ids=tuple(outer.oscillating_components),
         )
+    flows, _ = reported_flows(built.network, outer)
+    q_st = point_station_flow(built, station, outer, flows)
+    if q_st == 0.0:
+        # No net flow from S: the station's links read 0.0 within the same resolution, so a
+        # member at its shutoff head reads 0.0 beside the station's 0.0, not the round-off its
+        # link kept past one link's reporting floor (the review of loose ends C, F1). A flow
+        # circulating inside the station (a bypass) lies far above it and stays.
+        bound = station_tolerance(built, station, outer)
+        flows = flows.copy()
+        for link in station.interior_links:
+            if abs(float(flows[link])) <= bound:
+                flows[link] = 0.0
     return _Point(
         rise,
         outer,
-        flow=station_flow(built, station, outer.gga.flows),
-        members=[_member_point(built, m, outer) for m in station.members],
+        flow=q_st,
+        members=[_member_point(built, m, outer, flows) for m in station.members],
     )
 
 
@@ -1595,7 +1644,8 @@ def _duty(
     pumps: dict[str, PumpResult],
 ) -> PumpGroupDuty:
     gga = outer.gga
-    q_st = station_flow(built, station, gga.flows)
+    flows, _ = reported_flows(built.network, outer)
+    q_st = station_flow(built, station, flows)
     no_flow = abs(q_st) <= zero_flow_tolerance(gga.flows)
     egl_s = _head_at(station.inlet, gga.heads)
     rise = _head_at(station.outlet, gga.heads) - egl_s
@@ -1606,7 +1656,7 @@ def _duty(
             status: PumpStatus = result.status
             speed, flow, head = result.speed, result.operating_flow, result.operating_head
         else:  # isolated, or beside a floating section: no result (results.py)
-            point = _member_point(built, pid, outer)
+            point = _member_point(built, pid, outer, flows)
             status, speed, flow, head = point.status, point.speed, point.flow, None
         members.append(
             PumpGroupDutyMember(

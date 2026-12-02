@@ -133,6 +133,11 @@ EPANET_SPEED_EFFICIENCY = (
 SPEED_CONTROL_DECISION = (
     "OpenSolve Pipe design decision D11 (CLAUDE.md), from docs/proposals/vfd-pump-modes.md."
 )
+PUMP_STATUS_DECISION = (
+    "OpenSolve Pipe design decision D9 (CLAUDE.md): the status rules' deliberate departures "
+    "from EPANET 2.2; EPANET's closed state kept wherever it holds (the owner's answer B2, "
+    "docs/proposals/loose-ends.md §9)."
+)
 GALE = (
     "Gale, D. A theorem on flows in networks. Pacific Journal of Mathematics 7(2), 1957, "
     "1073-1082 (a flow with fixed supplies and demands exists when no node set holds more net "
@@ -623,6 +628,21 @@ def methods_summary(
             "that floor is solved with each FCV of the cut held open too. A side of the pump "
             "that reaches only assigned-flow nodes has no point with a head."
         )
+    held_items: list[str] = []
+    if outer is not None and outer.held_pumps:
+        held_items = [
+            "A pump on a curve that rises above its shutoff head can run with a head above it "
+            "(this solve: " + ", ".join(sorted(outer.held_pumps)) + "). EPANET 2.2's pumpstatus "
+            "closes it there, and closed, with the head across it at zero flow within its "
+            "shutoff head, re-opens it: the rule has no state it can keep (EPANET 2.2 rejects "
+            "a head curve that rises with flow, error 227). Such a pump runs, the one of the "
+            "two states that holds: its head test is left out while its head stays within its "
+            f"curve's highest point, s² H₀,max + {HTOL:g} m, and its reverse-flow test is kept. "
+            "Where it closed, with every other element's status as solved and the tees' "
+            "losses settled for that state, keeps every status rule (the head across it at zero "
+            "flow above s² H₀(0), no other status changing), that closed state holds and "
+            "EPANET's rule closes it.",
+        ]
     reliefs = relief_section(built)
     equipment = equipment_section(built)
     orifices = orifice_section(built)
@@ -760,6 +780,7 @@ def methods_summary(
                     "Integral check: a pump closes when the system head exceeds its shutoff "
                     "head s² H₀(0) or the flow would reverse (EPANET 2.2 pumpstatus), and is "
                     "flagged as flow reversal.",
+                    *held_items,
                     "System curve of a pump: at each flow the pump is replaced by that fixed "
                     "flow and the network solved, every other element following its own law and "
                     "status rules (other pumps keep running); the system head is EGL(discharge) "
@@ -802,6 +823,7 @@ def methods_summary(
                     FORD_FULKERSON,
                     *([GALE] if assigned else []),
                     *speed_control_references,
+                    *([PUMP_STATUS_DECISION] if held_items else []),
                 ],
             ),
             MethodsSection(

@@ -1,0 +1,370 @@
+{
+  "name": "prv_open_beyond_crane_tee",
+  "description": "A pump feeds a Crane tee; the branch runs through a PRV to a tank below its setting, the run through an active FCV. Verifies that the PRV is open (its own rule opens it at every head the tee's branch could have with it closed) and the flows that follow (loose ends C, item I).",
+  "source": "closed-form: tests/reference/derivations_dead_tee_leg.py::prv_open_beyond_crane_tee (pump flow from the open PRV's branch equation by scipy.optimize.brentq; Crane tee K from fluids K_branch_diverging_Crane / K_run_diverging_Crane; ideal PRV and FCV; PCHIP pump curve; Darcy-Weisbach with Colebrook)",
+  "project": {
+    "schemaVersion": 1,
+    "methodVersion": "",
+    "id": "ref-prv-open-beyond-crane-tee",
+    "metadata": {
+      "name": "A PRV beyond a Crane tee's branch, opened by its own rule",
+      "created": "2026-10-21T00:00:00Z",
+      "modified": "2026-10-21T00:00:00Z"
+    },
+    "settings": {
+      "units": {
+        "length": "m",
+        "diameter": "mm",
+        "pressure": "kPa",
+        "head": "m",
+        "flow": "L/s",
+        "velocity": "m/s",
+        "temperature": "C",
+        "density": "kg/m3",
+        "viscosity": "mPa.s"
+      },
+      "siteElevation": 0.0,
+      "solverOptions": {
+        "frictionMethod": "colebrook",
+        "maxIterations": 100,
+        "tolerance": 1e-09
+      }
+    },
+    "fluid": {
+      "kind": "custom",
+      "name": "Test liquid A (custom input)",
+      "density": 998.0,
+      "dynamicViscosity": 0.001
+    },
+    "components": [
+      {
+        "id": "R0",
+        "name": "Reservoir R0",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "port_1",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "reservoir",
+        "liquidLevel": 20.0,
+        "surfacePressure": 0.0
+      },
+      {
+        "id": "PU1",
+        "name": "Pump PU1",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "suction",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          },
+          {
+            "id": "discharge",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "pump",
+        "curveId": "C1",
+        "speed": 1.0,
+        "status": "on"
+      },
+      {
+        "id": "T3",
+        "name": "Tee T3",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "run_inlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          },
+          {
+            "id": "run_outlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          },
+          {
+            "id": "branch",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "branch",
+        "branchType": "tee",
+        "lossModel": "crane"
+      },
+      {
+        "id": "PR5",
+        "name": "Control valve PR5",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "inlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          },
+          {
+            "id": "outlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "valve",
+        "valveType": "prv",
+        "status": "active",
+        "setpoint": 550000.0
+      },
+      {
+        "id": "R7",
+        "name": "Reservoir R7",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "port_1",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "reservoir",
+        "liquidLevel": 50.0,
+        "surfacePressure": 0.0
+      },
+      {
+        "id": "FC9",
+        "name": "Control valve FC9",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "inlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          },
+          {
+            "id": "outlet",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "valve",
+        "valveType": "fcv",
+        "status": "active",
+        "setpoint": 0.01
+      },
+      {
+        "id": "R11",
+        "name": "Reservoir R11",
+        "elevation": 0.0,
+        "ports": [
+          {
+            "id": "port_1",
+            "nominalSize": 0.1016,
+            "direction": "bidirectional"
+          }
+        ],
+        "type": "reservoir",
+        "liquidLevel": 15.0,
+        "surfacePressure": 0.0
+      }
+    ],
+    "connections": [
+      {
+        "id": "L2",
+        "fromComponentId": "R0",
+        "fromPortId": "port_1",
+        "toComponentId": "PU1",
+        "toPortId": "suction",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 5.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      },
+      {
+        "id": "L4",
+        "fromComponentId": "PU1",
+        "fromPortId": "discharge",
+        "toComponentId": "T3",
+        "toPortId": "run_inlet",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 5.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      },
+      {
+        "id": "L6",
+        "fromComponentId": "T3",
+        "fromPortId": "branch",
+        "toComponentId": "PR5",
+        "toPortId": "inlet",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 5.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      },
+      {
+        "id": "L8",
+        "fromComponentId": "PR5",
+        "fromPortId": "outlet",
+        "toComponentId": "R7",
+        "toPortId": "port_1",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 5.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      },
+      {
+        "id": "L10",
+        "fromComponentId": "T3",
+        "fromPortId": "run_outlet",
+        "toComponentId": "FC9",
+        "toPortId": "inlet",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 10.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      },
+      {
+        "id": "L12",
+        "fromComponentId": "FC9",
+        "fromPortId": "outlet",
+        "toComponentId": "R11",
+        "toPortId": "port_1",
+        "piping": {
+          "pipes": [
+            {
+              "materialId": "custom",
+              "innerDiameter": 0.1,
+              "length": 5.0,
+              "roughness": 4.5e-05
+            }
+          ],
+          "fittings": []
+        }
+      }
+    ],
+    "pumpLibrary": [
+      {
+        "id": "C1",
+        "name": "Curve C1",
+        "points": [
+          {
+            "flow": 0.0,
+            "head": 45.0
+          },
+          {
+            "flow": 0.01,
+            "head": 44.0
+          },
+          {
+            "flow": 0.02,
+            "head": 41.0
+          },
+          {
+            "flow": 0.03,
+            "head": 35.5
+          },
+          {
+            "flow": 0.04,
+            "head": 27.0
+          }
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "fluid": {
+      "density": 998.0,
+      "dynamicViscosity": 0.001
+    },
+    "flows": {
+      "L2": 0.03277328181585087,
+      "L4": 0.03277328181585087,
+      "L6": 0.022773281815850865,
+      "L8": 0.022773281815850865,
+      "L10": 0.01,
+      "L12": 0.01
+    },
+    "egl": {
+      "R0:port_1": 20.0,
+      "PU1:suction": 19.22205359639724,
+      "PU1:discharge": 52.71194434341696,
+      "T3:run_inlet": 51.933997939814205,
+      "T3:branch": 50.770380601308894,
+      "T3:run_outlet": 51.88387637476987,
+      "PR5:inlet": 50.38519030065445,
+      "PR5:outlet": 50.38519030065445,
+      "R7:port_1": 50.0,
+      "FC9:inlet": 51.72264356871521,
+      "FC9:outlet": 15.08061640302733,
+      "R11:port_1": 15.0
+    },
+    "pressures": {
+      "PU1:suction": 179438.12704848638,
+      "PU1:discharge": 507204.91686855874,
+      "PR5:inlet": 488926.3196499924,
+      "PR5:outlet": 488926.3196499924,
+      "FC9:inlet": 505402.4624978343,
+      "FC9:outlet": 146785.59786485005
+    },
+    "pumps": {
+      "PU1": {
+        "status": "running",
+        "operatingFlow": 0.03277328181585087,
+        "operatingHead": 33.489890747019714
+      }
+    },
+    "valves": {
+      "PR5": {
+        "state": "open"
+      },
+      "FC9": {
+        "state": "active"
+      }
+    },
+    "flags": [
+      {
+        "code": "CONTROL_VALVE_SETPOINT_NOT_MET",
+        "componentId": "PR5"
+      }
+    ]
+  }
+}

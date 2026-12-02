@@ -5,10 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import { designators } from '../testing/helpers';
 import { pumpResult, systemCurvePoint, systemCurveResponse } from '../testing/results';
-import { imageNoteLines } from './export/chart-image';
+import { casesNote, imageNoteLines } from './export/chart-image';
 import { pumpTransferExample } from './examples';
 import {
 	caseNamed,
+	caseStateWords,
 	caseTagOf,
 	chartReadout,
 	caseTags,
@@ -292,6 +293,44 @@ describe('pumps not running', () => {
 			{ flow: '—', head: '—', speed: '—', state: 'Off' },
 			{ flow: '0', head: '30', speed: '100', state: 'Held at zero flow' }
 		]);
+	});
+
+	it('says a case in which the pump runs at exactly zero flow is at its shutoff head, in "Operating points by case" and the image\'s case list (review item 3, C)', () => {
+		// Made-up results: S1 on behind a closed valve, at its shutoff head (30 m); S2 carrying flow.
+		const others = otherCasesData(
+			[
+				{
+					key: 'S1',
+					name: 'Valve closed',
+					result: pumpResult({ operatingFlow: 0, operatingHead: 30 }),
+					stale: false,
+					system: null
+				},
+				{ key: 'S2', name: 'Open', result: pumpResult(), stale: false, system: null }
+			],
+			SI_UNITS,
+			[0, 0.03],
+			1,
+			null,
+			{ S1: 1, S2: 2 }
+		);
+		expect(others.map((o) => o.row)).toEqual([
+			{ flow: '0', head: '30', speed: '100', state: 'Running (no flow: at its shutoff head)' },
+			{ flow: '20', head: '22', speed: '100', state: 'Running' }
+		]);
+		// The image names a running case's state only when it is not plain Running.
+		expect(casesNote(others)).toBe(
+			'Other cases on the chart (slate rings, each tagged with its case number): case 1: Valve closed: running (no flow: at its shutoff head); case 2: Open.'
+		);
+		// The case shown's row reads the same words (PumpChart's "Operating points by case").
+		expect(caseStateWords(pumpResult({ operatingFlow: 0, operatingHead: 30 }))).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
+		expect(caseStateWords(pumpResult())).toBe('Running');
+		expect(caseStateWords(pumpResult({ status: 'no_flow', operatingFlow: 0 }))).toBe(
+			'Held at zero flow'
+		);
+		expect(caseStateWords(pumpResult({ status: 'off', operatingFlow: 0 }))).toBe('Off');
 	});
 });
 

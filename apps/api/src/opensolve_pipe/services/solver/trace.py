@@ -170,7 +170,16 @@ from .relief import (
     kv_api520,
 )
 from .relief import LAW as RELIEF_LAW
-from .status import HTOL, QTOL, OuterLoopResult, Status, active_state, open_loss
+from .status import (
+    HTOL,
+    MAX_OUTER_ITERATIONS,
+    QTOL,
+    HeldPump,
+    OuterLoopResult,
+    Status,
+    active_state,
+    open_loss,
+)
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import CRANE_DEFAULTS, IDEAL_CONTROL_VALVE
 
@@ -1310,7 +1319,10 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
         if control is not None:
             _speed_control_values(t, data, result)
         if result.status == "running":
-            if control is None:  # a speed-controlled pump's state note says why it runs
+            held_running = ctx.outer.held_pumps.get(comp.id)
+            if held_running is not None:
+                _held_running_note(t, data, result, s, held_running)
+            elif control is None:  # a speed-controlled pump's state note says why it runs
                 within = _ineq(
                     "EGL_d − EGL_s", result.operating_head, "≤", "s² H₀(0) + Htol", shutoff + HTOL
                 )
@@ -1390,6 +1402,75 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
     _no_values_note(t, ctx, result is None)
     _flag_notes(t, ctx)
     return t.build()
+
+
+def _held_running_note(
+    t: _Trace, data: PumpData, result: PumpResult, s: float, held: HeldPump
+) -> None:
+    """Values and state note of a fixed-speed pump held running above its shutoff head
+    (``status._no_fixed_point``; CLAUDE.md D9, a deliberate departure from EPANET 2.2): the
+    inequalities that hold at the solved state, in place of the running note's, which would be
+    false there (CLAUDE.md D10)."""
+    shutoff = data.curve.shutoff_head(s)
+    peak = data.curve.highest_point(s)
+    assert peak is not None  # a pump is held only on a curve that rises above its shutoff head
+    head = result.operating_head
+    t.value("Curve's highest head s² H₀,max", peak.head, M)
+    t.value("Flow at the curve's highest head s Q₀,peak", peak.flow, M3S)
+    t.value(
+        "Head across the pump closed, every other element's status as solved, EGL_d − EGL_s at "
+        "Q = 0",
+        held.closed_head,
+        M,
+    )
+    above = _ineq("EGL_d − EGL_s", head, ">", "s² H₀(0) + Htol", shutoff + HTOL)
+    others = [cid for cid in held.changed if cid != t.element_id]
+    runs = "It runs, the state that holds"
+    if not held.closed_converged:
+        closed = (
+            "closed, with every other element's status as solved, the network's solve does not "
+            "converge, so no closed state of it is shown to hold"
+        )
+    elif held.unsettled:
+        closed = (
+            "closed, with every other element's status as solved, the losses of "
+            f"{', '.join(held.unsettled)} still change after {MAX_OUTER_ITERATIONS} solves, so "
+            "no closed state of it is shown to hold"
+        )
+    elif t.element_id not in held.changed:
+        keeps = (
+            ""
+            if held.closed_head is None
+            else f", {_ineq('EGL_d − EGL_s', held.closed_head, '>', 's² H₀(0)', shutoff)}"
+        )
+        closed = (
+            "closed, with every other element's status as solved, its own rule would keep it closed"
+            f"{keeps}, but the rules of {', '.join(others)} change their statuses there, so "
+            "that closed state does not hold"
+        )
+    elif held.closed_head is not None:
+        runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
+        within = _ineq("EGL_d − EGL_s", held.closed_head, "≤", "s² H₀(0)", shutoff)
+        closed = (
+            "closed, with every other element's status as solved, the head across it at zero "
+            f"flow is within its shutoff head, {within}, so its rule re-opens it"
+        )
+    else:
+        closed = (
+            "closed, with every other element's status as solved, a side of it has no solved "
+            "head and its rules re-open it at every head that side can take "
+            "(status.zero_flow_openings)"
+        )
+        runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
+    within = _ineq("EGL_d − EGL_s", head, "≤", "s² H₀,max + Htol", peak.head + HTOL)
+    t.note(
+        f"Running above its shutoff head: {above}, which EPANET 2.2's pumpstatus would close "
+        f"(EPANET 2.2 rejects a head curve that rises with flow, error 227); {closed}. {runs}: "
+        "its head test is left out while its head stays within its curve's highest point, "
+        f"{within} (at s Q₀,peak = {_num(peak.flow)} {M3S}), and the flow is forward, "
+        f"{_forward(result.operating_flow)} (CLAUDE.md D9: a deliberate departure from EPANET "
+        "2.2; status._no_fixed_point)."
+    )
 
 
 SPEED_CONTROL_STATES = {

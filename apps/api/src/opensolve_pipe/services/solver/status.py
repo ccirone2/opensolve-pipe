@@ -17,17 +17,23 @@ numbers in the research notes), written for our nodal unknown, the EGL: H1, H2 a
 the valve's inlet and outlet ports, a check valve's head difference is measured above its
 cracking head, and a PRV/PSV setpoint head is the static setpoint plus the port's velocity
 head, H_set = z + p_set/(ρg) + v²/(2g) (design §5.3). EPANET evaluates the same rules on heads
-without velocity head. HTOL and QTOL play the roles of EPANET's Htol and Qtol. Four
-departures, each stated where it applies: an FCV closes on reverse flow (design §12) where
-EPANET's XFCV would pass it; an active FCV opens once the head across it is below its fully
-open loss (``fcv_status``) where EPANET waits for a reverse head; a control valve whose supply
-or outlet side has no fixed head is closed (``GgaResult.starved_links``) where EPANET would
-report an ill-conditioned matrix; and closed elements next to a closed-off section, which has
+without velocity head. HTOL and QTOL play the roles of EPANET's Htol and Qtol. Five
+departures (CLAUDE.md D9), each stated where it applies: an FCV closes on reverse flow (design
+§12) where EPANET's XFCV would pass it; an active FCV opens once the head across it is below its
+fully open loss (``fcv_status``) where EPANET waits for a reverse head; a control valve whose
+supply or outlet side has no fixed head is closed (``GgaResult.starved_links``) where EPANET
+would report an ill-conditioned matrix; closed elements next to a closed-off section, which has
 no head of its own here (EPANET keeps a 1/CBIG conductance across closed links), are re-tested
-against the heads that section can take at zero flow (``zero_flow_openings``). A section that
-carries flow with no fixed head (``GgaResult.floating_sections``) has exact head differences on
-a free level; the rules use its heads where they test differences only, and test the PRVs and
-PSVs in it, or in a closed-off section, over the levels it can take (``_update_controls``).
+against the heads that section can take at zero flow, within the zero-flow band of any Crane
+branch leg held at zero flow beside it (``zero_flow_openings``); and a fixed-speed pump on a
+curve that rises above its shutoff head, whose running point lies above that head (EPANET's
+pumpstatus closes it) while closed its rule re-opens it, is held running, its head test against
+its curve's highest point, unless its closed state holds with every other element's status as
+solved (``_no_fixed_point``, ``_closed_state_holds``; EPANET 2.2 rejects such a curve, error 227).
+A section that carries flow with no fixed head (``GgaResult.floating_sections``) has exact head
+differences on a free level; the rules use its heads where they test differences only, and test
+the PRVs and PSVs in it, or in a closed-off section, over the levels it can take
+(``_update_controls``).
 A section that no fixed head reaches but whose assigned flows do not sum to zero
 (``GgaResult.disconnected_sections``, TSD §4.8) has no steady state: its level would run away
 (down with a net demand, up with a net supply), so the closed elements around it whose rules
@@ -63,7 +69,7 @@ valve's and FCV's do, so the closed-off and floating-section logic applies to th
 
 Oscillation: a status vector (statuses and branch patterns) that returns to one solved
 before, other than the previous one, stops the loop with converged = false and the components
-that changed in the cycle (design §5). Three fallbacks come first. Pump and valve statuses that
+that changed in the cycle (design §5). Four fallbacks come first. Pump and valve statuses that
 change together can step over the state that holds them all (a PSV and a pump, each rule
 reacting to the other's previous state): the first cycle in which a step changed several of them
 sends the loop back to the state just solved (on into the state it repeats when the step closing
@@ -74,20 +80,26 @@ not taken there, if it leads to pump and valve statuses not yet reached (``_back
 leg whose flow keeps reversing is held at zero flow while its port head lies between the
 zero-flow limits of the patterns on either side (``_dead_band``); two such legs facing each
 other across one pipe are held together while their bands overlap; held legs are released one
-at a time, the furthest from a zero-flow solution first (``release_held_legs``). A branch K
+at a time, the furthest from a zero-flow solution first (``release_held_legs``), and at once
+where the port lies in a disconnected section, whose level runs away beyond the band. A branch K
 alternating between two values is held at the mean of the correlation's values at the two splits
 only where the fluids function steps (K jumps) between them, and only while the solved split
-stays between them; on a smooth stretch the update is under-relaxed instead.
+stays between them; on a smooth stretch the update is under-relaxed instead. A fixed-speed pump
+that its own rule closes when it runs above its shutoff head and re-opens when closed is held
+running (the fifth departure above); one closed only on reverse flow, on a curve that rises at
+zero flow, has its open state solved once more from zero flow through it, since Newton's start
+can land on a reverse root of the start tangent that a pump starting from rest never reaches
+(``_no_fixed_point``).
 """
 
 import itertools
 import math
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 
@@ -221,6 +233,28 @@ def pump_status(status: Status, gain: float, q: float, shutoff: float) -> Status
             return Status.CLOSED
         return Status.OPEN
     return Status.OPEN if gain <= shutoff else Status.CLOSED
+
+
+def held_pump_status(status: Status, gain: float, q: float, shutoff: float, peak: float) -> Status:
+    """A fixed-speed pump held running above its shutoff head (``_no_fixed_point``; CLAUDE.md
+    D9, a deliberate departure from EPANET 2.2): ``pump_status`` with its curve's highest point
+    s²H₀,max (``PumpCurveModel.highest_point``) in place of its shutoff head while it runs::
+
+        OPEN   -> CLOSED if gain > s²H₀,max + Htol or Q < −Qtol
+        CLOSED -> OPEN   if gain <= s²H₀(0)
+    """
+    return pump_status(status, gain, q, peak if status is Status.OPEN else shutoff)
+
+
+@dataclass(frozen=True)
+class PumpTest:
+    """A fixed-speed pump's status rule applied once (``_update_controls``): its status before
+    and after, and the head gain EGL_d − EGL_s (m) and flow (m³/s) the rule saw."""
+
+    old: Status
+    new: Status
+    gain: float
+    q: float
 
 
 def flow_pump_status(
@@ -521,8 +555,15 @@ def _update_controls(
     controls: dict[str, Control],
     states: list[LinkState],
     avoid: Callable[[dict[str, Status]], bool] | None = None,
+    branches: "dict[str, BranchTracker] | None" = None,
+    held_pumps: Collection[str] = (),
+    record: dict[str, PumpTest] | None = None,
 ) -> list[str]:
     """Apply the status rules (design §5.1-5.3); the ids of the elements that changed.
+    ``branches``: the Crane branches, whose held legs bound the free-level sections their ports
+    lie in (``_border_constraints``). ``held_pumps``: fixed-speed pumps held running above
+    their shutoff head, which follow ``held_pump_status`` (``_no_fixed_point``). ``record``
+    collects each fixed-speed pump's test where its own rule is applied (``PumpTest``).
 
     Sections whose level is free (``closed_off_sections``) have exact head differences inside:
     a closed-off section's zero-flow heads, a floating section's solved heads (on an arbitrary
@@ -590,8 +631,17 @@ def _update_controls(
             pump = built.pumps[control.component_id]
             gain = head(pump.discharge) - head(pump.suction)
             if pump.control is None:
-                shutoff = pump.curve.shutoff_head(pump.component.speed)
-                control.status = pump_status(old, gain, flows[control.link], shutoff)
+                s = pump.component.speed
+                shutoff = pump.curve.shutoff_head(s)
+                q = float(flows[control.link])
+                peak = pump.curve.highest_point(s) if control.component_id in held_pumps else None
+                control.status = (
+                    pump_status(old, gain, q, shutoff)
+                    if peak is None
+                    else held_pump_status(old, gain, q, shutoff, peak.head)
+                )
+                if record is not None:
+                    record[control.component_id] = PumpTest(old, control.status, gain, q)
             else:
                 q = float(flows[control.link])
                 control.status = controlled_pump_status(old, gain, q, pump.control)
@@ -616,7 +666,7 @@ def _update_controls(
             changed.append(control.component_id)
     if levelled:
         for cid, status in _level_changes(
-            built, result, border, levelled, section, shift, avoid
+            built, result, border, levelled, section, shift, avoid, branches
         ).items():
             controls[cid].status = status
             changed.append(cid)
@@ -625,7 +675,7 @@ def _update_controls(
         for cid in closed_before
         if controls[cid].status is Status.CLOSED and controls[cid].link not in starved
     }
-    for cid in zero_flow_openings(built, result, still_closed, states):
+    for cid in zero_flow_openings(built, result, still_closed, states, branches):
         controls[cid].status = Status.OPEN
         changed.append(cid)
     if cut_off:
@@ -668,6 +718,18 @@ def _runaway_status(
     return rule(Status.CLOSED, h1, h2, setpoint_head(built, data, flows), 0.0, 0.0)
 
 
+def _runaway_levels(built: BuiltNetwork, sections: Sequence[Sequence[int]]) -> dict[int, float]:
+    """Node -> the level its disconnected section runs away to (``GgaResult.
+    disconnected_sections``, TSD §5.4 "Disconnected sections"): −inf with a net demand (its
+    level falls without bound), +inf with a net supply."""
+    level: dict[int, float] = {}
+    for nodes in sections:
+        total = math.fsum(built.network.nodes[v].demand for v in nodes)
+        for v in nodes:
+            level[v] = -math.inf if total > 0.0 else math.inf
+    return level
+
+
 def disconnected_openings(
     built: BuiltNetwork,
     result: GgaResult,
@@ -689,11 +751,7 @@ def disconnected_openings(
     if not closed or not result.disconnected_sections:
         return {}
     net = built.network
-    level: dict[int, float] = {}
-    for nodes in result.disconnected_sections:
-        total = math.fsum(net.nodes[v].demand for v in nodes)
-        for v in nodes:
-            level[v] = -math.inf if total > 0.0 else math.inf
+    level = _runaway_levels(built, result.disconnected_sections)
     opening: dict[str, Status] = {}
     for cid, control in sorted(closed.items()):
         link = net.links[control.link]
@@ -838,6 +896,7 @@ def zero_flow_openings(
     result: GgaResult,
     closed: dict[str, Control],
     states: list[LinkState],
+    branches: "dict[str, BranchTracker] | None" = None,
 ) -> list[str]:
     """Closed elements bordering a closed-off section that the status rules would open at
     every head that section can take: they are re-opened (their ids returned).
@@ -871,12 +930,20 @@ def zero_flow_openings(
     bordering it are tested the same way. Neither kind holds assigned flows that do not balance
     (``closed_off_sections``); an element whose other side is a disconnected section gives no
     constraint here (``disconnected_openings`` tests it).
+
+    A Crane branch leg held at zero flow (``_dead_band``, TSD §5.4 "Branches") is a closed link
+    too, and the section beyond it is closed off by it as by a closed element: the leg holds
+    only while its port's head lies in its zero-flow band (CLAUDE.md D9: closed elements around
+    a closed-off section are re-tested), which bounds the section's level from both sides
+    (``_border_constraints``). The held leg is no control: only the closed controls on a
+    negative cycle are re-opened, and the leg is re-tested by its own rule
+    (``release_held_legs``) once its port has a head again.
     """
     if not closed or not (result.isolated_nodes or result.floating_sections):
         return []
     section, shift = closed_off_sections(built, result, states)
-    edges, ground = _border_constraints(built, result, closed, section, shift)
-    return _negative_cycle(ground + 1, edges)
+    edges, ground = _border_constraints(built, result, closed, section, shift, branches)
+    return [cid for cid in _negative_cycle(ground + 1, edges) if cid in closed]
 
 
 def _border_constraints(
@@ -885,10 +952,20 @@ def _border_constraints(
     closed: dict[str, Control],
     section: dict[int, int],
     shift: dict[int, float],
+    branches: "dict[str, BranchTracker] | None" = None,
 ) -> tuple[list[tuple[int, int, float, str]], int]:
     """The difference constraints of ``zero_flow_openings`` (its docstring): edges (u, v, w,
     element id) for x_v − x_u <= w over the section levels x_0 … x_{ground−1} and the ground
-    variable x_ground = 0 that carries the known heads; returns (edges, ground)."""
+    variable x_ground = 0 that carries the known heads; returns (edges, ground).
+
+    A lone held leg of ``branches`` (no partner) whose port lies in a free-level section adds
+    two edges labelled with the branch id: low <= H_port <= high, its zero-flow band
+    (``_dead_band``; TSD §5.4 "Branches": held while its head lies between the two patterns'
+    zero-flow limits). The band is set by the heads of the branch's flowing ports, so it lies
+    on their level: the known heads, or one floating section's (whose solved heads are the
+    band's reference); a leg whose flowing ports lie on two levels, or on its port's own, gives
+    no edge. A held pair (two legs facing each other across one pipe) gives none either: the
+    pipe between them is its own section, bordered by nothing else."""
     net = built.network
     heads = result.heads
     ground = max(section.values()) + 1  # the variable of the known heads (value 0)
@@ -937,6 +1014,27 @@ def _border_constraints(
                 edges.append((ground, x, value - c, cid))
             else:  # H_node >= value
                 edges.append((x, ground, c - value, cid))
+    for bid, tracker in sorted((branches or {}).items()):
+        if tracker.dead_leg is None or tracker.partner is not None:
+            continue
+        port = net.node_index[f"{bid}:{tracker.dead_leg}"]
+        if port not in section:
+            continue
+        levels = {
+            term(net.node_index[f"{bid}:{p}"])[0]
+            for p in tracker.geometry.legs
+            if p != tracker.dead_leg
+        }
+        if len(levels) != 1:
+            continue
+        [y] = levels
+        x, c = term(port)
+        band = None if x == y else _dead_band(built, tracker, result.flows, heads)
+        if band is None:
+            continue
+        low, high = band.limits
+        edges.append((y, x, high - c, bid))  # H_port <= high, on the flowing ports' level y
+        edges.append((x, y, c - low, bid))  # H_port >= low
     return edges, ground
 
 
@@ -1035,12 +1133,15 @@ def _level_changes(
     section: dict[int, int],
     shift: dict[int, float],
     avoid: Callable[[dict[str, Status]], bool] | None = None,
+    branches: "dict[str, BranchTracker] | None" = None,
 ) -> dict[str, Status]:
     """New statuses for the PRVs and PSVs with both ports in free-level sections (inside one,
     or closed between two; ``_update_controls``). Their rules compare heads H = X + shift with
     their setpoint heads, so they depend on the sections' levels X, which are free but bounded
     by the closed elements around the sections (``closed``: the constraints of
-    ``zero_flow_openings``).
+    ``zero_flow_openings``) and by the zero-flow bands of the held legs of ``branches`` whose
+    ports lie in them (``_border_constraints``). A held leg is no element to let go: its band is
+    always kept, and its own rule re-tests it (``release_held_legs``).
 
     {} if one set of levels keeps every member's status and those elements closed. Otherwise
     the fewest elements are let go, members first, then the closed elements (in component
@@ -1055,7 +1156,7 @@ def _level_changes(
     (PSV outlet) in a free-level section, cannot be active (no fixed head can supply or take its
     flow): it closes if it was open and opens if it was closed. At most LEVEL_SEARCH_LIMIT
     choices are tested."""
-    edges, ground = _border_constraints(built, result, closed, section, shift)
+    edges, ground = _border_constraints(built, result, closed, section, shift, branches)
     n = ground + 1
     if _negative_cycle(n, edges):
         return {}  # zero_flow_openings re-opens closed elements first
@@ -1086,7 +1187,7 @@ def _level_changes(
         for rs in map(_holding_regions, rows)
     ]
     candidates = [row.control for row in rows] + [
-        closed[cid] for cid in sorted({label for *_, label in edges})
+        closed[cid] for cid in sorted({label for *_, label in edges}) if cid in closed
     ]
 
     def new_status(control: Control, levels: list[float]) -> Status:
@@ -1232,7 +1333,9 @@ class BranchTracker:
         return self.held_step is not None
 
 
-def _apply(built: BuiltNetwork, tracker: BranchTracker, solution: BranchSolution) -> None:
+def _set_laws(built: BuiltNetwork, tracker: BranchTracker, solution: BranchSolution) -> None:
+    """Set the branch's leg laws in the network to ``solution``'s, the tracker left as it is
+    (``_apply`` records the change; ``_closed_state_holds`` puts the laws back after its trial)."""
     for port, leg in tracker.geometry.legs.items():
         law = built.network.links[leg].law
         assert isinstance(law, HeadOffsetLaw)
@@ -1241,6 +1344,10 @@ def _apply(built: BuiltNetwork, tracker: BranchTracker, solution: BranchSolution
             law.set(0.0)
         else:
             law.set(0.0, leg_law.coefficient, leg_law.reference, leg_law.tangent)
+
+
+def _apply(built: BuiltNetwork, tracker: BranchTracker, solution: BranchSolution) -> None:
+    _set_laws(built, tracker, solution)
     tracker.solution = solution
     tracker.final = None
     tracker.final_flows = None
@@ -1474,6 +1581,7 @@ def _held_release(
     heads: FloatArray,
     branches: dict[str, BranchTracker],
     q_scale: float | None = None,
+    runaway: Mapping[int, float] | None = None,
 ) -> _Release | None:
     """The release a held leg needs, or None while holding it is a zero-flow solution.
 
@@ -1485,6 +1593,15 @@ def _held_release(
     head with flow just leaving it exceeds B's head with flow just entering it), and from B to
     A in the mirror case. A leg whose band cannot be evaluated (no through flow, or a direction
     without a cited correlation) is released: holding it could not be shown to be a solution.
+
+    ``runaway``: the level of each node of a disconnected section (``_runaway_levels``). A
+    lone held leg whose port lies in one has no solved head there, but no head in its band
+    either: the section's level runs away (TSD §5.4 "Disconnected sections"), below the band
+    with a net demand, so flow is pulled out through the leg, above it with a net supply, so
+    flow is pushed in, as ``disconnected_openings`` re-opens the closed elements around such a
+    section (CLAUDE.md D9). A port in a closed-off section has no head (NaN) and keeps its
+    hold here: the closed elements around that section are re-tested against the band
+    instead (``zero_flow_openings``).
     """
     band = _dead_band(built, tracker, flows, heads, q_scale)
     if tracker.partner is not None:
@@ -1501,9 +1618,10 @@ def _held_release(
         return None
     dead = tracker.dead_leg
     assert dead is not None
-    h_port = float(heads[built.network.node_index[f"{tracker.geometry.component_id}:{dead}"]])
+    port = built.network.node_index[f"{tracker.geometry.component_id}:{dead}"]
+    h_port = (runaway or {}).get(port, float(heads[port]))
     if math.isnan(h_port):
-        return None  # a dead end beyond the leg: no flow whatever the band
+        return None  # closed off beyond the leg: no flow whatever the band
     if band is None:
         return _Release(math.inf, [tracker], [None])
     low, high = band.limits
@@ -1519,21 +1637,25 @@ def release_held_legs(
     branches: dict[str, BranchTracker],
     flows: FloatArray,
     heads: FloatArray,
+    disconnected: Sequence[Sequence[int]] = (),
 ) -> list[str]:
     """Release the held leg (or pair) furthest from a zero-flow solution, and every one whose
-    band cannot be evaluated; the ids of the branches released. One at a time, like an
-    active-set method: releasing a leg moves the heads the other held legs see, and releasing
-    them all at once can send their flows back and forth."""
+    band cannot be evaluated or whose port lies in a disconnected section (``disconnected``:
+    ``GgaResult.disconnected_sections``, whose levels run away, ``_held_release``); the ids of
+    the branches released. One at a time, like an active-set method: releasing a leg moves the
+    heads the other held legs see, and releasing them all at once can send their flows back and
+    forth."""
     candidates: list[_Release] = []
     seen: set[str] = set()
     q_scale = float(np.max(np.abs(flows), initial=0.0))
+    runaway = _runaway_levels(built, disconnected)
     for bid, tracker in sorted(branches.items()):
         if tracker.dead_leg is None or bid in seen:
             continue
         seen.add(bid)
         if tracker.partner is not None:
             seen.add(tracker.partner[0])
-        release = _held_release(built, tracker, flows, heads, branches, q_scale)
+        release = _held_release(built, tracker, flows, heads, branches, q_scale, runaway)
         if release is not None:
             candidates.append(release)
     if not candidates:
@@ -1742,6 +1864,39 @@ def initial_branches(built: BuiltNetwork) -> dict[str, BranchTracker]:
 # --------------------------------------------------------------------------- outer loop
 
 
+@dataclass(frozen=True)
+class HeldPump:
+    """A fixed-speed pump held running above its shutoff head (``_no_fixed_point``), with its
+    closed state at the final state of every other element (``_closed_state_holds``), which does
+    not hold: the trace states both (CLAUDE.md D10)."""
+
+    closed_head: float | None
+    """EGL_d − EGL_s across it closed, at zero flow, m, as its own rule saw it; None where it
+    saw none (a side of it closed off, re-tested by ``zero_flow_openings``) or that solve did
+    not converge (``closed_converged``)."""
+    closed_converged: bool
+    changed: tuple[str, ...] = ()
+    """The elements whose status rules change their statuses in that closed state: the pump
+    itself where its rule re-opens it, or others."""
+    unsettled: tuple[str, ...] = ()
+    """The crane-model branches whose losses still changed after MAX_OUTER_ITERATIONS solves of
+    that closed state: no closed state is shown to hold (``closed_head`` is None)."""
+
+
+class ClosedTrial(NamedTuple):
+    """The closed-state check of a held pump (``_closed_state_holds``)."""
+
+    holds: bool
+    held: HeldPump
+    """The record the trace reports."""
+    solve: GgaResult
+    """The trial's last solve."""
+    settled: dict[str, BranchTracker]
+    """Copies of the branch trackers, their losses settled for the closed state."""
+    iterations: int
+    """Newton iterations over every solve of the trial."""
+
+
 @dataclass
 class OuterLoopResult:
     gga: GgaResult
@@ -1759,6 +1914,10 @@ class OuterLoopResult:
     """The failed inner solve that ``message`` describes, where it is not ``gga`` (the rules
     keep returning to a state whose solve failed, ``run_outer_loop``): the result reports its
     residuals (proposal vfd-slice2-discharge-pressure.md §2.11.10, fix (a)); None otherwise."""
+    held_pumps: dict[str, HeldPump] = field(default_factory=dict)
+    """Fixed-speed pumps of a converged solve that run above their shutoff head, EGL_d − EGL_s >
+    s²H₀(0) + Htol, held running because their own rule has no state it can keep
+    (``_no_fixed_point``; CLAUDE.md D9, a deliberate departure from EPANET 2.2)."""
 
     @property
     def residual_solve(self) -> GgaResult:
@@ -1842,6 +2001,20 @@ def run_outer_loop(
     restarts = 0
     inner = 0
     result: GgaResult | None = None
+    held_pumps: set[str] = set()
+    """Fixed-speed pumps held running above their shutoff head (``_no_fixed_point``)."""
+    released_pumps: set[str] = set()
+    """Pumps whose hold was released because their closed state holds (``_closed_state_holds``):
+    never held again, so that the loop ends."""
+    retried: set[str] = set()
+    """Pumps whose open state was solved again from zero flow through them (``_no_fixed_point``)."""
+    retry_words: tuple[str, list[str]] | None = None
+    """The report of the oscillation a retried open state came from, while its solve is pending:
+    where that solve fails, the oscillation stands."""
+    pump_tests: dict[StatusVector, dict[str, PumpTest]] = {}
+    """The fixed-speed pump tests of each state's latest solve (``_update_controls``)."""
+    state_flows: dict[StatusVector, FloatArray] = {}
+    """The flows of each state's latest converged solve."""
 
     def solved_before(changes: dict[str, Status]) -> bool:
         """Whether these status changes lead to a state already solved (``_level_changes``)."""
@@ -1859,6 +2032,7 @@ def run_outer_loop(
         message: str,
         oscillating: list[str],
         failed_solve: GgaResult | None = None,
+        held: dict[str, HeldPump] | None = None,
     ) -> OuterLoopResult:
         assert result is not None
         return OuterLoopResult(
@@ -1872,6 +2046,7 @@ def run_outer_loop(
             controls,
             branches,
             failed_solve=failed_solve,
+            held_pumps=held or {},
         )
 
     solved_statuses: list[tuple[Status, ...]] = []
@@ -1897,6 +2072,9 @@ def run_outer_loop(
             initial_flows=flows,
         )
         inner += result.iterations
+        if not result.converged and retry_words is not None:
+            return finish(outer, False, *retry_words)  # the retried open state has no solution
+        retry_words = None
         if not result.converged:
             failed[history[-1]] = result
             if (
@@ -1953,7 +2131,10 @@ def run_outer_loop(
             states = link_states(built, controls, branches, forced, links_forced)
             flows = None  # the failed iterate is no starting point
             continue
-        released = release_held_legs(built, branches, result.flows, result.heads)
+        state_flows[history[-1]] = np.asarray(result.flows, dtype=np.float64)
+        released = release_held_legs(
+            built, branches, result.flows, result.heads, result.disconnected_sections
+        )
         free = bool(released)  # an active-set change: not counted (``counted``)
         if free:
             counted -= 1
@@ -1969,7 +2150,11 @@ def run_outer_loop(
         ]
         before = {cid: c.status for cid, c in controls.items()}
         if not (sequential and changed):
-            updates = _update_controls(built, result, controls, states, solved_before)
+            record: dict[str, PumpTest] = {}
+            updates = _update_controls(
+                built, result, controls, states, solved_before, branches, held_pumps, record
+            )
+            pump_tests[history[-1]] = record
             if single and len(set(updates)) > 1:
                 splits.append((before, {cid: controls[cid].status for cid in updates}))
                 updates = _one_change(controls, branches, before, updates, tried | set(history))
@@ -1989,9 +2174,43 @@ def run_outer_loop(
                     return finish(outer, False, note.removesuffix("; "), named)
                 report = _disconnected_report(built, result, controls, states)
                 return finish(outer, False, note + report, named)
+            held: dict[str, HeldPump] = {}
+            closing: tuple[str, ClosedTrial] | None = None
+            tests = pump_tests.get(history[-1], {})
+            for pid in _running_above(built, controls, held_pumps, tests):
+                trial = _closed_state_holds(
+                    built,
+                    controls,
+                    branches,
+                    pid,
+                    held_pumps,
+                    forced,
+                    links_forced,
+                    result.flows,
+                    tolerance=tolerance,
+                    max_iterations=max_iterations,
+                )
+                held[pid] = trial.held
+                inner += trial.iterations
+                if trial.holds:
+                    closing = pid, trial
+                    break
+            if closing is not None:
+                # Its closed state holds with every other element's status as solved: EPANET
+                # 2.2's rule has a state there, which it keeps (the owner's CS-2 choice, CLAUDE.md
+                # D9). The loop goes on from that state, its branch losses as settled there.
+                pid, trial = closing
+                held_pumps.discard(pid)
+                released_pumps.add(pid)
+                controls[pid].status = Status.CLOSED
+                branches.update(trial.settled)
+                history = [_vector(controls, branches)]
+                states = link_states(built, controls, branches, forced, links_forced)
+                flows = np.asarray(trial.solve.flows, dtype=np.float64)
+                continue
             _fill_held_pairs(built, branches, result)
             message = f"converged: {inner} Newton iterations in {outer} outer iteration(s)"
-            return finish(outer, True, message, [])
+            return finish(outer, True, message, [], held=held)
         reversing = {
             bid: leg
             for bid in sorted(set(changed) & set(branches))
@@ -2077,20 +2296,47 @@ def run_outer_loop(
                 states = link_states(built, controls, branches, forced, links_forced)
                 flows = np.asarray(result.flows, dtype=np.float64)
                 continue
-            if single and _backtrack(controls, splits, [*history, *tried, vector]):
+            if single and _backtrack(controls, splits, [*history, *tried, vector], held_pumps):
                 # Single-change mode came back to a state: take a change not taken before.
                 history.append(_vector(controls, branches))
                 states = link_states(built, controls, branches, forced, links_forced)
                 flows = np.asarray(result.flows, dtype=np.float64)
                 continue
             note, named = _over_control_note(built, controls, states, members)
-            return finish(
-                outer,
-                False,
+            words = (
                 note + "statuses oscillate between states already solved (components: "
-                f"{', '.join(members)}){_range_hint(branches, members)}",
-                named,
+                f"{', '.join(members)}){_range_hint(branches, members)}"
             )
+            cycle_states = history[history.index(vector) :]
+            hold, retry = _no_fixed_point(
+                built,
+                cycle_states,
+                pump_tests,
+                members,
+                controls,
+                held_pumps,
+                released_pumps,
+                retried,
+            )
+            if hold or retry:
+                start = np.asarray(result.flows, dtype=np.float64).copy()
+                if hold:
+                    start = _held_start(built, cycle_states, state_flows, hold, start)
+                for cid in hold:
+                    controls[cid].status = Status.OPEN
+                    held_pumps.add(cid)
+                for cid in retry:
+                    controls[cid].status = Status.OPEN
+                    retried.add(cid)
+                    link = controls[cid].link
+                    start[link] = max(float(start[link]), 0.0)
+                if retry:
+                    retry_words = words, named
+                history = [_vector(controls, branches)]
+                states = link_states(built, controls, branches, forced, links_forced)
+                flows = start
+                continue
+            return finish(outer, False, words, named)
         if counted >= MAX_OUTER_ITERATIONS:
             last = sorted(set(changed))
             note, named = _over_control_note(built, controls, states, last, equal=False)
@@ -2113,6 +2359,205 @@ def run_outer_loop(
         f"{note}statuses or branch losses still changing after {outer} outer iterations",
         named,
     )
+
+
+def _no_fixed_point(
+    built: BuiltNetwork,
+    cycle: list[StatusVector],
+    pump_tests: Mapping[StatusVector, Mapping[str, PumpTest]],
+    members: list[str],
+    controls: dict[str, Control],
+    held: Collection[str],
+    released: Collection[str],
+    retried: Collection[str],
+) -> tuple[list[str], list[str]]:
+    """The fixed-speed pumps among a cycle's members whose own rule has no state it can keep
+    (CLAUDE.md D9, a deliberate departure from EPANET 2.2; TSD §5.4): (hold, retry).
+
+    EPANET 2.2's pumpstatus closes a running pump whose head exceeds its shutoff head
+    s²H₀(0) + Htol (``pump_status``): on its falling curves (EPANET rejects any other, error
+    227) no running point lies there. A curve that rises above its shutoff head
+    (``PumpCurveModel.highest_point``) can run there, and where the head across it closed, at
+    zero flow, is within its shutoff head, its rule re-opens it: open it closes, closed it
+    re-opens, and the cycle has a single stable state, running (it starts, its integral check
+    rules out reverse flow). With the head across it closed above its shutoff head, closed holds
+    and its rule is kept (the owner's CS-2 choice; ``_closed_state_holds``).
+
+    hold: the pumps that, in the cycle, their rule closed by the head test alone, at forward
+    flow (Q >= −Qtol) with EGL_d − EGL_s within the curve's highest point s²H₀,max + Htol, and
+    re-opened when closed; held open (``held_pump_status``: its head test against s²H₀,max), each
+    runs at the one state of the two that holds. A pump closed above its curve's highest point
+    (a running point on the end tangent, beyond the curve's points) or on reverse flow is not
+    held, nor one held before or whose hold was released (``released``).
+
+    retry: the pumps whose curve rises at zero flow that, in the cycle, their rule closed on
+    reverse flow alone and re-opened when closed: a Newton solve from the default start can land
+    on a reverse-flow root of the start tangent extended below Q = 0, which a pump that can only
+    start forward (the head across it at zero flow within its shutoff head) does not reach. Their
+    open state is solved once more from zero flow through them (``run_outer_loop``), once per
+    pump (``retried``)."""
+    hold: list[str] = []
+    retry: list[str] = []
+    for cid in members:
+        control = controls.get(cid)
+        if control is None or control.kind != "pump" or control.fixed or cid in held:
+            continue
+        pump = built.pumps[cid]
+        if pump.control is not None:
+            continue  # a speed-controlled pump's rules are its own (``flow_pump_status``)
+        s = pump.component.speed
+        # A state solved while the branch losses settled (sequential mode) applied no status
+        # rule, and carries no test: the pump kept its status there, and the states that did
+        # apply the rules say what they do (the review of loose ends C, I2-2).
+        tests = [t for v in cycle if (t := pump_tests.get(v, {}).get(cid)) is not None]
+        peak = pump.curve.highest_point(s)
+        by_head = by_reverse = beyond = opens = 0
+        for test in tests:
+            if test.old is Status.OPEN and test.new is Status.CLOSED:
+                if test.q < -QTOL:
+                    by_reverse += 1
+                elif peak is not None and test.gain <= peak.head + HTOL:
+                    by_head += 1
+                else:
+                    beyond += 1
+            elif test.old is Status.CLOSED and test.new is Status.OPEN:
+                opens += 1
+        if beyond or not opens:
+            continue
+        if by_head and not by_reverse and cid not in released:
+            hold.append(cid)
+        elif by_reverse and not by_head and cid not in retried and pump.curve.head(0.0, s)[1] > 0.0:
+            retry.append(cid)
+    return hold, retry
+
+
+def _held_start(
+    built: BuiltNetwork,
+    cycle: list[StatusVector],
+    state_flows: Mapping[StatusVector, FloatArray],
+    hold: list[str],
+    latest: FloatArray,
+) -> FloatArray:
+    """The start of the held state's solve (``_no_fixed_point``): the flows of the cycle's latest
+    state in which every pump held now ran, the running point its solve found. Where no state
+    of the cycle had them all running (two pumps in parallel, each closed while the other ran),
+    the latest solve's flows with each held pump's flow taken from the latest state in which it
+    ran: from a pump at zero flow, Newton can reach a root on its curve's extensions, reverse
+    flow down the start tangent or flow beyond its last point, which the held rules reject (the
+    review of loose ends C, I2-3)."""
+    solved = [v for v in reversed(cycle) if v in state_flows]
+    for v in solved:
+        statuses = dict(v)
+        if all(statuses.get(cid) == Status.OPEN.value for cid in hold):
+            return state_flows[v].copy()
+    start = latest.copy()
+    for cid in hold:
+        link = built.pumps[cid].link_index
+        ran = next((v for v in solved if dict(v).get(cid) == Status.OPEN.value), None)
+        if ran is not None:
+            start[link] = state_flows[ran][link]
+    return start
+
+
+def _running_above(
+    built: BuiltNetwork,
+    controls: dict[str, Control],
+    held: Collection[str],
+    tests: Mapping[str, PumpTest],
+) -> list[str]:
+    """The held pumps (``_no_fixed_point``) that run, at the latest solve, above their shutoff
+    head, EGL_d − EGL_s > s²H₀(0) + Htol: there they depart from EPANET 2.2's rule. A held pump
+    whose head has fallen within its shutoff head runs by that rule itself."""
+    above: list[str] = []
+    for cid in sorted(held):
+        test = tests.get(cid)
+        if controls[cid].status is not Status.OPEN or test is None:
+            continue
+        pump = built.pumps[cid]
+        if test.gain > pump.curve.shutoff_head(pump.component.speed) + HTOL:
+            above.append(cid)
+    return above
+
+
+def _closed_state_holds(
+    built: BuiltNetwork,
+    controls: dict[str, Control],
+    branches: dict[str, BranchTracker],
+    pump_id: str,
+    held: Collection[str],
+    forced: Mapping[str, float],
+    forced_links: Mapping[int, float],
+    flows: FloatArray,
+    *,
+    tolerance: float,
+    max_iterations: int,
+) -> ClosedTrial:
+    """Whether a pump held running above its shutoff head (``_no_fixed_point``) could stay
+    closed instead, with every other element in its final status: the network solved with it
+    closed, from ``flows``, the crane-model branches' losses updated for that state and the
+    network solved again until no branch changes (``_update_branch``, as the outer loop would,
+    on copies of the trackers), and every status rule applied there (``_update_controls``; the
+    pump's own is ``pump_status``, re-opening it once the head across it at zero flow is within
+    s²H₀(0), or the re-tests of ``zero_flow_openings`` and ``disconnected_openings`` where a side
+    of it has no head). A tee's losses depend on its flow split, which the pump's closing moves:
+    tested with the running state's K values, a closed state can seem to hold that the loop's own
+    rules leave once they settle (the review of loose ends C, I2-1). Closed holds where no rule
+    changes a status there: then EPANET 2.2's rule has a state, which the solve takes (the
+    owner's CS-2 choice). Where another element's rule changes its status (a pump in parallel
+    that would run beyond its curve's highest point), that closed state does not hold, and the
+    held state, which does, is kept; where a solve fails, or the branches' losses still change
+    after MAX_OUTER_ITERATIONS solves, closed is not shown to hold either.
+
+    Returns the outcome (``ClosedTrial``), with the Newton iterations of all its solves. The
+    trial updates only copies of the trackers, but the branch laws it solves with are the
+    network's own: where closed holds they are the settled trackers' on return, which the caller
+    takes; otherwise, and if the trial raises (a request's deadline), the given trackers' laws
+    are put back (``_set_laws``), the trackers untouched."""
+    trial = {cid: replace(c) for cid, c in controls.items()}
+    trial[pump_id].status = Status.CLOSED
+    settled = {bid: replace(t, history=list(t.history)) for bid, t in branches.items()}
+    holds = False
+    iterations = 0
+    try:
+        start: FloatArray | None = flows
+        for solves in range(1, MAX_OUTER_ITERATIONS + 1):
+            check_budget()  # a request's deadline or cancellation (budget.py)
+            states = link_states(built, trial, settled, forced, forced_links)
+            result = solve_gga(
+                built.network,
+                states,
+                tolerance=tolerance,
+                max_iterations=max_iterations,
+                initial_flows=start,
+            )
+            iterations += result.iterations
+            if not result.converged:
+                return ClosedTrial(False, HeldPump(None, False), result, settled, iterations)
+            q_scale = float(np.max(np.abs(result.flows), initial=0.0))
+            moving = [
+                bid
+                for bid, tracker in settled.items()
+                if _update_branch(built, tracker, result.flows, solves, q_scale)
+            ]
+            if not moving:
+                break
+            start = np.asarray(result.flows, dtype=np.float64)
+        else:
+            unsettled = HeldPump(None, True, unsettled=tuple(sorted(moving)))
+            return ClosedTrial(False, unsettled, result, settled, iterations)
+        record: dict[str, PumpTest] = {}
+        changed = _update_controls(
+            built, result, trial, states, None, settled, set(held) - {pump_id}, record
+        )
+        test = record.get(pump_id)
+        gain = None if test is None else test.gain
+        holds = not changed
+        outcome = HeldPump(gain, True, tuple(sorted(set(changed))))
+        return ClosedTrial(holds, outcome, result, settled, iterations)
+    finally:
+        if not holds:  # the held state stands (or the solve stops): its branch laws again
+            for tracker in branches.values():
+                _set_laws(built, tracker, tracker.solution)
 
 
 def _warm_start(
@@ -2170,15 +2615,22 @@ def _backtrack(
     controls: dict[str, Control],
     splits: list[tuple[dict[str, Status], dict[str, Status]]],
     reached: list[StatusVector],
+    held: Collection[str] = (),
 ) -> bool:
     """Single-change mode came back to a state already reached: go back to the latest state
     where the rules asked for several changes (``splits``) and take one of them, in component
     id order, that leads to pump and valve statuses not in ``reached``. False when there is
-    none; then nothing changes."""
+    none; then nothing changes. A pump held running (``_no_fixed_point``) keeps its current
+    status: a split recorded before its hold would close it again, and the hold is a decision
+    the rules' cycle made, not one of their steps (the second review of loose ends C, H1: with
+    one of two pumps in parallel held, the backtrack closed it, so the other was never held)."""
     seen = {vector[: len(controls)] for vector in reached}
     for before, asked in reversed(splits):
         for cid in sorted(asked):
+            if cid in held:
+                continue
             statuses = {**before, cid: asked[cid]}
+            statuses.update({k: controls[k].status for k in held})
             if tuple((k, statuses[k].value) for k in sorted(statuses)) not in seen:
                 for k, status in statuses.items():
                     controls[k].status = status

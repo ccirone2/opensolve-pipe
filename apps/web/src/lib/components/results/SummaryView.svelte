@@ -16,7 +16,9 @@
 	proposals/open-defects.md S1). The properties and atmospheric pressure the solver used, with
 	their sources, are one disclosure below (inputs, not answers). With design checks on (D19), a
 	card counts them and lists the checks not met, with a link to the Checks view. Flags come before
-	the views, in the Results pane. All values are from the solved state.
+	the views, in the Results pane. All values are from the solved state. A running pump at exactly
+	zero flow adds the State column's words after its operating point, "(no flow: at its shutoff
+	head)" (AT_SHUTOFF_DETAIL).
 -->
 <script lang="ts">
 	import type { SolvedState } from '$lib/api/types';
@@ -25,6 +27,7 @@
 	import { portLabel } from '$lib/utils/labels';
 	import { CHECK_TITLES, checkCounts, checkElement, checkText } from '$lib/utils/design-checks';
 	import {
+		AT_SHUTOFF_DETAIL,
 		connectionName,
 		fastestLink,
 		flagsForElement,
@@ -34,6 +37,7 @@
 		npshRatioNote,
 		pumpStatusLabel,
 		resultsProject,
+		runsAtShutoff,
 		smallestNpshMarginRatio,
 		type ElementRef,
 		type ResultsView,
@@ -72,7 +76,9 @@
 			element: { kind: 'component', id: pumpId } as ElementRef,
 			name: componentById(ws.project, pumpId)?.name ?? pumpId,
 			result,
-			cue: npshRatioNote(result, f)
+			cue: npshRatioNote(result, f),
+			/** A running pump at exactly zero flow, at its shutoff head: the State column's words. */
+			atShutoff: runsAtShutoff(result.status, result.operatingFlow) ? ` ${AT_SHUTOFF_DETAIL}` : ''
 		}))
 	);
 
@@ -160,7 +166,7 @@
 								{f.value(pump.result.operatingFlow, 'flow')} at {f.value(
 									pump.result.operatingHead,
 									'head'
-								)}{#if pump.result.npshMarginRatio !== null && pump.result.npshMarginRatio !== undefined}&nbsp;·
+								)}{pump.atShutoff}{#if pump.result.npshMarginRatio !== null && pump.result.npshMarginRatio !== undefined}&nbsp;·
 									NPSH margin ratio {f.plain(pump.result.npshMarginRatio)}{:else if pump.cue}&nbsp;·
 									{pump.cue}{/if}
 							{:else}

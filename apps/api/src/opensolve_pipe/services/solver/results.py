@@ -126,7 +126,7 @@ from .builder import (
 from .elements import segment_state
 from .flags import make_flag
 from .friction import RE_LAMINAR_MAX, RE_TURBULENT_MIN, FlowRegime, range_warning
-from .gga import CONTINUITY_ATOL, ZERO_FLOW_RTOL, assigned_flow_list
+from .gga import CONTINUITY_ATOL, ZERO_FLOW_RTOL, FloatArray, assigned_flow_list
 from .labels import fitting_name, pipe_name
 from .methods import methods_summary
 from .network import LinkMode, LinkState, SolverNetwork
@@ -213,6 +213,21 @@ def dead_end_links(network: SolverNetwork, states: Sequence[LinkState]) -> list[
         if prunable[u] and degree[u] == 1:
             leaves.append(u)
     return dead
+
+
+def reported_flows(
+    network: SolverNetwork, outer: OuterLoopResult
+) -> tuple[FloatArray, frozenset[int]]:
+    """A solve's flows as reported (module docstring), and its dead-end links: a flow with
+    |Q| ≤ ZERO_FLOW_RTOL · max|Q| + CONTINUITY_ATOL is exactly zero, and so is every link of a
+    dead-end tree (``dead_end_links``). The group curve's member points report by them too
+    (``services.pump_groups``, CLAUDE.md D21)."""
+    raw = outer.gga.flows
+    q_zero = ZERO_FLOW_RTOL * float(np.max(np.abs(raw), initial=0.0)) + CONTINUITY_ATOL
+    flows = np.where(np.abs(raw) > q_zero, raw, 0.0)
+    dead = frozenset(dead_end_links(network, outer.states))
+    flows[list(dead)] = 0.0
+    return flows, dead
 
 
 def _below_vapor_pressure(p_abs: float, p_vap: float | None) -> bool:
@@ -310,12 +325,8 @@ class _Mapper:
         self.p_atm = p_atm
         self.rho = built.fluid.density
         self.g = built.g
-        raw = outer.gga.flows
-        q_zero = ZERO_FLOW_RTOL * float(np.max(np.abs(raw), initial=0.0)) + CONTINUITY_ATOL
-        self.q_scale = float(np.max(np.abs(raw), initial=0.0))
-        self.flows = np.where(np.abs(raw) > q_zero, raw, 0.0)
-        self.dead_links = frozenset(dead_end_links(built.network, outer.states))
-        self.flows[list(self.dead_links)] = 0.0
+        self.q_scale = float(np.max(np.abs(outer.gga.flows), initial=0.0))
+        self.flows, self.dead_links = reported_flows(built.network, outer)
         self.heads = outer.gga.heads
         self.flags: list[Flag] = list(built.network.flags)
         self.floating = {

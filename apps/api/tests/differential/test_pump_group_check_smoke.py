@@ -20,8 +20,12 @@ part is D's (a bypass inside, CLAUDE.md D21 1.6.4, loose ends B1; ``tests/unit/b
 CS-5's headers, PG12's network, two bypasses) are read along the bypass with their outcomes
 pinned, and the checks must catch a read station reported with S on its discharge side, a
 reversal naming a member that faces S -> D, a two-bypass station (not read) reported oriented or
-refused, and a ``find_station`` whose bypass reading is skipped. The full corpus run is the
-command-line tool."""
+refused, and a ``find_station`` whose bypass reading is skipped. A member held running above
+its shutoff head (CLAUDE.md D9 as of 1.6.5; ``tests/unit/data/held_pumps``) is counted, and
+verified where its head closed is the rise, and the checks must catch one above its curve's
+highest point, at a reverse flow, speed-controlled, or held where its closed state would hold; a
+duty check that disagrees where the solve holds a member is left out of the fraction, and any
+other still counts. The full corpus run is the command-line tool."""
 
 import copy
 import dataclasses
@@ -47,6 +51,7 @@ from opensolve_pipe.services.pump_groups import (
 )
 from opensolve_pipe.services.solver import solve_project, system_curve
 from opensolve_pipe.services.solver.builder import BuiltNetwork, build_network
+from opensolve_pipe.services.solver.status import HTOL
 from opensolve_pipe.services.solver.system_curve import default_flow_max
 from tests.differential.corpus import API_ROOT, items
 from tests.differential.pump_group_check import (
@@ -58,12 +63,15 @@ from tests.differential.pump_group_check import (
     CurveRecord,
     Found,
     Graph,
+    _duty_check,
+    _held,
     _piping,
     _system_duty_check,
     bypass_reading,
     check_all,
     check_group,
     check_one,
+    closed_head_is_rise,
     curve_problems,
     edited_members,
     excursions,
@@ -168,6 +176,10 @@ def test_the_smoke_selection_breaks_no_rule_but_the_known_api_defect() -> None:
         counts.update(g.get("counts", {}))
     assert counts["converged_station"] >= 10, counts
     assert counts["points"] >= 100, counts
+    # a member held running above its shutoff head (CLAUDE.md D9 as of 1.6.5), verified, and a
+    # duty check disagreeing where the solve holds one (unit_parallel_51221, unit_parallel_50647)
+    assert counts["held_above_shutoff: verified"] >= 1, counts
+    assert counts["duty_disagrees_held"] >= 1, counts
     assert {r["profile"] for r in records if r["outcome"] == "checked"} >= {
         "ref",
         "unit",
@@ -958,6 +970,165 @@ def test_a_falsified_series_interstage_loss_is_caught() -> None:
         curve.points[running].members[1],
     ]
     assert "(g) " in _letters(_curve_problems(solved, _with_point(curve, running, members=members)))
+
+
+# --------------------------------------------------------------------------- pumps held running
+
+
+def _held_data(stem: str) -> dict[str, Any]:
+    """A network of ``tests/unit/data/held_pumps`` (loose ends C, item 2): PU1 and PU2 in
+    parallel between two tanks through ideal tees, on curves that rise above their shutoff
+    heads."""
+    path = API_ROOT / "tests" / "unit" / "data" / "held_pumps" / f"{stem}.json"
+    data: dict[str, Any] = json.loads(path.read_text())["project"]
+    return data
+
+
+def _held_network(stem: str) -> Solved:
+    return _solved(_held_data(stem), ["PU1", "PU2"])
+
+
+def _duty_index(curve: GroupCurve) -> int:
+    return next(i for i, p in enumerate(curve.points) if p.is_duty)
+
+
+def test_a_member_held_within_its_curve_s_highest_point_is_counted_not_violated() -> None:
+    """unit_parallel_51221 (CLAUDE.md D9 as of 1.6.5): at the duty's rise PU1 runs above its
+    shutoff head + Htol, within its curve's highest point + Htol, and closed its head would be
+    the rise (each member on legs of its own between ideal tees at S and D), within its shutoff
+    head: its rule would re-open it, so it has no EPANET-consistent state, and the hold is
+    counted and verified, not a violation."""
+    solved = _held_network("parallel_51221")
+    case, curve = solved.case, solved.curve
+    point = curve.points[_duty_index(curve)]
+    pu1 = point.members[0]
+    data = case.built.pumps["PU1"]
+    shutoff = data.curve.shutoff_head(pu1.speed)
+    peak = data.curve.highest_point(pu1.speed)
+    assert pu1.status == "running"
+    assert pu1.head is not None
+    assert peak is not None
+    assert shutoff + HTOL < pu1.head <= peak.head + HTOL
+    assert pu1.flow > 0.0
+    assert point.head <= shutoff
+    view = view_of(case.graph, solved.station)
+    assert view is not None
+    assert closed_head_is_rise(case.built, case.graph, view, "PU1")
+    assert closed_head_is_rise(case.built, case.graph, view, "PU2")
+    record = curve_problems(case.project, case.built, case.graph, case.state, solved.station, curve)
+    assert record.problems == []
+    counts = record.counts
+    assert counts["held_above_shutoff"] == counts["held_above_shutoff: verified"] >= 1, counts
+    assert not counts["held_above_shutoff: not verified"], counts
+    note = next(n for n in record.notes if n.startswith("PU1 held running"))
+    assert f"{point.head:.6g} m" in note
+    assert "verified: closed, its head is the rise" in note
+    # with a Crane tee at S the head across PU1 closed is not the rise: counted, not verified
+    crane = _case(_crane(_held_data("parallel_51221")))
+    station = find_station(crane.project, crane.built, ["PU1", "PU2"])
+    crane_view = view_of(crane.graph, station)
+    assert crane_view is not None
+    assert not closed_head_is_rise(crane.built, crane.graph, crane_view, "PU1")
+    rec = CurveRecord()
+    assert _held(crane.built, crane.graph, crane_view, data, point.head, pu1, shutoff, rec) == []
+    assert rec.counts["held_above_shutoff: not verified"] == 1, rec.counts
+    # in series the next member, not D, lies beyond a member's discharge
+    series = _case(_fixture("pumps_in_series"))
+    series_view = view_of(series.graph, find_station(series.project, series.built, ["PA", "PB"]))
+    assert series_view is not None
+    assert not closed_head_is_rise(series.built, series.graph, series_view, "PA")
+
+
+def test_a_member_beyond_the_exception_is_still_a_violation() -> None:
+    """D9's exception and its limits: above its curve's highest point + Htol, at a reverse flow,
+    speed-controlled, or held where, closed, its head (the rise) is above its shutoff head (its
+    rule would keep it closed with nothing else changed: a consistent state), a running member
+    above its shutoff head + Htol is a violation of (g)."""
+    solved = _held_network("parallel_51221")
+    case, curve = solved.case, solved.curve
+    i = _duty_index(curve)
+    pu1, pu2 = curve.points[i].members
+    data = case.built.pumps["PU1"]
+    peak = data.curve.highest_point(pu1.speed)
+    assert peak is not None
+
+    def g_problems(changed: GroupCurve, c: Case = case) -> list[str]:
+        record = curve_problems(c.project, c.built, c.graph, c.state, solved.station, changed)
+        return [p for p in record.problems if p.startswith("(g)") and "PU1 runs at a head" in p]
+
+    above = pu1.model_copy(update={"head": peak.head + 2 * HTOL})
+    found = g_problems(_with_point(curve, i, members=[above, pu2]))
+    assert len(found) == 1
+    assert "not held: above its curve's highest point" in found[0]
+    within = pu1.model_copy(update={"head": peak.head + HTOL})
+    assert g_problems(_with_point(curve, i, members=[within, pu2])) == []
+    backward = pu1.model_copy(update={"flow": -1e-6})
+    found = g_problems(_with_point(curve, i, members=[backward, pu2]))
+    assert len(found) == 1
+    assert "not held: at a reverse flow" in found[0]
+    # the rise above PU1's shutoff head: closed, its head is the rise, and its rule keeps it closed
+    shutoff = data.curve.shutoff_head(pu1.speed)
+    risen = _with_point(curve, i, head=shutoff + 1e-3)
+    found = g_problems(risen)
+    assert len(found) == 1
+    assert "a consistent state, where CLAUDE.md D9 holds none" in found[0]
+    # the same point reported for a speed-controlled PU1 (at a limit: not regulating): never held
+    project = _held_data("parallel_51221")
+    _component(project, "PU1")["control"] = {"mode": "flow", "setpoint": 1e-3, "minSpeed": 0.3}
+    controlled = Project.model_validate(project)
+    built = build_network(controlled, fluid_properties(controlled.fluid))
+    assert built.pumps["PU1"].control is not None
+    found = g_problems(curve, Case(controlled, built, graph_of(built), case.state))
+    assert len(found) == 1
+    assert "not held: a speed-controlled pump" in found[0]
+
+
+def test_a_disagreement_where_the_solve_holds_a_member_is_out_of_the_fraction() -> None:
+    """unit_parallel_50647: the solve holds PU2 running above its shutoff head (the whole network
+    has no EPANET-consistent state for it), and the station alone at the duty's rise keeps it
+    closed (a consistent state there): another steady state by construction (D13), counted apart
+    and left out of the fraction. A disagreement without such a member counts as before."""
+    solved = _held_network("parallel_50647")
+    case, curve = solved.case, solved.curve
+    record = _group(case, ("PU1", "PU2"))
+    assert record["violations"] == []
+    counts = record["counts"]
+    assert counts["converged_station"] == 1, counts
+    assert counts["duty_disagrees_held"] == 1, counts
+    assert "duty_disagrees" not in counts, counts
+    assert any("the solve holds PU2 (head" in n for n in record["notes"]), record["notes"]
+    assert violations_of([{"name": "unit_parallel_50647", "groups": [record]}]) == []
+    assert curve.duty is not None
+    assert curve.duty_check is not None
+    assert not curve.duty_check.agrees
+    i = _duty_index(curve)
+    assert curve.points[i].members[1].status != "running"
+    # /solve's PU2 above its curve's highest point is no hold: the disagreement counts
+    pu2 = curve.duty.members[1]
+    peak = case.built.pumps["PU2"].curve.highest_point(pu2.speed)
+    assert peak is not None
+    beyond = pu2.model_copy(update={"head": peak.head + 2 * HTOL})
+    duty = curve.duty.model_copy(update={"members": [curve.duty.members[0], beyond]})
+    rec = CurveRecord()
+    _duty_check(case.built, dataclasses.replace(curve, duty=duty), rec)
+    assert (rec.counts["duty_disagrees"], rec.counts["duty_disagrees_held"]) == (1, 0)
+    # nor is a held member the station alone runs too: the disagreement lies elsewhere
+    point = curve.points[i]
+    running = point.members[1].model_copy(update={"status": "running"})
+    alone = _with_point(curve, i, members=[point.members[0], running])
+    rec = CurveRecord()
+    _duty_check(case.built, alone, rec)
+    assert (rec.counts["duty_disagrees"], rec.counts["duty_disagrees_held"]) == (1, 0)
+
+    def fraction(**counts: int) -> list[str]:
+        group = {"members": ["PA", "PB"], "violations": [], "counts": counts}
+        return [v for v in violations_of([{"name": "n", "groups": [group]}]) if v[:4] == "(d) "]
+
+    assert fraction(converged_station=30, duty_disagrees_held=1) == []
+    assert fraction(converged_station=30, duty_disagrees=1)  # 1 of 30: above 2 %
+    assert fraction(converged_station=60, duty_disagrees=1) == []  # 1 of 60
+    # held disagreements leave the fraction with their stations: 1 of 40
+    assert fraction(converged_station=60, duty_disagrees=1, duty_disagrees_held=20)
 
 
 # --------------------------------------------------------------------------- the group system curve

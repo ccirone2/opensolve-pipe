@@ -94,6 +94,7 @@ import {
 } from './results';
 import { CATEGORY_UNITS, IMPERIAL_UNITS, SI_UNITS } from './units';
 import { FIXTURE_NAMES, fixtureInput } from './export/export-testing.testing';
+import groupFixture from './__fixtures__/pump-groups-input.json';
 
 // Definitions (exact): 1 in = 0.0254 m, 1 ft = 0.3048 m, 1 lb = 0.45359237 kg, g_n = 9.80665,
 // US gallon = 231 in³.
@@ -1640,6 +1641,26 @@ describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md 
 			label: 'No flow (held at zero by its check)'
 		},
 		{
+			// Running at exactly zero flow, at its shutoff head (on behind a closed valve, say): the
+			// API's word with what holds, green as any running pump (review item 3, C).
+			result: pumpResult({ operatingFlow: 0, operatingHead: 30 }),
+			flags: [],
+			parts: { state: 'running', word: 'Running', detail: '(no flow: at its shutoff head)' },
+			label: 'Running (no flow: at its shutoff head)'
+		},
+		{
+			// A speed-controlled pump dead-ended at its maximum speed (CLAUDE.md D11 rule A0): its
+			// speed words kept, every one true, and the same qualifier after them.
+			result: pumpResult({ operatingFlow: 0, operatingHead: 30, control: control('max_speed') }),
+			flags: [],
+			parts: {
+				state: 'running',
+				word: 'Running',
+				detail: 'at maximum speed (setpoint not met) (no flow: at its shutoff head)'
+			},
+			label: 'Running at maximum speed (setpoint not met) (no flow: at its shutoff head)'
+		},
+		{
 			// A status this app does not know (the API's enum has three): humanized, toned as
 			// unknown.
 			result: pumpResult({ status: 'surging_hard' as PumpResult['status'] }),
@@ -1649,8 +1670,8 @@ describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md 
 		}
 	];
 
-	it('gives each of the 15 labels as its state word and the qualifier after it', () => {
-		expect(new Set(LABELS.map((c) => c.label)).size).toBe(15);
+	it('gives each of the 17 labels as its state word and the qualifier after it', () => {
+		expect(new Set(LABELS.map((c) => c.label)).size).toBe(17);
 		for (const { result, flags, parts, label } of LABELS) {
 			expect(pumpStatusParts(result, flags), label).toEqual(parts);
 		}
@@ -1688,6 +1709,107 @@ describe('pump status as a pill and its qualifier (docs/proposals/pumps-nits.md 
 			componentId: 'P1'
 		});
 		expect(pumpStatusParts(pumpResult(), [cavitating]).state).toBe('running');
+	});
+});
+
+describe('a pump running at exactly zero flow says so: "Running (no flow: at its shutoff head)" (review item 3, C)', () => {
+	// The shared fixture's real API responses (apps/api/tests/fixtures/pump_groups_input.py).
+	interface FixtureCase {
+		name: string;
+		project: Project;
+		solve: { solvedState: SolvedState };
+	}
+	const solvedOf = (name: string) =>
+		(groupFixture.cases as unknown as FixtureCase[]).find((c) => c.name === name)!.solve
+			.solvedState;
+	const flagsOf = (s: SolvedState, id: string) =>
+		flagsForElement(s.flags, { kind: 'component', id });
+	/** D6: the same head within 0.5 % or 0.01 m, whichever is looser. */
+	const sameHead = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.005 * Math.abs(b), 0.01);
+
+	it('on lineups-closed-leg, PB (on, behind the isolated valve VB) reads so, green; PA, which carries flow, reads Running', () => {
+		const solved = solvedOf('lineups-closed-leg');
+		const pb = solved.pumpResults.PB!;
+		const pa = solved.pumpResults.PA!;
+		// The premise, as the API reports it: running at exactly zero flow at its shutoff head.
+		expect([pb.status, pb.operatingFlow, pb.control]).toEqual(['running', 0, null]);
+		expect(sameHead(pb.operatingHead, pb.shutoffHead.head)).toBe(true);
+		expect(pumpStatusParts(pb, flagsOf(solved, 'PB'))).toEqual({
+			state: 'running',
+			word: 'Running',
+			detail: '(no flow: at its shutoff head)'
+		});
+		expect(pumpStatusLabel(pb, flagsOf(solved, 'PB'))).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
+		expect(PUMP_STATUS_TONES[pumpStatusParts(pb).state]).toBe('bg-green-200 text-green-900');
+		// Its flag (NPSHr extrapolated to zero flow) changes nothing: the words are by state and flow.
+		expect(flagsOf(solved, 'PB').map((f) => f.code)).toEqual(['PUMP_OUTSIDE_CURVE']);
+		expect(pumpStatusLabel(pb)).toBe('Running (no flow: at its shutoff head)');
+		expect(pa.operatingFlow).toBeGreaterThan(0);
+		expect(pumpStatusParts(pa, flagsOf(solved, 'PA'))).toEqual({
+			state: 'running',
+			word: 'Running',
+			detail: ''
+		});
+		// The results strip and the per-pump table read the same words.
+		const closedLeg = (groupFixture.cases as unknown as FixtureCase[]).find(
+			(c) => c.name === 'lineups-closed-leg'
+		)!.project;
+		const table = pumpTable(closedLeg, solved, SI_UNITS);
+		expect(table.rows.map((r) => [r.key, r.cells.status])).toEqual([
+			['PA', 'Running'],
+			['PB', 'Running (no flow: at its shutoff head)']
+		]);
+	});
+
+	it('on no-duty, PU2 (fixed speed, at 68.5 %) at exactly zero flow reads so too', () => {
+		const solved = solvedOf('no-duty');
+		const pu2 = solved.pumpResults.PU2!;
+		expect([pu2.status, pu2.operatingFlow, pu2.speed]).toEqual(['running', 0, 0.685]);
+		expect(sameHead(pu2.operatingHead, pu2.shutoffHead.head)).toBe(true);
+		expect(pumpStatusLabel(pu2, flagsOf(solved, 'PU2'))).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
+		expect(pumpStatusLabel(solved.pumpResults.PU1!, flagsOf(solved, 'PU1'))).toBe('Running');
+	});
+
+	it('a speed-controlled pump dead-ended at its maximum speed keeps its speed words, the qualifier after them', () => {
+		// Synthetic, and labelled so: the fixture's PB with a flow setpoint of 24 L/s it cannot
+		// meet, at its maximum speed (CLAUDE.md D11 rule A0). No fixture response has one.
+		const solved = solvedOf('lineups-closed-leg');
+		const pb: PumpResult = {
+			...solved.pumpResults.PB!,
+			control: { mode: 'flow', setpoint: 0.024, state: 'max_speed', setpointAchieved: false }
+		};
+		expect(pumpStatusParts(pb)).toEqual({
+			state: 'running',
+			word: 'Running',
+			detail: 'at maximum speed (setpoint not met) (no flow: at its shutoff head)'
+		});
+		expect(pumpStatusLabel(pb)).toBe(
+			'Running at maximum speed (setpoint not met) (no flow: at its shutoff head)'
+		);
+	});
+
+	it('leaves every other word as it was: no flow, off, and a running pump with any flow at all', () => {
+		// The fixture's dead-headed PB, held at zero flow: the system head above its shutoff head.
+		const held = solvedOf('dead-headed');
+		expect(held.pumpResults.PB!.status).toBe('no_flow');
+		expect(pumpStatusLabel(held.pumpResults.PB!, flagsOf(held, 'PB'))).toBe(
+			'No flow (system head above shutoff)'
+		);
+		expect(pumpStatusLabel(held.pumpResults.PA!, flagsOf(held, 'PA'))).toBe('Running');
+		expect(pumpStatusLabel(pumpResult({ status: 'off', operatingFlow: 0 }))).toBe('Off');
+		expect(pumpStatusLabel(pumpResult({ status: 'no_flow', operatingFlow: 0 }))).toBe(
+			'No flow (held at zero by its check)'
+		);
+		// A flow the API reports, however small, is a flow (it zeroes round-off itself); -0 is zero.
+		expect(pumpStatusLabel(pumpResult({ operatingFlow: 1e-12 }))).toBe('Running');
+		expect(pumpStatusLabel(pumpResult({ operatingFlow: -1e-12 }))).toBe('Running');
+		expect(pumpStatusLabel(pumpResult({ operatingFlow: -0 }))).toBe(
+			'Running (no flow: at its shutoff head)'
+		);
 	});
 });
 

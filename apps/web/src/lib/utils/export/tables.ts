@@ -56,7 +56,7 @@ import {
 	dutyCheckState,
 	groupSampleRows,
 	groupSystemRows,
-	MEMBER_STATUS_WORDS,
+	memberStatusWords,
 	stationPortWords,
 	systemDutyCheckState
 } from '../pump-group-chart';
@@ -850,7 +850,7 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 									result,
 									flagsForElement(solved.flags, { kind: 'component', id: m.pumpId })
 								)
-							: (MEMBER_STATUS_WORDS[m.status] ?? humanize(m.status)),
+							: memberStatusWords(m, humanize),
 						m.status === 'off' ? null : u.value(m.speed, 'fraction'),
 						u.value(m.flow, 'flow'),
 						u.value(m.head, 'head'),
@@ -945,7 +945,7 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 							u.value(p.head, 'head'),
 							m.pumpId,
 							componentName(c, m.pumpId),
-							MEMBER_STATUS_WORDS[m.status] ?? humanize(m.status),
+							memberStatusWords(m, humanize),
 							m.controlState
 								? (PUMP_CONTROL_STATE_LABELS[m.controlState] ?? humanize(m.controlState))
 								: null,

@@ -32,6 +32,7 @@ import { pumpTransferExample } from '$lib/utils/examples';
 import { createComponent } from '$lib/utils/factory';
 import { withScenarios } from '$lib/utils/scenarios';
 import { methodsText } from '$lib/utils/trace';
+import groupFixture from '$lib/utils/__fixtures__/pump-groups-input.json';
 import { IMPERIAL_UNITS } from '$lib/utils/units';
 
 // Definitions (exact): 1 in = 0.0254 m; US gallon = 231 in³.
@@ -953,6 +954,45 @@ describe('pump chart: the system curve on demand (D10)', () => {
 			expect.arrayContaining(['Flow 20 L/s: held', '87.32'])
 		);
 		expect(table.querySelectorAll('[data-status-pill]')).toHaveLength(3);
+	});
+
+	it('says a pump that runs at exactly zero flow is at its shutoff head: its State cell, a green Running pill, and its Summary line (review item 3, C)', async () => {
+		// The shared fixture's real API response (lineups-closed-leg): PB on behind the isolated
+		// gate valve VB, reported running at exactly zero flow at its shutoff head, 45 m.
+		const c = (
+			groupFixture.cases as unknown as {
+				name: string;
+				project: Project;
+				solve: { solvedState: SolvedState };
+			}[]
+		).find((x) => x.name === 'lineups-closed-leg')!;
+		// Its base case alone: the case "Pump PB off" is not this test's.
+		const project: Project = { ...c.project, scenarios: [] };
+		const { panel } = await solveAndOpenPumps(project, c.solve.solvedState);
+		const table = panel.getByRole('table', { name: 'Results per pump' });
+		const status = (name: string) =>
+			within(rowFor(table, name))
+				.getAllByRole('cell')
+				.find((cell) => cell.dataset.label === 'Status')!;
+		for (const [name, label] of [
+			['Pump PA', 'Running'],
+			['Pump PB', 'Running (no flow: at its shutoff head)']
+		] as const) {
+			const cell = status(name);
+			expect(cell.textContent!.trim(), name).toBe(label);
+			// The state word alone in its pill, green as any running pump; the words after it.
+			const pill = cell.querySelector('[data-status-pill]') as HTMLElement;
+			expect(pill.textContent, name).toBe('Running');
+			expect(pill, name).toHaveClass('bg-green-200', 'text-green-900');
+			expect(pill.parentElement!.textContent, name).toBe(label);
+		}
+		await openView('Summary');
+		const pumps = results().getByRole('region', { name: 'Pumps' });
+		expect(pumps).toHaveTextContent(
+			'Pump PB 0 L/s at 45 m (no flow: at its shutoff head) · NPSH margin ratio 6.928'
+		);
+		expect(pumps).toHaveTextContent(/Pump PA [\d.]+ L\/s at [\d.]+ m · NPSH margin ratio/);
+		expect(pumps.textContent!.match(/no flow/g)).toHaveLength(1);
 	});
 
 	it('cancels the curve being computed; computed again on request, it is shown', async () => {

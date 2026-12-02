@@ -1035,17 +1035,42 @@ export interface PumpStatusParts {
  * head (headRise above shutoffHead), with details.peakHead where the curve's peak (its highest
  * point, above its shutoff head) is not exceeded (loose ends CS-1, CS-2). From an API without
  * closedOff, a head rise not above the shutoff head is a dead-head on a side it does not name.
- * Without that flag the words stay neutral.
+ * Without that flag the words stay neutral. A 'running' pump at exactly zero flow is qualified
+ * AT_SHUTOFF_DETAIL, after a speed-controlled pump's own words: "Running (no flow: at its shutoff
+ * head)", "Running at maximum speed (setpoint not met) (no flow: at its shutoff head)".
  */
 export function pumpStatusParts(result: PumpResult, flags: readonly Flag[] = []): PumpStatusParts {
 	if (result.status === 'running') {
-		return { state: 'running', word: 'Running', detail: runningDetail(result.control) };
+		const words = [runningDetail(result.control)];
+		if (runsAtShutoff(result.status, result.operatingFlow)) words.push(AT_SHUTOFF_DETAIL);
+		return { state: 'running', word: 'Running', detail: words.filter(Boolean).join(' ') };
 	}
 	if (result.status === 'off') return { state: 'off', word: 'Off', detail: '' };
 	if (result.status !== 'no_flow') {
 		return { state: 'unknown', word: humanize(result.status), detail: '' };
 	}
 	return { state: 'no_flow', word: 'No flow', detail: noFlowDetail(flags) };
+}
+
+/**
+ * What qualifies a pump that runs and carries no flow: "no flow: at its shutoff head". The API
+ * reports such a pump 'running' (EPANET 2.2 keeps it open, CLAUDE.md D9; a zero-flow label is the
+ * same answer, D13) at exactly zero flow with its shutoff head s²H₀(0) across it: behind a closed
+ * valve, in series with a pump that is off, or where its flow is at round-off (the API reports
+ * dead-end and round-off flows as exactly 0). The words say what holds in every such case, never
+ * why: a response does not tell a closed line from a round-off zero, so they never say "its line is
+ * closed" (docs/proposals/pump-lineups.md §3.5 and §12). Its state stays running, its pill green.
+ */
+export const AT_SHUTOFF_WORDS = 'no flow: at its shutoff head';
+/** AT_SHUTOFF_WORDS as a qualifier after a state word: '(no flow: at its shutoff head)'. */
+export const AT_SHUTOFF_DETAIL = `(${AT_SHUTOFF_WORDS})`;
+
+/**
+ * Whether a pump, or a group member at a point of its group curve, runs at exactly zero flow
+ * (AT_SHUTOFF_DETAIL): status 'running' and a flow of 0 (-0 included), never a small one.
+ */
+export function runsAtShutoff(status: string, flow: number | null | undefined): boolean {
+	return status === 'running' && flow === 0;
 }
 
 /** What qualifies a pump held at no flow, from its PUMP_FLOW_REVERSAL flag (pumpStatusParts). */

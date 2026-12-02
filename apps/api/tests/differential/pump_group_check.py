@@ -105,7 +105,16 @@ names), and then a message and nothing else. The checks read the station as the 
 - (d) the duty check: ``agrees`` as recomputed (each flow within 0.5 % or 1e-6 m³/s of the
   duty's), its flows those of the point marked ``isDuty``; disagreements (D13: another steady
   state at the duty's rise) are listed, and are a violation only when more than
-  ``DUTY_DISAGREE_MAX`` of the converged stations disagree;
+  ``DUTY_DISAGREE_MAX`` of the converged stations disagree. A disagreement where the case's
+  solve holds a member running (``held_in_solve``, CLAUDE.md D9 as of 1.6.5: a fixed-speed
+  member at forward flow whose head lies above its shutoff head s²H₀(0) + Htol and within its
+  curve's highest point s²H₀,max + Htol, which only a hold reports) and the station alone at
+  the duty's rise has that member closed (the point marked ``isDuty``) is counted apart
+  (``duty_disagrees_held``), listed with the member's numbers, and left out of the fraction,
+  both its count and its converged station: the whole network has no EPANET-consistent state
+  for that member, the station alone at that rise has the closed one, so the two are different
+  steady states by construction (D13), as ``unit_parallel_50647`` shows. Every other
+  disagreement counts as before;
 - (e) the duty against /solve: every member's status, speed, flow and head as ``pumpResults``;
   EGL(S) and the rise EGL(D) − EGL(S) exactly from the node or boundary results, or, where /solve
   gives no EGL at S or D (a floating section, UNDETERMINED_PRESSURE), the rise within
@@ -127,14 +136,27 @@ names), and then a message and nothing else. The checks read the station as the 
   that sum less the rise and equals the reported losses along the walk from S through every
   member to D (else no shares or interstage loss); a mixed station has no shares, route or
   interstage losses;
-- (g) every converged point has a flow and its members in member order; in parallel the flow is
-  the sum of the running members' flows, in series each running member's flow is the point's,
-  within the continuity tolerance summed over the interior's nodes; a member that is not
-  running has no flow; a running member that is not regulating (a fixed-speed pump, or a
-  speed-controlled one at a limit) has a head at most its shutoff head s²H₀(0) + Htol at its
-  speed (EPANET 2.2 pumpstatus); a parallel member with flow at a rise above its shutoff head
-  (its own head below the rise: a negative loss on its way, a Crane converging tee) is counted
-  and listed; a point that did not converge has no flow and a reason;
+- (g) every converged point has a flow and its members in member order; in parallel the flow is the
+  sum of the running members' flows, in series each running member's flow is the point's, within the
+  continuity tolerance summed over the interior's nodes; a member that is not running has no flow; a
+  running member that is not regulating (a fixed-speed pump, or a speed-controlled one at a limit)
+  has a head at most its shutoff head s²H₀(0) + Htol at its speed (EPANET 2.2 pumpstatus), but for
+  CLAUDE.md D9's exception as of 1.6.5: a fixed-speed member at forward flow (Q >= −Qtol) with no
+  EPANET-consistent state is held running above it, up to its curve's highest point s²H₀,max + Htol
+  at its speed (``PumpCurveModel.highest_point``; ``_held_member``). A head above that point, a
+  speed-controlled member (never held) or a reverse flow stays a violation; every member held is
+  counted (``held_above_shutoff``) and listed with its numbers. Where its head closed is the rise at
+  any rise (``closed_head_is_rise``: its suction reaches S, and its discharge D, through pipes and
+  ideal-junction legs that carry its flow alone, ending at S or D or at an ideal junction one of
+  whose ports S or D is: closed, they carry no flow and lose no head, and the junction stays at S's
+  or D's level, so closing it moves no other element's head or flow), the condition is decided here
+  without a solve: a rise within s²H₀(0) (to ``ROUTE_TOL``) re-opens it closed, so it has no
+  consistent state and the hold is verified (counted); a rise above it keeps it closed with every
+  other element's status as solved, a consistent state, so the hold is a violation. Elsewhere (a
+  header or a Crane tee on its way, a series or mixed station) the hold is counted as not verified,
+  not a violation. A parallel member with flow at a rise above its shutoff head (its own head below
+  the rise: a negative loss on its way, a Crane converging tee) is counted and listed; a point that
+  did not converge has no flow and a reason;
 - (h) the grid: the head range's minimum min(0, the rise), its maximum the larger of the rise
   and the largest sum, over the ways from S's part to D's, of the shutoff heads of the members
   the way passes forward and of those whose two ends lie in a part it passes (a bypass beside
@@ -211,12 +233,14 @@ The report counts groups by source (suggested, pair) and outcome, stations by ar
 ``oriented`` against the members facing S → D), the stations whose S's part is D's by how they
 read along the bypass (``bypass_outcome``, without the PRV/PSV rule), refusals by reason,
 refusals whose reason differs from the definition's, dead-end and skipped groups, cases not
-converged, duty-check disagreements, the largest |difference| / allowance of every toleranced
-identity, and the times of ``find_station``, the second finder and ``group_curve`` (median
-and largest); then the group system curves (stations by arrangement, curves with and without a
-duty, points by reason, the default range's rule, the system duty checks and their explained
-disagreements), invariance, the one-member stations (pumps by outcome, points by reason,
-messages compared, the duty's grid flow) and the timings (t4).
+converged, duty-check disagreements (those where the solve holds a member apart), the members
+held running above their shutoff heads (verified or not), the largest |difference| /
+allowance of every toleranced identity, and the times of ``find_station``, the second finder
+and ``group_curve`` (median and largest); then the group system curves (stations by
+arrangement, curves with and without a duty, points by reason, the default range's rule, the
+system duty checks and their explained disagreements), invariance, the one-member stations
+(pumps by outcome, points by reason, messages compared, the duty's grid flow) and the timings
+(t4).
 Exit status 1 on any violation. ``--every K`` checks every K-th project of the selection (a
 sample, stated in the report). ``test_pump_group_check_smoke.py`` runs the reference cases, the
 unit-test networks, the ladders and a few fuzz seeds, and falsified results.
@@ -256,7 +280,13 @@ from opensolve_pipe.models.components import (
     WyeBranch,
 )
 from opensolve_pipe.models.project import Project
-from opensolve_pipe.models.pump_groups import PumpGroupDuty, PumpGroupSystemPoint, StationPort
+from opensolve_pipe.models.pump_groups import (
+    GroupMemberPoint,
+    PumpGroupDuty,
+    PumpGroupDutyMember,
+    PumpGroupSystemPoint,
+    StationPort,
+)
 from opensolve_pipe.models.results import SolvedState
 from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.pump_groups import (
@@ -270,10 +300,10 @@ from opensolve_pipe.services.pump_groups import (
 )
 from opensolve_pipe.services.solver import TopologyError, solve_project
 from opensolve_pipe.services.solver import system_curve as pump_system_curve
-from opensolve_pipe.services.solver.builder import BuiltNetwork, build_network
+from opensolve_pipe.services.solver.builder import BuiltNetwork, PumpData, build_network
 from opensolve_pipe.services.solver.gga import CONTINUITY_ATOL, CONTINUITY_RTOL
 from opensolve_pipe.services.solver.network import LinkKind
-from opensolve_pipe.services.solver.status import HTOL, run_outer_loop
+from opensolve_pipe.services.solver.status import HTOL, QTOL, run_outer_loop
 from opensolve_pipe.services.solver.system_curve import SystemCurve, default_flow_max
 from tests.differential.corpus import Item, items, load
 
@@ -1912,8 +1942,8 @@ def curve_problems(
     reported = Reported(built, graph, state)
     rec.problems += _duty_against_solve(reported, view, curve.duty, members, rec)
     rec.problems += _identities(graph, reported, st, view, curve.duty, station.arrangement, rec)
-    rec.problems += _duty_check(curve, rec)
-    rec.problems += _points(built, view, curve, rec)
+    rec.problems += _duty_check(built, curve, rec)
+    rec.problems += _points(built, graph, view, curve, rec)
     rec.problems += _grid(project, built, st, view, curve)
     return rec
 
@@ -2145,7 +2175,106 @@ def _within(value: float | None, ref: float) -> bool:
     return value is not None and abs(value - ref) <= max(DUTY_RTOL * abs(ref), DUTY_FLOOR)
 
 
-def _duty_check(curve: GroupCurve, rec: CurveRecord) -> list[str]:
+def held_in_solve(
+    built: BuiltNetwork, members: Iterable[PumpGroupDutyMember | GroupMemberPoint]
+) -> dict[str, str]:
+    """The members held running (CLAUDE.md D9 as of 1.6.5), each with its numbers: a
+    fixed-speed member running at forward flow (Q >= −Qtol) whose head lies above its shutoff
+    head s²H₀(0) + Htol and within its curve's highest point s²H₀,max + Htol at its speed. EPANET
+    2.2's pumpstatus closes a running pump above s²H₀(0) + Htol, so a solve reports one there
+    only where it holds it (``_held_member``)."""
+    out: dict[str, str] = {}
+    for m in members:
+        data = built.pumps[m.pump_id]
+        if m.status != "running" or m.head is None or data.control is not None:
+            continue
+        shutoff = data.curve.shutoff_head(m.speed)
+        if _held_member(data, m.speed, m.head, m.flow, shutoff) is None:
+            out[m.pump_id] = (
+                f"{m.pump_id} (head {m.head:.6g} m above s²H₀(0) + Htol "
+                f"{shutoff + HTOL:.6g} m, within s²H₀,max + Htol "
+                f"{_peak_head(data, m.speed) + HTOL:.6g} m, flow {m.flow:.6g} m³/s)"
+            )
+    return out
+
+
+def _peak_head(data: PumpData, speed: float) -> float:
+    peak = data.curve.highest_point(speed)
+    assert peak is not None
+    return peak.head
+
+
+def _held_member(
+    data: PumpData, speed: float, head: float, flow: float, shutoff: float
+) -> str | None:
+    """None where a running member that is not regulating, with ``head`` above its shutoff
+    head + Htol, may be held running (CLAUDE.md D9 as of 1.6.5, ``held_pump_status``: a
+    fixed-speed pump at forward flow, its head within its curve's highest point s²H₀,max + Htol
+    at its speed, ``PumpCurveModel.highest_point``); else why not, in words."""
+    if head <= shutoff + HTOL:
+        return "not above its shutoff head + Htol"
+    if data.control is not None:
+        return "a speed-controlled pump, never held (CLAUDE.md D9)"
+    peak = data.curve.highest_point(speed)
+    if peak is None:
+        return "its curve rises nowhere above its shutoff head"
+    if head > peak.head + HTOL:
+        return f"above its curve's highest point {peak.head!r} + Htol too"
+    if flow < -QTOL:
+        return f"at a reverse flow {flow!r}"
+    return None
+
+
+def closed_head_is_rise(built: BuiltNetwork, graph: Graph, view: View, pump_id: str) -> bool:
+    """Whether the head across member ``pump_id`` closed is the station's rise EGL(D) − EGL(S)
+    at any rise (the station alone, S and D fixed heads): its suction reaches S, and its
+    discharge D, through a chain that carries its flow alone (``_own_chain``). Closed, that
+    chain carries no flow and loses no head, and the junction it ends at stays at S's or D's
+    level, so closing the member moves no other element's head or flow (the closed test of
+    CLAUDE.md D9 as of 1.6.5, decided without a solve)."""
+    suction, discharge = graph.pump_ends[pump_id]
+    link = graph.pump_link[pump_id]
+    return _own_chain(built, graph, view, suction, link, view.s) and _own_chain(
+        built, graph, view, discharge, link, view.d
+    )
+
+
+def _ideal_junction(built: BuiltNetwork, component_id: str) -> bool:
+    comp = built.components[component_id]
+    return isinstance(comp, TeeBranch | WyeBranch) and comp.loss_model == "ideal"
+
+
+def _own_chain(
+    built: BuiltNetwork, graph: Graph, view: View, start: int, link: int, place: int
+) -> bool:
+    """Whether vertex ``start``, left through ``link``, reaches ``place`` (S or D) through
+    vertices with no other link (so every link of the way carries one flow, the member's) along
+    pipes (no loss at zero flow) and legs of ideal tees and wyes (no loss at any flow), ending
+    at ``place`` itself or at an ideal junction's centre one of whose ports ``place`` is (that
+    centre at ``place``'s level, whatever flows through the junction)."""
+    net = built.network
+    v, came, seen = start, link, {start}
+    while v != place:
+        others = [(u, k) for u, k in graph.adjacent[v] if k != came]
+        if v in graph.centre:
+            if not _ideal_junction(built, graph.component[v]):
+                return False
+            return any(u == place and k in view.links for u, k in others)
+        if len(others) != 1 or v in graph.boundary or v in graph.assigned:
+            return False
+        u, k = others[0]
+        lk = net.links[k]
+        own = lk.kind == LinkKind.CONNECTION or (
+            lk.kind == LinkKind.BRANCH_LEG and _ideal_junction(built, lk.component_id or "")
+        )
+        if not own or k not in view.links or u in seen:
+            return False
+        seen.add(u)
+        v, came = u, k
+    return True
+
+
+def _duty_check(built: BuiltNetwork, curve: GroupCurve, rec: CurveRecord) -> list[str]:
     """(d), but for the fraction of disagreements (counted in ``rec``)."""
     problems: list[str] = []
     duty, check = curve.duty, curve.duty_check
@@ -2160,6 +2289,7 @@ def _duty_check(curve: GroupCurve, rec: CurveRecord) -> list[str]:
     if [m.pump_id for m in check.members] != [m.pump_id for m in duty.members]:
         problems.append(f"(d) check members {[m.pump_id for m in check.members]}")
     marked = [p for p in curve.points if p.is_duty]
+    closed_alone: set[str] = set()
     if len(marked) == 1:
         point = marked[0]
         if check.flow != point.flow:
@@ -2169,14 +2299,28 @@ def _duty_check(curve: GroupCurve, rec: CurveRecord) -> list[str]:
             want = [(m.pump_id, m.flow) for m in point.members]
             if got != want:
                 problems.append(f"(d) check members {got}, the duty point's {want}")
+            closed_alone = {m.pump_id for m in point.members if m.status != "running"}
     rec.counts["converged_station"] += 1
     if not check.agrees:
-        rec.counts["duty_disagrees"] += 1
-        rec.notes.append(f"duty check disagrees: {check.message}")
+        # the solve holds a member running that the station alone at the duty's rise has
+        # closed: D13's another steady state by construction (CLAUDE.md D9 as of 1.6.5)
+        held = [h for pid, h in held_in_solve(built, duty.members).items() if pid in closed_alone]
+        if held:
+            rec.counts["duty_disagrees_held"] += 1
+            rec.notes.append(
+                f"duty check disagrees where the solve holds {'; '.join(held)} running (CLAUDE.md "
+                "D9) and the station alone at the duty's rise has it closed (D13, left out of "
+                f"the fraction): {check.message}"
+            )
+        else:
+            rec.counts["duty_disagrees"] += 1
+            rec.notes.append(f"duty check disagrees: {check.message}")
     return problems
 
 
-def _points(built: BuiltNetwork, view: View, curve: GroupCurve, rec: CurveRecord) -> list[str]:
+def _points(
+    built: BuiltNetwork, graph: Graph, view: View, curve: GroupCurve, rec: CurveRecord
+) -> list[str]:
     """(g)."""
     problems: list[str] = []
     arrangement_ = curve.station.arrangement
@@ -2215,10 +2359,7 @@ def _points(built: BuiltNetwork, view: View, curve: GroupCurve, rec: CurveRecord
             regulating = data.control is not None and m.control_state == "active"
             shutoff = data.curve.shutoff_head(m.speed)
             if not regulating and m.head is not None and m.head > shutoff + HTOL:
-                problems.append(
-                    f"(g) at {p.head!r}: {m.pump_id} runs at a head {m.head!r} above its "
-                    f"shutoff head {shutoff!r} + Htol"
-                )
+                problems += _held(built, graph, view, data, p.head, m, shutoff, rec)
             if arrangement_ == "parallel" and p.head > shutoff + HTOL and m.flow > 0.0:
                 rec.counts["flow_above_shutoff"] += 1
                 rec.notes.append(
@@ -2226,6 +2367,59 @@ def _points(built: BuiltNetwork, view: View, curve: GroupCurve, rec: CurveRecord
                     f"shutoff head {shutoff:.6g} m (its own head {m.head})"
                 )
     return problems
+
+
+def _held(
+    built: BuiltNetwork,
+    graph: Graph,
+    view: View,
+    data: PumpData,
+    rise: float,
+    m: GroupMemberPoint,
+    shutoff: float,
+    rec: CurveRecord,
+) -> list[str]:
+    """(g) for a running member that is not regulating with its head above its shutoff head +
+    Htol at the point of ``rise``: a violation unless it may be held (``_held_member``, CLAUDE.md
+    D9 as of 1.6.5); a member held is counted and listed, and where its head closed is the rise
+    (``closed_head_is_rise``) its hold is verified, or, with the rise above its shutoff head
+    (closed, it would stay closed and nothing else would change: a consistent state), is a
+    violation."""
+    assert m.head is not None
+    above = (
+        f"(g) at {rise!r}: {m.pump_id} runs at a head {m.head!r} above its shutoff head "
+        f"{shutoff!r} + Htol"
+    )
+    why = _held_member(data, m.speed, m.head, m.flow, shutoff)
+    if why is not None:
+        return [f"{above}, not held: {why}"]
+    peak = _peak_head(data, m.speed)
+    rec.counts["held_above_shutoff"] += 1
+    numbers = (
+        f"{m.pump_id} held running at a rise {rise:.6g} m: head {m.head:.6g} m above s²H₀(0) + "
+        f"Htol {shutoff + HTOL:.6g} m, within s²H₀,max + Htol {peak + HTOL:.6g} m, flow "
+        f"{m.flow:.6g} m³/s"
+    )
+    if not closed_head_is_rise(built, graph, view, m.pump_id):
+        rec.counts["held_above_shutoff: not verified"] += 1
+        rec.notes.append(
+            f"{numbers}; not verified (closed, its head is not the rise: a way it shares, or "
+            "not on pipes and ideal junctions alone)"
+        )
+        return []
+    if rise > shutoff + ROUTE_TOL:
+        return [
+            f"{above}, held within its curve's highest point {peak!r} + Htol, but closed its "
+            f"head is the rise, above its shutoff head: its rule keeps it closed with every "
+            "other element as solved, a consistent state, where CLAUDE.md D9 holds none"
+        ]
+    rec.counts["held_above_shutoff: verified"] += 1
+    rec.notes.append(
+        f"{numbers}; verified: closed, its head is the rise {rise:.6g} m <= s²H₀(0) "
+        f"{shutoff:.6g} m, so its rule re-opens it, and running, EPANET 2.2's closes it: no "
+        "consistent state"
+    )
+    return []
 
 
 def _grid(
@@ -3333,21 +3527,25 @@ def check_all(
 
 
 def violations_of(records: list[dict[str, Any]]) -> list[str]:
-    """Every violation, '<project> [members]: ...', with the duty-check fraction rule."""
+    """Every violation, '<project> [members]: ...', with the duty-check fraction rule: the
+    disagreements where the solve holds a member (``duty_disagrees_held``, module docstring (d))
+    are left out of it, their converged stations with them."""
     out: list[str] = []
-    converged = disagree = 0
+    converged = disagree = held = 0
     for r in records:
         for g in r.get("groups", []):
             out += [f"{r['name']} {g.get('members')}: {v}" for v in g.get("violations", [])]
             counts = g.get("counts", {})
             converged += counts.get("converged_station", 0)
             disagree += counts.get("duty_disagrees", 0)
+            held += counts.get("duty_disagrees_held", 0)
         for p in r.get("pumps", []):
             out += [f"{r['name']} [{p['pump']!r}]: {v}" for v in p.get("violations", [])]
+    converged -= held
     if converged and disagree > DUTY_DISAGREE_MAX * converged:
         out.append(
             f"(d) {disagree} of {converged} converged stations' duty checks disagree, more than "
-            f"{DUTY_DISAGREE_MAX:.0%}"
+            f"{DUTY_DISAGREE_MAX:.0%} (left out, where the solve holds a member: {held})"
         )
     return out
 
@@ -3441,7 +3639,11 @@ def summarize(records: list[dict[str, Any]]) -> list[str]:
     lines.append(
         f"curves: {counts['converged_station']} converged stations, {counts['not_converged']} "
         f"cases not converged, {counts['points']} points ({counts['points_not_converged']} not "
-        f"converged), duty checks disagreeing {counts['duty_disagrees']}, parallel members with "
+        f"converged), duty checks disagreeing {counts['duty_disagrees']} (and, left out of the "
+        f"fraction, where the solve holds a member: {counts['duty_disagrees_held']}), members "
+        f"held running above their shutoff heads (CLAUDE.md D9) {counts['held_above_shutoff']} "
+        f"(verified {counts['held_above_shutoff: verified']}, not verified "
+        f"{counts['held_above_shutoff: not verified']}), parallel members with "
         f"flow above their shutoff rise {counts['flow_above_shutoff']}; duties in a floating "
         f"section {counts['floating_duty']} (of which not checkable by a walk "
         f"{counts['floating_unwalkable']}), no duty {counts['closed_off']} (S or D in a "

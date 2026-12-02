@@ -32,10 +32,17 @@ be reported running or stopped (CLAUDE.md D13: the same answer). Splits within
 ``CRANE_CLEARANCE`` of a Crane step are left out too.
 
 PG11 is adapted: no case was found whose duty check disagrees. The duty's rise is solved first
-from the case's own solve, and wherever v1's rules leave a drooping member without a state the
-case's own solve does not converge either (measured: ``drooping_project`` with R2's level from
-18 to 21 m). The test checks instead that the group curve reports those rises as not converged,
-naming the member, and agrees with the closed form on either side.
+from the case's own solve, and where EPANET 2.2's rule alone leaves a drooping member without a
+consistent state (its band, ``no_state_band``), the case's own solve did not converge either to
+METHOD_VERSION 1.6.4 (measured: ``drooping_project`` with
+R2's level from 18 to 21 m), and the test checked that the group curve reported those rises as
+not converged, naming the member. From 1.6.5 (CLAUDE.md D9, loose ends C item II) such a member
+runs at its running point: the test checks the band's points, and a case whose duty lies in the
+band, against that closed form (``drooping_point``, ``drooping_duty``), and agrees with the closed
+form on either side as before. Measured on 1.6.4 (``/dev/shm/c-before``, ``git archive d460e06``,
+these files on PYTHONPATH): 1 of this module's 98 tests fails, PG11 (a band point not
+converged); PG11 as it stood to 1.6.4 passes there and fails on the 1.6.5 working tree of
+2026-12-02, where the rewritten one passes.
 
 PG12 (loose ends B1: docs/proposals/loose-ends.md OW-1 and CS-5), by the same rules, from D21's
 statement of the rule as amended there: a station with a bypass from its discharge
@@ -1166,12 +1173,23 @@ def test_pg10_an_off_member(api: Api) -> None:
 
 def test_pg11_a_drooping_member(api: Api) -> None:
     """A drooping member PD (``curve_droop``: 40 m at shutoff, 43 m at its hump) beside a larger
-    pump, between ideal tees. Below r_lo it runs on the falling side of its hump; from r_lo to
-    its shutoff head 40 m no state satisfies v1's rules (``no_state_band``): those points are
-    not converged and name PD (CLAUDE.md D13); above 40 m it is closed (no_flow) and the curve
-    is PA's leg alone. The duty check agrees for a duty below the band, and a case whose duty
-    lies in the band does not converge at all (so no duty check can disagree, module
-    docstring)."""
+    pump, between ideal tees. Below r_lo it runs on the falling side of its hump, its head below
+    its shutoff head 40 m; from r_lo to 40 m EPANET 2.2's rule alone has no consistent state for
+    it (``no_state_band``: open, its head at its running point exceeds 40 m, so the rule closes
+    it; closed, the head across it is the rise, below 40 m, so the rule opens it); above 40 m it
+    is closed (no_flow) and the curve is PA's leg alone. From METHOD_VERSION 1.6.5 (CLAUDE.md D9,
+    loose ends C item II: a fixed-speed pump with no consistent state is reported running at its
+    running point when that point's head stays within its curve's highest point) PD runs in the
+    band at its leg's one forward root, with a head above 40 m and within 43 m
+    (``drooping_point``, ``band_running_flow``). The duty check agrees for a duty below the band,
+    and the case whose duty lies in the band (R2's level 19 m) converges with PD running
+    (``drooping_duty``: the one state the rules allow), its duty check agreeing too.
+
+    Changed for 1.6.5, and only here: to 1.6.4 this test pinned the band's points as not
+    converged naming PD, and the level-19 case as not converged with no duty, no duty check and
+    no points, because no state satisfied v1's rules there. 1.6.5 ends that state on purpose
+    (item II), so those assertions now expect the running point; the points outside the band,
+    the low duty and the rule's band itself are asserted as before. On 1.6.4 this test fails."""
     project = dg.drooping_project(2.0)
     ladder = dg.drooping_ladder()
     leg_d = ladder.legs[0]
@@ -1180,14 +1198,19 @@ def test_pg11_a_drooping_member(api: Api) -> None:
     assert shutoff < peak  # a falling-side running state exists in the band physically
     low, high = r_lo - 1.0, shutoff + 1.0
     response = api.group(project, ["PA", "PD"], headMin=low, headMax=high, numPoints=9)
-    check_response(response, project, 9, head_min=low, head_max=high, allow_unconverged=True)
+    check_response(response, project, 9, head_min=low, head_max=high)
     band = [p for p in response["points"] if r_lo + STATE_MARGIN < p["head"] < shutoff]
     assert band
     for point in band:
-        assert point["converged"] is False
-        assert point["reason"] == "not_converged"
-        assert "PD" in point["componentIds"]
-        assert "PD" in point["message"]
+        assert point["converged"], point["message"]
+        want = dg.drooping_point(ladder, point["head"])
+        assert want.member_head(ladder, 0) > shutoff  # above its shutoff head: item II
+        members = by_id(point["members"])
+        assert members["PD"]["status"] == "running"
+        assert flow_ok(members["PD"]["flow"], want.flows[0])
+        assert head_ok(members["PD"]["head"], want.member_head(ladder, 0))
+        assert flow_ok(members["PA"]["flow"], want.flows[1])
+        assert flow_ok(point["flow"], want.total)
     clear = [
         p for p in response["points"] if p["head"] < r_lo - STATE_MARGIN or p["head"] > shutoff
     ]
@@ -1202,10 +1225,27 @@ def test_pg11_a_drooping_member(api: Api) -> None:
     duty = api.group(project, ["PA", "PD"], numPoints=5)
     check_response(duty, project, 5)
     assert duty["duty"]["head"] < r_lo
-    in_band = api.group(dg.drooping_project(19.0), ["PA", "PD"], numPoints=5)
-    assert in_band["converged"] is False
-    assert (in_band["duty"], in_band["dutyCheck"], in_band["points"]) == (None, None, [])
-    assert "PD" in in_band["message"]
+    in_band_project = dg.drooping_project(19.0)
+    want_duty = dg.drooping_duty(19.0)
+    assert r_lo + STATE_MARGIN < want_duty.rise < shutoff - STATE_MARGIN
+    state = api.solve(in_band_project)
+    pd = state["pumpResults"]["PD"]
+    assert pd["status"] == "running"
+    assert flow_ok(pd["operatingFlow"], want_duty.flows[0])
+    assert head_ok(pd["operatingHead"], el.pump_head(leg_d.curve, leg_d.speed, want_duty.flows[0]))
+    in_band = api.group(in_band_project, ["PA", "PD"], numPoints=5)
+    check_response(in_band, in_band_project, 5)
+    assert flow_ok(in_band["duty"]["flow"], want_duty.total)
+    assert head_ok(in_band["duty"]["head"], want_duty.rise)
+    assert head_ok(in_band["duty"]["inletEgl"], want_duty.inlet_egl)
+    members = by_id(in_band["duty"]["members"])
+    assert members["PD"]["status"] == "running"
+    assert flow_ok(members["PD"]["flow"], want_duty.flows[0])
+    assert flow_ok(members["PA"]["flow"], want_duty.flows[1])
+    problems = check_duty_against_solve(
+        in_band, state, "T1:run_inlet", "T2:run_outlet", state["linkResults"]["L1"]["flow"]
+    )
+    assert not problems, "\n".join(problems)
 
 
 # --------------------------------------------------------------------------- PG12

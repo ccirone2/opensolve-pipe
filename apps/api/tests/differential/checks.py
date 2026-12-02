@@ -4,7 +4,9 @@ Independent of the solver: link laws from ``tests/reference/network_check.py`` (
 5.74/Re^0.9 Swamee-Jain, which our 'swamee_jain' mode evaluates exactly, TSD §5.2), pump curve
 and valve K from ``tests/reference/element_laws.py``, and the status rules re-written here from
 status.py's documented rules (EPANET 2.2 hydstatus.c in EGL form, plus the documented FCV
-departures). Only the solver's *results* are read (``ours_solution``, ``our_states``).
+departures and CLAUDE.md D9's fixed-speed pump held running above its shutoff head, up to its
+curve's highest point, ``rule_pump``). Only the solver's *results* are read (``ours_solution``,
+``our_states``).
 
 Flow-controlled pumps (CLAUDE.md D11): their state is the reported control state (active,
 max_speed, min_speed, no_flow, off); the rules (``rule_flow_pump``) are written from the state
@@ -327,10 +329,36 @@ def speed_comparison(
 # --------------------------------------------------------------------------- status rules
 
 
-def rule_pump(status: str, gain: float, q: float, shutoff: float) -> str:
+def rule_pump(status: str, gain: float, q: float, shutoff: float, peak: float | None = None) -> str:
+    """A pump's status rule, EPANET 2.2 pumpstatus in EGL form (status.py's documented rule),
+    gain = EGL_d − EGL_s::
+
+        running -> no_flow if gain > s²H₀(0) + Htol or Q < −Qtol
+        no_flow -> running if gain <= s²H₀(0)
+
+    ``peak``: s²H₀,max (``curve_peak``) for a fixed-speed pump on a curve that rises above its
+    shutoff head, which CLAUDE.md D9 (as of 1.6.5, a deliberate departure from EPANET 2.2, which
+    rejects such a curve, error 227) may hold running: its running head is then tested against
+    s²H₀,max + Htol in place of s²H₀(0) + Htol, so a head above the curve's highest point or a
+    reverse flow still closes it; its closed rule is unchanged. ``rule_flow_pump`` never passes
+    one (a speed-controlled pump is never held). D9's other condition, that the pump has no
+    EPANET-consistent state (closed, its rule re-opens it, or another element's rule changes a
+    status), needs a solve with it closed and is not tested here: ``status_problems`` accepts
+    a fixed-speed pump running between the two heads and lists it (``held``)."""
     if status == "running":
-        return "no_flow" if (gain > shutoff + HTOL or q < -QTOL) else "running"
+        top = shutoff if peak is None else peak
+        return "no_flow" if (gain > top + HTOL or q < -QTOL) else "running"
     return "running" if gain <= shutoff else "no_flow"
+
+
+def curve_peak(curve: PumpCurve, speed: float) -> float | None:
+    """s²H₀,max: the highest head of ``curve``'s points at speed s (CLAUDE.md D9 as of 1.6.5,
+    the curve's highest point), where it lies above the shutoff head s²H₀(0)
+    (``element_laws.shutoff_head``); None where it does not: a curve highest at zero flow, as
+    every curve EPANET 2.2 accepts and every curve the fuzz generator draws (collinear points
+    falling from Q = 0, ``generator.Gen.new_curve``)."""
+    top = speed * speed * max(p.head for p in curve.points)
+    return top if top > el.shutoff_head(curve, speed) else None
 
 
 def rule_flow_pump(
@@ -476,10 +504,14 @@ def status_problems(
     model: nc.Model = OUR_MODEL,
     tol_h: float = 0.0,
     qtol: float | None = None,
+    held: list[str] | None = None,
 ) -> list[str]:
     """Elements whose state is not a fixed point of the status rules (heads known at both
     ports). tol_h: extra head slack (m) — a rule is re-evaluated with the heads shifted by
-    ±tol_h and the state accepted if any shift keeps it."""
+    ±tol_h and the state accepted if any shift keeps it. A fixed-speed pump running above its
+    shutoff head s²H₀(0) + Htol and within its curve's highest point s²H₀,max + Htol at forward
+    flow is accepted (``rule_pump``'s ``peak``, CLAUDE.md D9 as of 1.6.5) and, with ``held``
+    given, appended to it with its numbers."""
     rho = nc.density(project)
     curves = {c.id: c for c in project.pump_library}
     out = []
@@ -509,8 +541,21 @@ def status_problems(
                     rule_flow_pump(st, h2 - h1 + s, q, c, curve, slack) == st for s in shifts
                 )
             else:
-                shutoff = el.shutoff_head(curves[c.curve_id], c.speed)
-                good = any(rule_pump(st, h2 - h1 + s, q, shutoff) == st for s in shifts)
+                curve = curves[c.curve_id]
+                shutoff = el.shutoff_head(curve, c.speed)
+                peak = curve_peak(curve, c.speed)
+                good = any(rule_pump(st, h2 - h1 + s, q, shutoff, peak) == st for s in shifts)
+                if (
+                    good
+                    and peak is not None
+                    and held is not None
+                    and not any(rule_pump(st, h2 - h1 + s, q, shutoff) == st for s in shifts)
+                ):
+                    held.append(
+                        f"{c.id} ({st} at a head {h2 - h1:.6g} m above s²H₀(0) + Htol "
+                        f"{shutoff + HTOL:.6g} m, within s²H₀,max + Htol {peak + HTOL:.6g} m, "
+                        f"flow {q:.6g} m³/s)"
+                    )
         elif isinstance(c, IsolationValve):
             good = st == ("closed" if c.status == "isolated" else "open")
         elif isinstance(c, CheckValve):

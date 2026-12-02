@@ -601,7 +601,13 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 				expect(m.get(row, 'Pump')).toBe(
 					input.project.components.find((x) => x.id === member.pumpId)!.name
 				);
-				expect(m.get(row, 'Status')).toBe(MEMBER_STATUS_WORDS[member.status]);
+				// A running member at exactly zero flow says so (review item 3, C); none here in
+				// 1.6.4's responses.
+				expect(m.get(row, 'Status')).toBe(
+					member.status === 'running' && member.flow === 0
+						? 'Running (no flow: at its shutoff head)'
+						: MEMBER_STATUS_WORDS[member.status]
+				);
 				expect(m.get(row, 'Control state')).toBeNull();
 				expect(m.get(row, 'Beyond data')).toBe(member.beyondData);
 			}
@@ -761,7 +767,7 @@ describe('the pump-groups case (a): five sheets after System curves', () => {
 			const offTail = ['', 'Pumps together: PA+PB, group curve', ...groupMethodsLines(offGroup)];
 			expect(tail(null, baseTail.length)).toEqual(baseTail);
 			expect(tail('S1', offTail.length)).toEqual(offTail);
-			expect(groupMethodsLines(group)[0]).toBe('Pump group (calculation methods 1.6.4)');
+			expect(groupMethodsLines(group)[0]).toBe('Pump group (calculation methods 1.6.5)');
 			expect(groupMethodsLines(group)).toContain('References:');
 			// Before them, the case's own methods text, as without groups.
 			const plain = readSheet(buildExport(withoutGroups(input)), 'methods');
@@ -1014,6 +1020,42 @@ describe('the pump-group fixture’s cases (b)', () => {
 		const share = response.duty!.members.find((x) => x.pumpId === 'PB')!.share;
 		expect(share).toBe(0);
 		expect(Object.is(m.get(pb, 'Share'), share)).toBe(true);
+	});
+
+	it('lineups-closed-leg: PB, on behind a closed valve at zero flow, says so in each sheet that words its state (review item 3, C)', () => {
+		const input = inputOf('lineups-closed-leg');
+		const solved = input.cases[0]!.response!.solvedState;
+		expect([solved.pumpResults.PB!.status, solved.pumpResults.PB!.operatingFlow]).toEqual([
+			'running',
+			0
+		]);
+		const words = 'Running (no flow: at its shutoff head)';
+		const state = (bundle: ExportBundle, sheet: string, label: string) => {
+			const t = readSheet(bundle, sheet);
+			return Object.fromEntries(t.rows.map((r) => [t.get(r, 'Pump id'), t.get(r, label)]));
+		};
+		const bundle = buildExport(input);
+		// Results per pump's Status and the group's members, the screen's words (pumpStatusLabel).
+		expect(state(bundle, 'pumps', 'Status')).toEqual({ PA: 'Running', PB: words });
+		expect(state(bundle, 'pump-group-members', 'State')).toEqual({ PA: 'Running', PB: words });
+		// The group curve's members, PB's points as the API reports them from METHOD_VERSION 1.6.5
+		// (exactly 0, within its data, at every rise), and PA's 0 at the station's shutoff rise,
+		// 45 m, its last point, beside the station's 0 (CLAUDE.md D21; the review of loose ends C,
+		// F1).
+		const key = groupKey(['PA', 'PB']);
+		const response = ready(input.cases[0]!.groupCurves[key]);
+		const m = readSheet(bundle, 'group-curve-members');
+		const pb = m.rows.filter((r) => m.get(r, 'Pump id') === 'PB');
+		expect(pb).toHaveLength(response.points.length);
+		for (const row of pb) {
+			expect(m.get(row, 'Status')).toBe(words);
+			expect(m.get(row, 'Flow')).toBe(0);
+			expect(m.get(row, 'Beyond data')).toBe(false);
+		}
+		expect(response.points.at(-1)!.head).toBe(45);
+		expect(
+			m.rows.filter((r) => m.get(r, 'Pump id') === 'PA').map((r) => m.get(r, 'Status'))
+		).toEqual([...response.points.slice(0, -1).map(() => 'Running'), words]);
 	});
 
 	it('not a station: no group sheet, the group left out with the card’s words, in About too', () => {

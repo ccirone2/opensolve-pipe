@@ -2073,6 +2073,12 @@ export function goalView(context: WordsContext, goal: Goal): GoalView {
 	};
 }
 
+/**
+ * A pump's status in a state change. 'running' here always carries flow: the API counts a change
+ * only where the element carries more than FLOW_FLOOR (10⁻⁶ m³/s) in one of the two states, and
+ * a pump carries flow only running, so a pump running at zero flow (results.ts AT_SHUTOFF_DETAIL)
+ * never reads "running" here.
+ */
 const PUMP_STATUS_WORDS: Readonly<Record<string, string>> = {
 	running: 'running',
 	off: 'off',

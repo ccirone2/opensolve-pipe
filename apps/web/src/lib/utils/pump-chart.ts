@@ -41,6 +41,7 @@ import type {
 } from '../api/types';
 import type { SystemCurveState } from '../state/project.svelte';
 import { componentById } from './graph';
+import { AT_SHUTOFF_DETAIL, runsAtShutoff } from './results';
 import {
 	pointRay,
 	systemCurvePoints,
@@ -1181,6 +1182,16 @@ const STATE_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
+ * A case's state in "Operating points by case", the case shown's and the others' (STATE_WORDS): a
+ * running pump at exactly zero flow is qualified as its State column is, "Running (no flow: at its
+ * shutoff head)" (AT_SHUTOFF_DETAIL, results.ts).
+ */
+export function caseStateWords(result: Pick<PumpResult, 'status' | 'operatingFlow'>): string {
+	const word = STATE_WORDS[result.status] ?? result.status;
+	return runsAtShutoff(result.status, result.operatingFlow) ? `${word} ${AT_SHUTOFF_DETAIL}` : word;
+}
+
+/**
  * Chart data of the other cases with a result for this pump, each with its case's number (`tags`,
  * caseTags: fixed by case, never by its place among those given), from their own PumpResult and
  * system curve. `speed` is the pump's speed in the case shown: a case whose pump runs at another
@@ -1245,7 +1256,7 @@ export function otherCasesData(
 				flow: data.operating ? fmt(data.operating.x) : data.held ? '0' : '—',
 				head: data.operating ? fmt(data.operating.y) : data.held ? fmt(data.held.y) : '—',
 				speed: other.result.status === 'off' ? '—' : formatNumber(other.result.speed * 100, 4),
-				state: STATE_WORDS[other.result.status] ?? other.result.status
+				state: caseStateWords(other.result)
 			},
 			systemRows: data.systemRows
 		};

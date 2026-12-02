@@ -1038,20 +1038,13 @@ describe('the pump-group fixture’s cases (b)', () => {
 		// Results per pump's Status and the group's members, the screen's words (pumpStatusLabel).
 		expect(state(bundle, 'pumps', 'Status')).toEqual({ PA: 'Running', PB: words });
 		expect(state(bundle, 'pump-group-members', 'State')).toEqual({ PA: 'Running', PB: words });
-		// The group curve's members: synthetic, and labelled so, PB's points as the API reports
-		// them from METHOD_VERSION 1.6.5 (exactly 0, within its data; the fixture holds 1.6.4's
-		// solver noise until it is regenerated).
+		// The group curve's members, PB's points as the API reports them from METHOD_VERSION 1.6.5
+		// (exactly 0, within its data, at every rise), and PA's 0 at the station's shutoff rise,
+		// 45 m, its last point, beside the station's 0 (CLAUDE.md D21; the review of loose ends C,
+		// F1).
 		const key = groupKey(['PA', 'PB']);
-		const response = structuredClone(ready(input.cases[0]!.groupCurves[key]));
-		for (const p of response.points) {
-			for (const x of p.members) {
-				if (x.pumpId === 'PB') Object.assign(x, { flow: 0, beyondData: false });
-			}
-		}
-		const zeroed = buildExport(
-			inputOf('lineups-closed-leg', { group: { status: 'ready', response } })
-		);
-		const m = readSheet(zeroed, 'group-curve-members');
+		const response = ready(input.cases[0]!.groupCurves[key]);
+		const m = readSheet(bundle, 'group-curve-members');
 		const pb = m.rows.filter((r) => m.get(r, 'Pump id') === 'PB');
 		expect(pb).toHaveLength(response.points.length);
 		for (const row of pb) {
@@ -1059,9 +1052,10 @@ describe('the pump-group fixture’s cases (b)', () => {
 			expect(m.get(row, 'Flow')).toBe(0);
 			expect(m.get(row, 'Beyond data')).toBe(false);
 		}
+		expect(response.points.at(-1)!.head).toBe(45);
 		expect(
 			m.rows.filter((r) => m.get(r, 'Pump id') === 'PA').map((r) => m.get(r, 'Status'))
-		).toEqual(response.points.map(() => 'Running'));
+		).toEqual([...response.points.slice(0, -1).map(() => 'Running'), words]);
 	});
 
 	it('not a station: no group sheet, the group left out with the card’s words, in About too', () => {

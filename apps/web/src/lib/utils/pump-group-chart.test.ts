@@ -988,18 +988,15 @@ describe('the data table', () => {
 
 describe('a member running at exactly zero flow at a point of its group curve (review item 3, C and G)', () => {
 	/**
-	 * Synthetic, and labelled so: lineups-closed-leg's group curve with PB's member points as the
-	 * API reports them from METHOD_VERSION 1.6.5 (G: a member's flow by the solve's own rules, so
-	 * PB, on behind the closed valve VB, is exactly 0 and within its data at every rise). The
-	 * fixture's 1.6.4 response carries the solver's noise there (−2.6e-21 m³/s at most) until the
-	 * fixture is regenerated.
+	 * lineups-closed-leg's group curve as the API reports it from METHOD_VERSION 1.6.5 (G: a
+	 * member's flow by the solve's own rules, so PB, on behind the closed valve VB, is exactly 0
+	 * and within its data at every rise; recorded in the regenerated fixture, asserted here).
 	 */
 	function closedLeg(): PumpGroupCurveResponse {
 		const response = structuredClone(responseOf(named('lineups-closed-leg')));
 		for (const p of response.points) {
-			for (const member of p.members) {
-				if (member.pumpId === 'PB') Object.assign(member, { flow: 0, beyondData: false });
-			}
+			const pb = p.members.find((member) => member.pumpId === 'PB')!;
+			expect([pb.flow, pb.beyondData]).toEqual([0, false]);
 		}
 		return response;
 	}
@@ -1032,9 +1029,19 @@ describe('a member running at exactly zero flow at a point of its group curve (r
 				head: expect.any(String),
 				state: 'Running (no flow: at its shutoff head)'
 			});
-			// PA's reported flow is not zero at any rise of this curve, so its words are unchanged.
-			expect(row.members[0]!.state).toMatch(/^Running(, beyond its data)?$/);
 		}
+		// PA reads exactly 0 only at the station's shutoff rise, 45 m, beside the station's 0
+		// (1.6.5, CLAUDE.md D21: there the station's links within the continuity tolerance summed
+		// over its nodes read 0; the review of loose ends C, F1), and says so there; elsewhere its
+		// words are as before.
+		expect(response.points.filter((p) => p.flow === 0).map((p) => p.head)).toEqual([45]);
+		rows.forEach((row, i) => {
+			expect(row.members[0]!.state).toMatch(
+				response.points[i]!.head === 45
+					? /^Running \(no flow: at its shutoff head\)$/
+					: /^Running(, beyond its data)?$/
+			);
+		});
 	});
 
 	it('the readout names its state after its flow, as it does for a member that is not running', () => {

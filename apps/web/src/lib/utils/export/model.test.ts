@@ -134,7 +134,7 @@ function checkFields<T>(
 
 const nodeFields: Field<SolvedState['nodeResults'][string]>[] = [
 	['Elevation', (n) => n.elevation, 'length'],
-	['Pressure', (n) => n.pressure, 'pressure'],
+	['Static pressure', (n) => n.pressure, 'pressure'],
 	['Dynamic pressure', (n) => n.dynamicPressure, 'pressure'],
 	['Total pressure', (n) => n.totalPressure, 'pressure'],
 	['Absolute pressure', (n) => n.absolutePressure, 'pressure'],

@@ -89,7 +89,7 @@ async function readResults(page: Page, solved: SolvedState, direction: 'Demand' 
 	expect(Number(eglR1)).toBe(LEVEL);
 	const rounding = halfUlp(eglR1) + halfUlp(eglAF1) + halfUlp(loss);
 	expect(Math.abs(Number(eglR1) - Number(eglAF1) - Number(loss))).toBeLessThanOrEqual(rounding);
-	expect(await cellText(nodes, 'Assigned flow AF1', 'Pressure kPa(g)')).toBe(pressure);
+	expect(await cellText(nodes, 'Assigned flow AF1', 'Static pressure kPa(g)')).toBe(pressure);
 	return { assigned: rows, pressure: node.pressure, density: solved.fluid.density } as Shown;
 }
 

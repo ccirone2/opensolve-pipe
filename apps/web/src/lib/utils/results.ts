@@ -696,7 +696,8 @@ function text(key: string, label: string, wrap = false): Column {
 /**
  * A column the table leaves out until the user shows it (`Column.hiddenByDefault`): Results per
  * pump's, and the NPSH margin in the Pumps together card's group table and Running combinations
- * (docs/proposals/pumps-nits.md items 3 and 4).
+ * (docs/proposals/pumps-nits.md items 3 and 4), and the Nodes table's dynamic pressure (the owner,
+ * 2026-12-06).
  */
 export function hiddenByDefault(column: Column): Column {
 	return { ...column, hiddenByDefault: true };
@@ -750,15 +751,17 @@ export const REGIME_LABELS: Readonly<Record<LinkResult['flowRegime'], string>> =
 
 /**
  * Nodes: one row per component port, in project order. Only flags naming that port are shown on
- * the row; flags about a whole component are shown in that component's own table.
+ * the row; flags about a whole component are shown in that component's own table. The API's
+ * `pressure` is the static pressure (gauge), so its column is named so, as PRD §3.2.1 lists it;
+ * dynamic pressure is hidden by default (Fields shows it; the owner, 2026-12-06).
  */
 export function nodeTable(project: Project, solved: SolvedState, prefs: UnitPreferences): Table {
 	const f = new Formatter(prefs);
 	const columns: Column[] = [
 		f.column('elevation', 'Elevation', 'length'),
-		f.column('pressure', 'Pressure', 'pressure', { gauge: true }),
+		f.column('pressure', 'Static pressure', 'pressure', { gauge: true }),
 		// ½ρv²: a pressure difference, so neither gauge nor absolute.
-		f.column('dynamicPressure', 'Dynamic pressure', 'pressure'),
+		hiddenByDefault(f.column('dynamicPressure', 'Dynamic pressure', 'pressure')),
 		f.column('totalPressure', 'Total pressure', 'pressure', { gauge: true }),
 		f.column('absolutePressure', 'Absolute pressure', 'pressure', { absolute: true }),
 		f.column('velocity', 'Velocity', 'velocity'),

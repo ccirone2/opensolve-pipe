@@ -156,7 +156,9 @@ def test_every_shape_runs_at_its_running_point(shape: str, static: float) -> Non
     across the pump, the static head, is within its shutoff head: each curve runs at its one
     running point within its points, above the shutoff head and within its highest point. On
     'two_maxima' Newton's default start lands on a reverse root of the rising start tangent,
-    which the open state solved again from zero flow does not (``_no_fixed_point``'s retry)."""
+    which the open state solved again from zero flow does not (``_no_fixed_point``'s retry; and
+    where that retry leaves it at zero flow, the solve from its curve's highest point's flow,
+    method 1.6.6)."""
     points = SHAPES[shape]
     h2 = H_R1 + static
     [q] = running_points(points, h2)
@@ -193,9 +195,10 @@ def test_a_static_head_at_the_shutoff_head_runs_whatever_the_math_kernels(shape:
     Newton's step from zero flow is decided by the linear solve's last bits, and on 1.6.5 OpenBLAS's
     AVX2 (Haswell) kernels reported the two-maxima pump running at 0.0 m³/s where the default
     kernels gave its running point (CI's runners split, ccirone2/opensolve-pipe#299): on that
-    curve the first solve reaches a reverse root, and the retry started from zero flow. Since
-    1.6.6 the retry starts at its curve's highest point's flow (``status._forward_flow``): the
-    running point, with either kernels."""
+    curve the first solve reaches a reverse root, and the retry solves the open state again from
+    zero flow. Since 1.6.6 a retried pump left open at zero flow is solved once more from its
+    curve's highest point's flow (``status._forward_flow``): the running point, with either
+    kernels."""
     points = SHAPES[shape]
     h2 = H_R1 + 30.0
     flows, heads = zip(*points, strict=True)

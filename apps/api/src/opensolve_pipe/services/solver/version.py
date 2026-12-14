@@ -490,24 +490,24 @@ METHOD_CHANGELOG: list[MethodChange] = [
         "date": "2026-12-14",
         "changes": [
             "A fixed-speed pump on a curve that rises at zero flow, whose status rule closed it on "
-            "reverse flow alone in a cycle (Newton's start reached a reverse root of the start "
-            "tangent), has its open state solved again from its curve's highest point's flow (at "
-            "its speed), where 1.6.5 solved it again from zero flow. Where the static head equals "
-            "the shutoff head, as round inputs make it (a 30 m lift against a 30 m shutoff head), "
-            "zero flow also balances such a pump, but its head rises from there faster than the "
-            "system's, so zero flow is no state it keeps; from zero flow, Newton's step was "
-            "decided by the last bits of the linear solve, which differ between processors' math "
-            "libraries, and on 1.6.5 the same project reported the pump running at 0.0 m³/s on one "
-            "(OpenBLAS's AVX2 kernels) and at its running point on another. A pump on the curve "
-            "30, 31, 29, 31 and 20 m at 0 to 0.04 m³/s against a static head of exactly 30 m now "
-            "runs at 0.01235 m³/s with either. Where no forward running point exists the flow "
-            "returns to zero or reverses and the status rules decide as before; every result "
-            "satisfies the same laws and rules.",
-            "Every other result is unchanged: where no such retry is made, every flow, head, "
-            "pressure, status, flag, message, trace and methods text of a solve, every point of "
-            "every system curve and every value of every pump group's curves are as before "
-            "(corpus comparison); and where one is made with the default math kernels, the same "
-            "answer is reached as on 1.6.5 (a sweep of 487 networks with such pumps).",
+            "reverse flow alone in a cycle and whose open state was then solved again from zero "
+            "flow, and which that solve left open at zero flow, is solved once more from its "
+            "curve's highest point's flow (at its speed); on 1.6.5 it was reported at zero flow. "
+            "Where the static head equals the shutoff head, as round inputs make it (a 30 m lift "
+            "against a 30 m shutoff head), zero flow also balances such a pump, but its head rises "
+            "from there faster than the system's, so zero flow is no state it keeps; from zero "
+            "flow, Newton's step was decided by the last bits of the linear solve, which differ "
+            "between processors' math libraries, and on 1.6.5 the same project reported the pump "
+            "running at 0.0 m³/s on one (OpenBLAS's AVX2 kernels) and at its running point on "
+            "another. A pump on the curve 30, 31, 29, 31 and 20 m at 0 to 0.04 m³/s against a "
+            "static head of exactly 30 m now runs at 0.01235 m³/s with either. Where the solve "
+            "from that start does not converge, it is run again as on 1.6.5 and that answer "
+            "stands; every result satisfies the same laws and rules.",
+            "Every other result is unchanged: where no such pump is left at zero flow, every flow, "
+            "head, pressure, status, flag, message, trace and methods text of a solve, every point "
+            "of every system curve and every value of every pump group's curves are as before "
+            "(corpus comparison), and no solve that converged on 1.6.5 fails to converge (sweeps "
+            "of 3,771 networks with such pumps, with both kernels).",
         ],
     },
 ]

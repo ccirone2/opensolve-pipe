@@ -441,8 +441,7 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
     /solve reports them (item 3). Each changes solved values, so it is method 1.6.5, after 1.6.4,
     with one entry holding an item for each, its known limits and what it did before, and one
     saying what is unchanged. The 1.6.4 entry keeps its words."""
-    assert METHOD_VERSION == "1.6.5"
-    assert [e["version"] for e in METHOD_CHANGELOG] == [
+    assert [e["version"] for e in METHOD_CHANGELOG][:12] == [
         "1.0.0",
         "1.1.0",
         "1.2.0",
@@ -456,7 +455,7 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
         "1.6.4",
         "1.6.5",
     ]
-    entry = METHOD_CHANGELOG[-1]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.5"]
     assert entry["date"] == "2026-12-02"
     held_leg, held_pump, group_flows, unchanged = entry["changes"]
     # Item 1: the held leg's zero-flow band in the closed-off re-test, and the runaway release.
@@ -540,3 +539,30 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
     assert unchanged.startswith("Every other result is unchanged: where none of these applies")
     assert "trace and methods text of a solve" in unchanged
     assert unchanged.endswith("are as before (corpus comparison).")
+
+
+def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward() -> None:
+    """GOALS §4.3 (the owner's answer of 2026-12-14, after CI's runners split on a held pump): a
+    retried pump on a curve that rises at zero flow that its retry leaves open at zero flow is
+    solved once more from its curve's highest point's flow, so CI's line, its static head equal to
+    the shutoff head, gives its running point with either math kernels; where that solve does not
+    converge the loop is run again as on 1.6.5, and the splits that remain are said. That changes a
+    solved value where 1.6.5 reported such a pump at zero flow, so it is method 1.6.6, after 1.6.5,
+    with one entry saying what changes, what it did before and its limits, and one saying what is
+    unchanged. The 1.6.5 entry keeps its words."""
+    assert METHOD_VERSION == "1.6.6"
+    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.5", "1.6.6"]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-12-14"
+    start, unchanged = entry["changes"]
+    assert start.startswith("A fixed-speed pump on a curve that rises at zero flow, whose status")
+    assert "and which that solve left open at zero flow, is solved once more from its" in start
+    assert "on 1.6.5 it was reported at zero flow" in start  # what it did before
+    assert "on 1.6.5 the same project reported the pump running at 0.0 m³/s on one" in start
+    assert "now runs at 0.01235 m³/s with either" in start
+    assert "it is run again as on 1.6.5 and that answer stands" in start
+    assert "counting the Newton iterations of both solves" in start
+    assert "can reach a farther one than a solve from zero flow does (a known limit)" in start
+    assert "1.6.5's answer can still differ between processors" in start
+    assert unchanged.startswith("Every other result is unchanged: where no such pump is left at")
+    assert "no solve that converged on 1.6.5 fails to converge" in unchanged

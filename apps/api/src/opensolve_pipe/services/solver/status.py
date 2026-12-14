@@ -89,7 +89,9 @@ that its own rule closes when it runs above its shutoff head and re-opens when c
 running (the fifth departure above); one closed only on reverse flow, on a curve that rises at
 zero flow, has its open state solved once more from zero flow through it, since Newton's start
 can land on a reverse root of the start tangent that a pump starting from rest never reaches
-(``_no_fixed_point``).
+(``_no_fixed_point``); where that retry ends with the pump open at zero flow, a balance it does
+not keep (the head across it its shutoff head), it is solved once more from its curve's highest
+point's flow (``_forward_flow``, method 1.6.6).
 """
 
 import itertools
@@ -1974,7 +1976,59 @@ def run_outer_loop(
     station's virtual link, CLAUDE.md D21), fixed likewise (``link_states``).
     ``warm``: a converged solve of the same network to start from (``_warm_start``).
     ``open_valves``: active control valves start open; ``held_open``: these control valves are
-    held open, out of the rules (``initial_controls``)."""
+    held open, out of the rules (``initial_controls``).
+
+    A retried pump that its retry left open at zero flow is solved once more from its curve's
+    highest point's flow (``_forward_flow``; method 1.6.6). Where the loop then ends without
+    converging, it is run again without that step, exactly as on 1.6.5, and that answer stands,
+    its iteration counts those of both runs (every inner solve run is counted, review H2): the
+    step replaces a zero-flow balance by a running point where the solve from there converges,
+    and never a converged answer by none."""
+    forwarded: set[str] = set()
+    outcome = _outer_loop(
+        built,
+        tolerance=tolerance,
+        max_iterations=max_iterations,
+        forced_flows=forced_flows,
+        warm=warm,
+        open_valves=open_valves,
+        held_open=held_open,
+        forced_links=forced_links,
+        forwarded=forwarded,
+    )
+    if forwarded and not outcome.converged:
+        outcome = _outer_loop(
+            built,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            forced_flows=forced_flows,
+            warm=warm,
+            open_valves=open_valves,
+            held_open=held_open,
+            forced_links=forced_links,
+            forwarded=None,
+            spent=(outcome.outer_iterations, outcome.inner_iterations),
+        )
+    return outcome
+
+
+def _outer_loop(
+    built: BuiltNetwork,
+    *,
+    tolerance: float,
+    max_iterations: int,
+    forced_flows: Mapping[str, float] | None,
+    warm: "OuterLoopResult | None",
+    open_valves: bool,
+    held_open: Collection[str],
+    forced_links: Mapping[int, float] | None,
+    forwarded: set[str] | None,
+    spent: tuple[int, int] = (0, 0),
+) -> OuterLoopResult:
+    """``run_outer_loop``'s loop. ``forwarded``: filled with the retried pumps solved once more
+    from their curve's highest point's flow (``_forward_flow``; method 1.6.6); None to take no
+    such step (1.6.5's loop). ``spent``: the outer and Newton iterations of a run before this
+    one, which the counts this run reports include."""
     controls = initial_controls(built, forced_flows, open_valves=open_valves, held_open=held_open)
     branches = initial_branches(built)
     forced = dict(forced_flows or {})
@@ -1999,7 +2053,7 @@ def run_outer_loop(
     """Single-change mode: the statuses at each state where the rules asked for several
     changes, and the statuses asked for (``_backtrack``)."""
     restarts = 0
-    inner = 0
+    inner = spent[1]
     result: GgaResult | None = None
     held_pumps: set[str] = set()
     """Fixed-speed pumps held running above their shutoff head (``_no_fixed_point``)."""
@@ -2052,7 +2106,7 @@ def run_outer_loop(
     solved_statuses: list[tuple[Status, ...]] = []
     """The pump and valve statuses of every inner solve so far (``_update_branch``)."""
 
-    outer = 0
+    outer = spent[0]
     counted = 0
     """Outer iterations counted against MAX_OUTER_ITERATIONS: every one except those that hold
     or release zero-flow branch legs (``_hold_dead_legs``, ``release_held_legs``). Those
@@ -2207,6 +2261,27 @@ def run_outer_loop(
                 history = [_vector(controls, branches)]
                 states = link_states(built, controls, branches, forced, links_forced)
                 flows = np.asarray(trial.solve.flows, dtype=np.float64)
+                continue
+            stuck = (
+                []
+                if forwarded is None
+                else [
+                    cid
+                    for cid in sorted(retried - forwarded)
+                    if controls[cid].status is Status.OPEN
+                    and abs(float(result.flows[controls[cid].link])) <= QTOL
+                ]
+            )
+            if stuck:
+                # A retried pump left open at zero flow: the balance it does not keep, which its
+                # retry from zero flow reached by the math library's last bits. Solve once more
+                # from its curve's highest point's flow (``_forward_flow``; method 1.6.6).
+                assert forwarded is not None
+                flows = np.asarray(result.flows, dtype=np.float64).copy()
+                for cid in stuck:
+                    forwarded.add(cid)
+                    flows[controls[cid].link] = _forward_flow(built, cid)
+                history = [_vector(controls, branches)]
                 continue
             _fill_held_pairs(built, branches, result)
             message = f"converged: {inner} Newton iterations in {outer} outer iteration(s)"
@@ -2395,7 +2470,8 @@ def _no_fixed_point(
     on a reverse-flow root of the start tangent extended below Q = 0, which a pump that can only
     start forward (the head across it at zero flow within its shutoff head) does not reach. Their
     open state is solved once more from zero flow through them (``run_outer_loop``), once per
-    pump (``retried``)."""
+    pump (``retried``); where that ends with the pump open at zero flow, once more from its
+    curve's highest point's flow (``_forward_flow``; method 1.6.6)."""
     hold: list[str] = []
     retry: list[str] = []
     for cid in members:
@@ -2429,6 +2505,26 @@ def _no_fixed_point(
         elif by_reverse and not by_head and cid not in retried and pump.curve.head(0.0, s)[1] > 0.0:
             retry.append(cid)
     return hold, retry
+
+
+def _forward_flow(built: BuiltNetwork, pump_id: str) -> float:
+    """m³/s: the flow a retried pump that its retry left open at zero flow is solved once more from
+    (``run_outer_loop``; method 1.6.6): its curve's highest point's flow s x_peak
+    (``PumpCurveModel.highest_point``; a retried pump's curve rises at zero flow, so it has one),
+    and zero flow where it has none.
+
+    The retry (``_no_fixed_point``) solves the pump's open state again from zero flow, as on
+    1.6.5, which reaches its forward running point where Newton's default start reached a reverse
+    root. But where the static head equals the shutoff head (round inputs), zero flow also
+    balances such a pump, a balance it does not keep (its head rises from there faster than the
+    system's), and Newton's step from zero flow is decided by the last bits of the linear solve,
+    which differ between processors' math libraries: on 1.6.5 the two-maxima line at R2 32 m ran
+    at 0.0 m³/s with OpenBLAS's AVX2 kernels and at 0.01235 m³/s with the default ones (CI's
+    runners split). Only where the retry ends there is the pump started forward; elsewhere the
+    retry's answer stands unchanged."""
+    pump = built.pumps[pump_id]
+    peak = pump.curve.highest_point(pump.component.speed)
+    return 0.0 if peak is None else peak.flow
 
 
 def _held_start(

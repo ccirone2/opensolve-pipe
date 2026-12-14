@@ -1911,6 +1911,17 @@ Identical 5,168, different 0; `--ignore-empty` left out 5,168 values in 5,168 pr
 - **Random parallel stations** (the review's generator, 150 two-pump stations at seed 2): with Crane tees 140 converge to a state every rule keeps (1.6.4: 33), with ideal tees 148 (1.6.4: 49); none that converged to such a state on 1.6.4 fails. The second review's 64 harder stations: 55 (28 before its H1 fix), none lost.
 - **Reference suite:** 3,303 passed, `test_held_pump_law.py`'s 93 and `test_running_point.py`'s 36 among them.
 
+**A pump left at zero flow by its retry (1.6.6, 2026-12-14; CLAUDE.md D9; the owner's answer of 2026-12-14).** A retried pump that `_no_fixed_point`'s retry leaves open at zero flow is solved once more from its curve's highest point's flow, and where the loop then does not converge it is run again exactly as on 1.6.5 (`services/solver/status.py`; §5.4 *Pumps*; D9 *Zero flow at the shutoff head*). It changes a solved value only where a retry ends at zero flow, which needs the static head at the shutoff head (round inputs); what it did on 1.6.5 is in the changelog entry. Before = `c5ca629` (1.6.5), after = 1.6.6 (`d88ce34`; the commits after it change tests and records only), both trees on the main checkout's virtual environment, 2 workers. D13's acceptance: the corpus comparison, the three fuzz profiles and the self-checks:
+
+- **Corpus:** 5,203 identical, 0 different, ignoring only `methodVersion` and `trace.methods.methodVersion`.
+- **Fuzz:** default (seeds 0–2,999), flow_control (10,000–12,999) and assigned_flow (20,000–22,999): every record identical but its timing (one harness error's traceback equal on its last 700 characters with the trees' paths normalized), 9,000 in all; classes equal; the findings files the same sets (439, 629 and 1,557).
+- **System curves** (every corpus pump) and **goal seek** (every corpus project's seek): 5,203 projects identical each.
+- **Pump-group check:** 0 violations on both trees, 414 converged stations, duty checks disagreeing 0 (5 left out where the solve holds a member); the records identical but their timings and version strings.
+- **The web fixture** (`pump_groups_input`): equal to the committed `pump-groups-input.json`; against 1.6.5, the 194 differences all the method version.
+- **Self-checks:** `missing_result_check` on the three profiles, `orifice_check`, `relief_check` (band, full, closed), `equipment_check`, `design_checks_check`, `scenario_check`, `library_check` and `goal_seek_check` (200 projects, seeded): the same output on both trees but its timings, 0 different.
+- **Behaviour sweeps** (both OpenBLAS kernels, Haswell forced and the default, against 1.6.5): 3,747 distinct networks with pumps on curves that rise at zero flow (the review's 1,008 structured and 500 random lines, 960 parallel pairs, 480 series pairs, 336 lines with check valves, and 487 stations, lines and ties); none lost or gained convergence, splits between the kernels 183 → 170 with none new, 98 changed answers (D9 *Zero flow at the shutoff head*).
+- **Reference suite:** 3,303 passed; `test_pump_above_shutoff.py`'s 40 (the kernel test, the fallback and the fallback under a forced flow among them) with the Haswell kernels forced and with the default ones.
+
 ---
 
 ## 11. Deployment

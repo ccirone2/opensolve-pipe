@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.5"
+METHOD_VERSION = "1.6.6"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -483,6 +483,31 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "pressure, status, flag, message, trace and methods text of a solve, every point of "
             "every system curve and every value of every pump group's curves are as before (corpus "
             "comparison).",
+        ],
+    },
+    {
+        "version": "1.6.6",
+        "date": "2026-12-14",
+        "changes": [
+            "A fixed-speed pump that is open at zero flow on a curve that rises at zero flow now "
+            "starts each inner solve's Newton iterations at its curve's highest point's flow (at "
+            "its speed). Where the static head equals its shutoff head, as round inputs make it (a "
+            "30 m lift against a 30 m shutoff head), zero flow also balances such a pump, but its "
+            "head rises from there faster than the system's, so zero flow is no state it keeps; "
+            "from zero flow, Newton's step was decided by the last bits of the linear solve, which "
+            "differ between processors' math libraries, and on 1.6.5 the same project reported the "
+            "pump running at 0.0 m³/s on one (OpenBLAS's AVX2 kernels) and at its running point on "
+            "another. A pump on the curve 30, 31, 29, 31 and 20 m at 0 to 0.04 m³/s against a "
+            "static head of exactly 30 m now runs at 0.01235 m³/s with either. Where no forward "
+            "running point exists (a dead end, a closed valve in its line, a head it cannot lift) "
+            "the flow returns to zero or reverses and the status rules decide as before; every "
+            "result satisfies the same laws and rules. The retry of 1.6.5, which solved such a "
+            "pump's open state again from zero flow after Newton reached a reverse root, starts "
+            "there too.",
+            "Every other result is unchanged: where no open pump on a curve that rises at zero "
+            "flow starts a solve at zero flow, every flow, head, pressure, status, flag, message, "
+            "trace and methods text of a solve, every point of every system curve and every value "
+            "of every pump group's curves are as before (corpus comparison).",
         ],
     },
 ]

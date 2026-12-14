@@ -21,7 +21,10 @@ and g fluids.constants.g, solved by brentq; no expected number comes from solver
 
 import json
 import math
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from itertools import pairwise
 from pathlib import Path
@@ -30,7 +33,7 @@ from typing import Any
 import numpy as np
 import pytest
 from fluids.constants import g
-from fluids.friction import Colebrook
+from fluids.friction import Colebrook, friction_laminar
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
@@ -166,6 +169,64 @@ def test_every_shape_runs_at_its_running_point(shape: str, static: float) -> Non
     assert pump.status == "running"
     assert pump.operating_flow == pytest.approx(q, rel=1e-9)
     assert pump.operating_head == pytest.approx(head, rel=1e-9)
+
+
+KERNEL_PROBE = """
+import json, sys
+from opensolve_pipe.services.solver import solve_project
+from tests.reference.derivations_messages_a2 import PumpLine
+points = tuple(tuple(p) for p in json.loads(sys.argv[1]))
+state = solve_project(PumpLine(points, float(sys.argv[2])).project())
+pump = state.pump_results["PU"]
+print(json.dumps([state.converged, pump.status, pump.operating_flow]))
+"""
+"""Solves the PumpLine in a process of its own, so that OPENBLAS_CORETYPE chooses its kernels."""
+
+
+@pytest.mark.parametrize("shape", ["drooping", "two_maxima"])
+def test_a_static_head_at_the_shutoff_head_runs_whatever_the_math_kernels(shape: str) -> None:
+    """R2 at 32 m puts the static head exactly at the 30 m shutoff head (round inputs). Two flows
+    balance the pump there: its forward running point, and zero flow, where H(0) = 30 m is the
+    static head and no pipe loses anything. The curve leaves zero flow faster than the system head
+    does (SciPy's PCHIP slope at Q = 0 against the pipes' laminar slope, Darcy–Weisbach with
+    fluids' friction_laminar), so a pump at zero flow there runs on: it is no state it keeps.
+    Newton's step from zero flow is decided by the linear solve's last bits, and on 1.6.5 OpenBLAS's
+    AVX2 (Haswell) kernels reported the two-maxima pump running at 0.0 m³/s where the default
+    kernels gave its running point (CI's runners split, ccirone2/opensolve-pipe#299). Since 1.6.6
+    a pump at zero flow on a curve that rises there starts Newton at its curve's highest point's
+    flow (``status._forward_start``): the running point, with either kernels."""
+    points = SHAPES[shape]
+    h2 = H_R1 + 30.0
+    flows, heads = zip(*points, strict=True)
+    curve = PchipInterpolator(flows, heads)
+    assert float(curve(0.0)) == h2 - H_R1  # zero flow balances it at the shutoff head
+    q_lam = 1.0e-6  # m³/s: laminar in both pipes (Re ≈ 13)
+    v = q_lam / (math.pi * D * D / 4.0)
+    reynolds = v * D / NU
+    assert reynolds < 2000.0
+    system_slope = (
+        sum(friction_laminar(reynolds) * (length / D) * v * v / (2.0 * g) for length in (L1, L2))
+        / q_lam
+    )
+    assert float(curve.derivative()(0.0)) > 100.0 * system_slope  # the pump leaves zero flow
+    [q] = running_points(points, h2)  # the forward running point
+    for kernels in ("Haswell", None):
+        env = {key: value for key, value in os.environ.items() if key != "OPENBLAS_CORETYPE"}
+        if kernels is not None:
+            env["OPENBLAS_CORETYPE"] = kernels
+        api = str(Path(__file__).resolve().parents[2])
+        env["PYTHONPATH"] = os.pathsep.join(p for p in (env.get("PYTHONPATH"), api) if p)
+        done = subprocess.run(
+            [sys.executable, "-c", KERNEL_PROBE, json.dumps(points), repr(h2)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=300,
+        )
+        converged, status, flow = json.loads(done.stdout.strip().splitlines()[-1])
+        assert (converged, status) == (True, "running"), (kernels, done.stdout)
+        assert flow == pytest.approx(q, rel=1e-9), (kernels, flow)
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))

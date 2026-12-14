@@ -84,7 +84,7 @@ HEADERS: dict[str, list[str]] = {
     ],
     "Nodes": [
         "Component id", "Component", "Type", "Port id", "Port", f"Elevation {L}",
-        f"Pressure {PG}", f"Dynamic pressure {DP}", f"Total pressure {PG}",
+        f"Static pressure {PG}", f"Dynamic pressure {DP}", f"Total pressure {PG}",
         f"Absolute pressure {PA}", f"Velocity {V}", f"HGL {H}", f"EGL {H}", "Flags",
     ],
     "Links": [

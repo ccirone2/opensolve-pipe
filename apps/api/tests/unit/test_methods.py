@@ -542,9 +542,9 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
 
 
 def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward() -> None:
-    """GOALS §4.3 (the owner's answer of 2026-12-14, after CI's runners split on a held pump): an
-    open pump at zero flow on a curve that rises at zero flow starts Newton at its curve's highest
-    point's flow, so a static head equal to its shutoff head gives its running point whatever the
+    """GOALS §4.3 (the owner's answer of 2026-12-14, after CI's runners split on a held pump): the
+    retry of a pump on a curve that rises at zero flow starts at its curve's highest point's flow,
+    not zero flow, so a static head equal to its shutoff head gives its running point whatever the
     processor's math library. That changes a solved value where 1.6.5 reported such a pump at zero
     flow, so it is method 1.6.6, after 1.6.5, with one entry saying what changes and what it did
     before, and one saying what is unchanged. The 1.6.5 entry keeps its words."""
@@ -553,12 +553,11 @@ def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward(
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-12-14"
     start, unchanged = entry["changes"]
-    assert start.startswith("A fixed-speed pump that is open at zero flow on a curve that rises")
-    assert "starts each inner solve's Newton iterations at its curve's highest point's flow" in (
-        start
-    )
+    assert start.startswith("A fixed-speed pump on a curve that rises at zero flow, whose status")
+    assert "has its open state solved again from its curve's highest point's flow" in start
+    assert "where 1.6.5 solved it again from zero flow" in start  # what it did before
     assert "on 1.6.5 the same project reported the pump running at 0.0 m³/s on one" in start
     assert "now runs at 0.01235 m³/s with either" in start
     assert "the flow returns to zero or reverses and the status rules decide as before" in start
-    assert unchanged.startswith("Every other result is unchanged")
-    assert unchanged.endswith("(corpus comparison).")
+    assert unchanged.startswith("Every other result is unchanged: where no such retry is made")
+    assert unchanged.endswith("(a sweep of 487 networks with such pumps).")

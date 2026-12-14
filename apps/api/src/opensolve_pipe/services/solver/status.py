@@ -87,12 +87,9 @@ only where the fluids function steps (K jumps) between them, and only while the 
 stays between them; on a smooth stretch the update is under-relaxed instead. A fixed-speed pump
 that its own rule closes when it runs above its shutoff head and re-opens when closed is held
 running (the fifth departure above); one closed only on reverse flow, on a curve that rises at
-zero flow, has its open state solved once more from a forward start, since Newton's start
-can land on a reverse root of the start tangent that a pump starting from rest never reaches
-(``_no_fixed_point``). An open fixed-speed pump at zero flow on a curve that rises there starts
-every inner solve at its curve's highest point's flow (``_forward_start``, method 1.6.6): zero
-flow balances it wherever the head across it is its shutoff head, a balance the pump leaves, and
-Newton's step from there is decided by the processor's math library.
+zero flow, has its open state solved once more from its curve's highest point's flow (zero flow
+on 1.6.5), since Newton's start can land on a reverse root of the start tangent that a pump
+starting from rest never reaches (``_no_fixed_point``, ``_forward_flow``, method 1.6.6).
 """
 
 import itertools
@@ -2067,8 +2064,6 @@ def run_outer_loop(
         counted += 1
         check_budget()  # a request's deadline or cancellation (budget.py)
         solved_statuses.append(tuple(c.status for _, c in sorted(controls.items())))
-        if flows is not None:
-            flows = _forward_start(built, controls, flows, forced, links_forced)
         result = solve_gga(
             built.network,
             states,
@@ -2334,7 +2329,7 @@ def run_outer_loop(
                     controls[cid].status = Status.OPEN
                     retried.add(cid)
                     link = controls[cid].link
-                    start[link] = max(float(start[link]), 0.0)
+                    start[link] = max(float(start[link]), _forward_flow(built, cid))
                 if retry:
                     retry_words = words, named
                 history = [_vector(controls, branches)]
@@ -2399,9 +2394,8 @@ def _no_fixed_point(
     reverse flow alone and re-opened when closed: a Newton solve from the default start can land
     on a reverse-flow root of the start tangent extended below Q = 0, which a pump that can only
     start forward (the head across it at zero flow within its shutoff head) does not reach. Their
-    open state is solved once more, their flow raised to zero and from there to their curve's
-    highest point's flow (``run_outer_loop``, ``_forward_start``; method 1.6.6), once per pump
-    (``retried``)."""
+    open state is solved once more from their curve's highest point's flow (``run_outer_loop``,
+    ``_forward_flow``; method 1.6.6, zero flow on 1.6.5), once per pump (``retried``)."""
     hold: list[str] = []
     retry: list[str] = []
     for cid in members:
@@ -2437,45 +2431,22 @@ def _no_fixed_point(
     return hold, retry
 
 
-def _forward_start(
-    built: BuiltNetwork,
-    controls: dict[str, Control],
-    flows: FloatArray,
-    forced: Mapping[str, float],
-    forced_links: Mapping[int, float],
-) -> FloatArray:
-    """The start of an inner solve, with each open fixed-speed pump on a curve that rises at zero
-    flow (H₀'(0) > 0 at its speed) whose start flow is at most Qtol started instead at its curve's
-    highest point's flow, s x_peak (``PumpCurveModel.highest_point``; method 1.6.6).
+def _forward_flow(built: BuiltNetwork, pump_id: str) -> float:
+    """m³/s: the flow a retried pump's open state starts from (``_no_fixed_point``'s retry; method
+    1.6.6): its curve's highest point's flow s x_peak (``PumpCurveModel.highest_point``; a retried
+    pump's curve rises at zero flow, so it has one), and zero flow where it has none.
 
-    Zero flow balances such a pump wherever the head across it is its shutoff head (a static head
-    equal to it, round inputs), but its head rises from there faster than the system's, so that
-    balance is one the pump leaves (a pump started from rest runs on to a running point). Newton's
-    step from zero flow is decided by the last bits of the linear solve, which differ between
-    processors' floating-point libraries: on 1.6.5 the same project reported such a pump running
-    at 0.0 m³/s on one (AVX2 kernels) and at its running point on another. From s x_peak, a
-    forward flow on the rising part's far side, the solve reaches a forward running point on every
-    processor where one exists; where none does (a dead end, a head the pump cannot lift, a
-    closed valve in its line) the flow returns to zero or reverses and the status rules decide
-    as before. Only the start changes: every result still satisfies the same laws and rules."""
-    start: FloatArray | None = None
-    for cid, control in controls.items():
-        if control.kind != "pump" or control.status is not Status.OPEN or cid in forced:
-            continue
-        pump = built.pumps[cid]
-        link = control.link
-        if pump.control is not None or link in forced_links or float(flows[link]) > QTOL:
-            continue
-        s = pump.component.speed
-        if pump.curve.head(0.0, s)[1] <= 0.0:
-            continue
-        peak = pump.curve.highest_point(s)
-        if peak is None:
-            continue
-        if start is None:
-            start = np.array(flows, dtype=np.float64)
-        start[link] = peak.flow
-    return flows if start is None else start
+    On 1.6.5 the retry started from zero flow. Where the static head equals the shutoff head (round
+    inputs), zero flow also balances such a pump, but its head rises from there faster than the
+    system's, so that balance is one the pump leaves; and Newton's step from zero flow is decided
+    by the last bits of the linear solve, which differ between processors' math libraries: the same
+    project reported the pump running at 0.0 m³/s with OpenBLAS's AVX2 kernels and at its running
+    point with the default ones (CI's runners split). From s x_peak, a forward flow, the solve
+    reaches the running point with either. Only the retry's start changes: every other solve
+    starts as before."""
+    pump = built.pumps[pump_id]
+    peak = pump.curve.highest_point(pump.component.speed)
+    return 0.0 if peak is None else peak.flow
 
 
 def _held_start(
@@ -2570,8 +2541,6 @@ def _closed_state_holds(
         for solves in range(1, MAX_OUTER_ITERATIONS + 1):
             check_budget()  # a request's deadline or cancellation (budget.py)
             states = link_states(built, trial, settled, forced, forced_links)
-            if start is not None:
-                start = _forward_start(built, trial, start, forced, forced_links)
             result = solve_gga(
                 built.network,
                 states,

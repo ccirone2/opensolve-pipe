@@ -1980,9 +1980,10 @@ def run_outer_loop(
 
     A retried pump that its retry left open at zero flow is solved once more from its curve's
     highest point's flow (``_forward_flow``; method 1.6.6). Where the loop then ends without
-    converging, it is run again without that step, exactly as on 1.6.5, and that answer stands:
-    the step replaces a zero-flow balance by the running point the pump keeps, never a converged
-    answer by none."""
+    converging, it is run again without that step, exactly as on 1.6.5, and that answer stands,
+    its iteration counts those of both runs (every inner solve run is counted, review H2): the
+    step replaces a zero-flow balance by a running point where the solve from there converges,
+    and never a converged answer by none."""
     forwarded: set[str] = set()
     outcome = _outer_loop(
         built,
@@ -2006,6 +2007,7 @@ def run_outer_loop(
             held_open=held_open,
             forced_links=forced_links,
             forwarded=None,
+            spent=(outcome.outer_iterations, outcome.inner_iterations),
         )
     return outcome
 
@@ -2021,10 +2023,12 @@ def _outer_loop(
     held_open: Collection[str],
     forced_links: Mapping[int, float] | None,
     forwarded: set[str] | None,
+    spent: tuple[int, int] = (0, 0),
 ) -> OuterLoopResult:
     """``run_outer_loop``'s loop. ``forwarded``: filled with the retried pumps solved once more
     from their curve's highest point's flow (``_forward_flow``; method 1.6.6); None to take no
-    such step (1.6.5's loop)."""
+    such step (1.6.5's loop). ``spent``: the outer and Newton iterations of a run before this
+    one, which the counts this run reports include."""
     controls = initial_controls(built, forced_flows, open_valves=open_valves, held_open=held_open)
     branches = initial_branches(built)
     forced = dict(forced_flows or {})
@@ -2049,7 +2053,7 @@ def _outer_loop(
     """Single-change mode: the statuses at each state where the rules asked for several
     changes, and the statuses asked for (``_backtrack``)."""
     restarts = 0
-    inner = 0
+    inner = spent[1]
     result: GgaResult | None = None
     held_pumps: set[str] = set()
     """Fixed-speed pumps held running above their shutoff head (``_no_fixed_point``)."""
@@ -2102,7 +2106,7 @@ def _outer_loop(
     solved_statuses: list[tuple[Status, ...]] = []
     """The pump and valve statuses of every inner solve so far (``_update_branch``)."""
 
-    outer = 0
+    outer = spent[0]
     counted = 0
     """Outer iterations counted against MAX_OUTER_ITERATIONS: every one except those that hold
     or release zero-flow branch legs (``_hold_dead_legs``, ``release_held_legs``). Those

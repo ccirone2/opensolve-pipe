@@ -22,6 +22,7 @@ and g fluids.constants.g, solved by brentq; no expected number comes from solver
 import json
 import math
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -40,8 +41,10 @@ from scipy.optimize import brentq
 from opensolve_pipe.models.components import Pump
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.results import SolvedState
+from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.solver import solve_project
 from opensolve_pipe.services.solver import status as solver_status
+from opensolve_pipe.services.solver.builder import build_network
 from tests.reference import network_check as nc
 from tests.reference.derivations_messages_a2 import (
     DROOPING,
@@ -84,20 +87,24 @@ def pipe_loss(q: float, length: float) -> float:
     return float(Colebrook(reynolds, ROUGHNESS / D)) * length / D * v * v / (2.0 * g)
 
 
-def mismatch(points: Sequence[tuple[float, float]], h2: float) -> Callable[[float], float]:
+def mismatch(
+    points: Sequence[tuple[float, float]], h2: float, lengths: tuple[float, float] = (L1, L2)
+) -> Callable[[float], float]:
     """Q -> pump head minus system head, m, on the curve's points (PCHIP)."""
     flows, heads = zip(*points, strict=True)
     curve = PchipInterpolator(flows, heads)
 
     def f(q: float) -> float:
-        return float(curve(q)) - (h2 - H_R1 + pipe_loss(q, L1) + pipe_loss(q, L2))
+        return float(curve(q)) - (h2 - H_R1 + sum(pipe_loss(q, length) for length in lengths))
 
     return f
 
 
-def running_points(points: Sequence[tuple[float, float]], h2: float) -> list[float]:
+def running_points(
+    points: Sequence[tuple[float, float]], h2: float, lengths: tuple[float, float] = (L1, L2)
+) -> list[float]:
     """Every root of ``mismatch`` on [Q_LOW, the last point's flow], refined by brentq."""
-    f = mismatch(points, h2)
+    f = mismatch(points, h2, lengths)
     grid = np.linspace(Q_LOW, points[-1][0], 3001)
     roots: list[float] = []
     for a, b in pairwise(float(q) for q in grid):
@@ -174,15 +181,34 @@ def test_every_shape_runs_at_its_running_point(shape: str, static: float) -> Non
 
 
 KERNEL_PROBE = """
-import json, sys
+import ctypes, glob, json, os, sys
+import scipy
 from opensolve_pipe.services.solver import solve_project
 from tests.reference.derivations_messages_a2 import PumpLine
+def core():
+    where = os.path.join(os.path.dirname(scipy.__file__), os.pardir, "scipy.libs")
+    for lib in glob.glob(os.path.join(where, "*openblas*")):
+        name = getattr(ctypes.CDLL(lib), "scipy_openblas_get_corename", None)
+        if name is not None:
+            name.restype = ctypes.c_char_p
+            return name().decode()
+    return None
 points = tuple(tuple(p) for p in json.loads(sys.argv[1]))
 state = solve_project(PumpLine(points, float(sys.argv[2])).project())
 pump = state.pump_results["PU"]
-print(json.dumps([state.converged, pump.status, pump.operating_flow]))
+print(json.dumps([core(), state.converged, pump.status, pump.operating_flow]))
 """
-"""Solves the PumpLine in a process of its own, so that OPENBLAS_CORETYPE chooses its kernels."""
+"""Solves the PumpLine in a process of its own, so that OPENBLAS_CORETYPE chooses its kernels, and
+reports the core SciPy's OpenBLAS ran (the sparse LU of the inner solve, ``gga.py``), or None."""
+
+
+def avx2() -> bool:
+    """Whether this is Linux on an x86-64 processor with AVX2, where OpenBLAS's Haswell kernels
+    can be forced (OpenBLAS runs a forced core without checking that the processor has it)."""
+    if not sys.platform.startswith("linux") or platform.machine() != "x86_64":
+        return False
+    flags = re.search(r"^flags\s*:(.*)$", Path("/proc/cpuinfo").read_text(), re.MULTILINE)
+    return flags is not None and "avx2" in flags.group(1).split()
 
 
 @pytest.mark.parametrize("shape", ["drooping", "two_maxima"])
@@ -214,7 +240,8 @@ def test_a_static_head_at_the_shutoff_head_runs_whatever_the_math_kernels(shape:
     )
     assert float(curve.derivative()(0.0)) > 100.0 * system_slope  # the pump leaves zero flow
     [q] = running_points(points, h2)  # the forward running point
-    for kernels in ("Haswell", None):
+    ran: dict[str | None, str | None] = {}
+    for kernels in (None, "Haswell") if avx2() else (None,):
         env = {key: value for key, value in os.environ.items() if key != "OPENBLAS_CORETYPE"}
         if kernels is not None:
             env["OPENBLAS_CORETYPE"] = kernels
@@ -228,9 +255,88 @@ def test_a_static_head_at_the_shutoff_head_runs_whatever_the_math_kernels(shape:
             check=True,
             timeout=300,
         )
-        converged, status, flow = json.loads(done.stdout.strip().splitlines()[-1])
-        assert (converged, status) == (True, "running"), (kernels, done.stdout)
-        assert flow == pytest.approx(q, rel=1e-9), (kernels, flow)
+        core, converged, status, flow = json.loads(done.stdout.strip().splitlines()[-1])
+        ran[kernels] = core
+        assert (converged, status) == (True, "running"), (kernels, core, done.stdout)
+        assert flow == pytest.approx(q, rel=1e-9), (kernels, core, flow)
+    if ran.get("Haswell") != "Haswell":  # no AVX2 here, or no OpenBLAS that says which core ran
+        pytest.skip(f"OpenBLAS's Haswell kernels did not run here (cores run: {ran})")
+
+
+def test_a_forward_solve_that_does_not_converge_leaves_the_1_6_5_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Method 1.6.6 (``status.run_outer_loop``): where the solve from a retried pump's forward start
+    ends without converging, the loop runs again without that step, exactly as on 1.6.5, and that
+    answer stands, its counts those of both runs (every inner solve counted, review H2). The
+    two-maxima line at speed 0.8 with L1 50 m and L2 100 m, its static head the shutoff head
+    s²·30 m: its retry leaves PU at zero flow with either kernels, and the solve from s·x_peak runs
+    it at its running point (brentq on the line's own head balance). With the forward start made a
+    reverse flow, that solve ends with the statuses oscillating, and the answer is 1.6.5's loop's
+    own (``_outer_loop`` with no forward step): PU open at zero flow."""
+    s = 0.8
+    points = SHAPES["two_maxima"]
+    h2 = H_R1 + s * s * 30.0
+    project = PumpLine(points, h2, speed=s, l1=50.0, l2=100.0).project()
+    fluid = fluid_properties(project.fluid)
+    options = project.settings.solver_options
+
+    def solve() -> solver_status.OuterLoopResult:
+        built = build_network(project, fluid)
+        return solver_status.run_outer_loop(
+            built, tolerance=options.tolerance, max_iterations=options.max_iterations
+        )
+
+    def pump_flow(outcome: solver_status.OuterLoopResult) -> float:
+        return float(outcome.gga.flows[outcome.controls["PU"].link])
+
+    real = solver_status._outer_loop
+    runs: list[tuple[bool, solver_status.OuterLoopResult]] = []
+
+    def watched(built: Any, **kwargs: Any) -> solver_status.OuterLoopResult:
+        outcome = real(built, **kwargs)
+        runs.append((kwargs["forwarded"] is not None and bool(kwargs["forwarded"]), outcome))
+        return outcome
+
+    monkeypatch.setattr(solver_status, "_outer_loop", watched)
+    forward = solve()
+    assert [stepped for stepped, _ in runs] == [True]  # the forward step was taken
+    assert forward.converged, forward.message
+    scaled = tuple((s * q, s * s * h) for q, h in points)  # the curve at speed s (affinity)
+    [q] = running_points(scaled, h2, (50.0, 100.0))
+    assert pump_flow(forward) == pytest.approx(q, rel=1e-9)
+
+    runs.clear()
+    monkeypatch.setattr(solver_status, "_forward_flow", lambda built, pump_id: -0.05)
+    fallback = solve()
+    assert [stepped for stepped, _ in runs] == [True, False]
+    first, rerun = runs[0][1], runs[1][1]
+    assert not first.converged
+    assert OSCILLATE in first.message, first.message
+    assert fallback is rerun
+    assert fallback.converged, fallback.message
+    assert fallback.controls["PU"].status is solver_status.Status.OPEN
+    assert abs(pump_flow(fallback)) <= solver_status.QTOL
+    plain = real(
+        build_network(project, fluid),
+        tolerance=options.tolerance,
+        max_iterations=options.max_iterations,
+        forced_flows=None,
+        warm=None,
+        open_valves=False,
+        held_open=(),
+        forced_links=None,
+        forwarded=None,
+    )
+    assert np.array_equal(fallback.gga.flows, plain.gga.flows)
+    assert np.array_equal(fallback.gga.heads, plain.gga.heads)
+    assert {c: k.status for c, k in fallback.controls.items()} == {
+        c: k.status for c, k in plain.controls.items()
+    }
+    inner = first.inner_iterations + plain.inner_iterations
+    outer = first.outer_iterations + plain.outer_iterations
+    assert (fallback.inner_iterations, fallback.outer_iterations) == (inner, outer)
+    assert fallback.message == f"converged: {inner} Newton iterations in {outer} outer iteration(s)"
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))

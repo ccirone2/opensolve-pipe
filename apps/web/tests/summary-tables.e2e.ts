@@ -32,7 +32,7 @@ test('each extreme links to its table sorted on it, and headings sort', async ({
 	const lowestPlace = squash(await lowest.getByRole('button').first().innerText());
 	await lowest.getByRole('button', { name: 'Nodes, lowest first' }).click();
 	const nodes = resultsPane(page).getByRole('tabpanel', { name: 'Nodes' });
-	await expect(nodes.getByRole('columnheader', { name: /^Pressure/ })).toHaveAttribute(
+	await expect(nodes.getByRole('columnheader', { name: /^Static pressure/ })).toHaveAttribute(
 		'aria-sort',
 		'ascending'
 	);

@@ -65,7 +65,7 @@ async function openExport(page: Page): Promise<Locator> {
 	return dialog;
 }
 
-/** The Pressure of the pump's suction port in the response, Pa gauge. */
+/** The static pressure of the pump's suction port in the response, Pa gauge. */
 const suctionPressure = (body: SolveResponse) =>
 	body.solvedState.nodeResults['P1:suction']!.pressure;
 
@@ -98,7 +98,7 @@ test('the results workbook, made in the browser', async ({ page }) => {
 	expect([...sheets.keys()].slice(0, 3)).toEqual(['About', 'Flags', 'Nodes']);
 	// Display units (kPa): the response's Pa converted here, written at full precision.
 	expect(sheets.get('Nodes')).toContain(`<v>${String(suctionPressure(body) / 1000)}</v>`);
-	expect(strings).toContain('Pressure [kPa(g)]');
+	expect(strings).toContain('Static pressure [kPa(g)]');
 	await expect(dialog.getByRole('status')).toHaveText(
 		new RegExp(
 			`^“${made.download.suggestedFilename().replace(/[.()]/g, '\\$&')}” \\(.+\\) is ready; your browser saves it to its downloads\\.$`
@@ -137,7 +137,7 @@ test('CSV files in SI base units, in one zip', async ({ page }) => {
 	expect(text.replace(/\r\n/g, '')).not.toMatch(/\n/);
 	const [header, ...rows] = text.split('\r\n');
 	expect(header).toMatch(/^Solved at,Results,Component id,/);
-	expect(header).toContain('Pressure [Pa(g)]');
+	expect(header).toContain('Static pressure [Pa(g)]');
 	// SI: the response's own double, as String(n).
 	const suction = rows.find((r) => /,P1,.*,suction,/.test(r))!;
 	expect(suction.split(',')).toContain(String(suctionPressure(body)));

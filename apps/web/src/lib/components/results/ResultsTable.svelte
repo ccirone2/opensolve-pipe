@@ -34,8 +34,8 @@
 	always is. A column may be hidden by default (`Column.hiddenByDefault`: Results per pump's
 	hydraulic power, NPSHa, NPSHr and NPSH margin, its ratio shown, and the NPSH margin in the Pumps
 	together card's group table and Running combinations; owner, 2026-11-12, nits 3 and 4,
-	docs/proposals/pumps-nits.md items 3 and 4), and the count in Fields' name counts it: "Fields (7
-	of 11)". What is remembered in this browser per
+	docs/proposals/pumps-nits.md items 3 and 4; and the Nodes table's dynamic pressure, owner,
+	2026-12-06), and the count in Fields' name counts it: "Fields (7 of 11)". What is remembered in this browser per
 	table (localStorage: a per-viewer convenience, never project data, never in the link) is the
 	user's departure from the defaults; "Show all" shows every column, and "Default fields",
 	offered on a table with defaults once the choice differs from them, forgets it. A sort asked for

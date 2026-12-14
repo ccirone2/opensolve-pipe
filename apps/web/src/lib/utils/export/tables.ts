@@ -402,7 +402,7 @@ export function elementTables(ctx: ExportContext): SheetSpec[] {
 			text('Port id'),
 			text('Port'),
 			q('Elevation', 'length'),
-			q('Pressure', 'pressure', { gauge: true }),
+			q('Static pressure', 'pressure', { gauge: true }),
 			q('Dynamic pressure', 'pressure'),
 			q('Total pressure', 'pressure', { gauge: true }),
 			q('Absolute pressure', 'pressure', { absolute: true }),

@@ -74,14 +74,14 @@ describe('the Summary answers first', () => {
 		const nodesTab = results().getByRole('tab', { name: 'Nodes' });
 		expect(nodesTab).toHaveAttribute('aria-selected', 'true');
 		expect(document.activeElement).toBe(nodesTab);
-		expect(columnHeading(/^Pressure/)).toHaveAttribute('aria-sort', 'ascending');
+		expect(columnHeading(/^Static pressure/)).toHaveAttribute('aria-sort', 'ascending');
 		// The fixture's lowest static pressure is at the discharge tank (19.6 kPa).
 		expect(rowNames()[0]).toBe('Discharge tank');
 
 		await fireEvent.click(results().getByRole('tab', { name: 'Summary' }));
 		await fireEvent.click(results().getByRole('button', { name: 'Nodes, highest first' }));
 		await tick();
-		expect(columnHeading(/^Pressure/)).toHaveAttribute('aria-sort', 'descending');
+		expect(columnHeading(/^Static pressure/)).toHaveAttribute('aria-sort', 'descending');
 		expect(rowNames()[0]).toBe('Transfer pump');
 	});
 
@@ -362,7 +362,7 @@ describe('results tables sort and filter', () => {
 		solved.nodeResults['R1:port_1'] = node('R1', 'port_1', { pressure: Number.NaN });
 		await solveWith(solved);
 		await fireEvent.click(results().getByRole('tab', { name: 'Nodes' }));
-		const pressure = within(columnHeading(/^Pressure/)).getByRole('button');
+		const pressure = within(columnHeading(/^Static pressure/)).getByRole('button');
 		await fireEvent.click(pressure);
 		await fireEvent.click(pressure);
 		expect(rowNames().at(-1)).toBe('Suction tank');
@@ -694,8 +694,8 @@ describe('a Summary link shows the column it sorts by (docs/proposals/pumps-nits
 			const solved = await solveEachTime(pumpTransferExample(), () => pumpTransferSolved());
 			await fireEvent.click(results().getByRole('button', { name: 'Nodes, lowest first' }));
 			await tick();
-			expect(columnHeading(/^Pressure/)).toHaveAttribute('aria-sort', 'ascending');
-			await hideField('Results per component port', /^Pressure/);
+			expect(columnHeading(/^Static pressure/)).toHaveAttribute('aria-sort', 'ascending');
+			await hideField('Results per component port', /^Static pressure/);
 			expect(localStorage.getItem(NODES)).toBe('["pressure"]');
 			await solveAgainThenOpen(solved, 'Nodes');
 			expect(results().getByRole('tab', { name: 'Nodes' })).toHaveAttribute(
@@ -703,7 +703,7 @@ describe('a Summary link shows the column it sorts by (docs/proposals/pumps-nits
 				'true'
 			);
 			const table = within(results().getByRole('table', { name: 'Results per component port' }));
-			expect(table.queryByRole('columnheader', { name: /^Pressure/ })).toBeNull();
+			expect(table.queryByRole('columnheader', { name: /^Static pressure/ })).toBeNull();
 			expect(localStorage.getItem(NODES)).toBe('["pressure"]');
 		} finally {
 			localStorage.removeItem(NODES);

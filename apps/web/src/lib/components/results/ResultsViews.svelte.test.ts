@@ -186,7 +186,7 @@ describe('tables', () => {
 		await openView('Nodes');
 		const table = results().getByRole('table', { name: 'Results per component port' });
 		expect(
-			within(table).getByRole('columnheader', { name: 'Pressure kPa(g)' })
+			within(table).getByRole('columnheader', { name: 'Static pressure kPa(g)' })
 		).toBeInTheDocument();
 		expect(
 			within(table).getByRole('columnheader', { name: 'Absolute pressure kPa(a)' })
@@ -194,14 +194,32 @@ describe('tables', () => {
 		const discharge = rowFor(table, /^Transfer pump\s*Discharge$/);
 		expect(within(discharge).getByRole('rowheader')).toHaveTextContent('Transfer pump Discharge');
 		expect(
-			within(table).getByRole('columnheader', { name: 'Dynamic pressure kPa' })
-		).toBeInTheDocument();
-		expect(
 			within(table).getByRole('columnheader', { name: 'Total pressure kPa(g)' })
 		).toBeInTheDocument();
-		// Elevation, pressure (gauge) and absolute pressure; dynamic and total sit between.
+		// Dynamic pressure is hidden by default (the owner, 2026-12-06): Fields shows it.
+		expect(within(table).queryByRole('columnheader', { name: /^Dynamic pressure/ })).toBeNull();
+		// Elevation, static pressure (gauge) and absolute pressure; total sits between.
 		const values = cells(discharge);
-		expect([values[0], values[1], values[4]]).toEqual(['0', '100', '201.3']);
+		expect([values[0], values[1], values[3]]).toEqual(['0', '100', '201.3']);
+		// Fields counts seven of the eight shown and gives dynamic pressure back, after static.
+		const panel = results();
+		const fields = panel.getByRole('button', {
+			name: 'Fields (7 of 8), Results per component port'
+		});
+		await fireEvent.click(fields);
+		const menu = panel.getByRole('group', { name: 'Fields shown in Results per component port' });
+		expect(within(menu).getByRole('checkbox', { name: /^Static pressure/ })).toBeChecked();
+		const dynamic = within(menu).getByRole('checkbox', { name: /^Dynamic pressure/ });
+		expect(dynamic).not.toBeChecked();
+		await fireEvent.click(dynamic);
+		await fireEvent.keyDown(fields, { key: 'Escape' });
+		const headers = within(table).getAllByRole('columnheader');
+		const staticAt = headers.indexOf(
+			within(table).getByRole('columnheader', { name: 'Static pressure kPa(g)' })
+		);
+		expect(headers[staticAt + 1]).toBe(
+			within(table).getByRole('columnheader', { name: 'Dynamic pressure kPa' })
+		);
 	});
 
 	it('marks pressures psig and psia in US units', async () => {
@@ -210,7 +228,9 @@ describe('tables', () => {
 		await solveWith(pumpTransferSolved(), project);
 		await openView('Nodes');
 		const table = results().getByRole('table', { name: 'Results per component port' });
-		expect(within(table).getByRole('columnheader', { name: 'Pressure psig' })).toBeInTheDocument();
+		expect(
+			within(table).getByRole('columnheader', { name: 'Static pressure psig' })
+		).toBeInTheDocument();
 		expect(
 			within(table).getByRole('columnheader', { name: 'Absolute pressure psia' })
 		).toBeInTheDocument();

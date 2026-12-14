@@ -6540,9 +6540,9 @@ test('S6, the CI fix’s review: a sort a fraction of a pixel wider than its tab
 		await solveConverged(page);
 		await frames(page);
 	});
-	// The Summary's link, "Nodes, lowest first", sorts by "Pressure": the columns after "Dynamic
-	// pressure" hidden by Fields and "Elevation" 400 px wide, so "Pressure" lies at the end of the
-	// box's scroll.
+	// The Summary's link, "Nodes, lowest first", sorts by "Static pressure": the columns after it
+	// hidden by Fields ("Dynamic pressure" by default) and "Elevation" 400 px wide, so "Static
+	// pressure" lies at the end of the box's scroll.
 	await nodesView.getByRole('button', { name: /^Fields/ }).click();
 	for (const field of [/^Total pressure/, /^Absolute pressure/, /^Velocity/, /^HGL/, /^EGL/]) {
 		await nodesView.getByRole('checkbox', { name: field }).uncheck();
@@ -6557,7 +6557,7 @@ test('S6, the CI fix’s review: a sort a fraction of a pixel wider than its tab
 	await sortedThenPressed(
 		'Nodes',
 		nodes,
-		'Pressure',
+		'Static pressure',
 		0,
 		async () => {
 			const summary = await resultsView(page, 'Summary');

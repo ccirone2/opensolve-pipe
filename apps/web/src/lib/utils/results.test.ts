@@ -188,10 +188,11 @@ describe('node table', () => {
 		const si = nodeTable(project, solved, SI_UNITS).columns;
 		expect(si.find((c) => c.key === 'pressure')?.unit).toBe('kPa(g)');
 		expect(si.find((c) => c.key === 'absolutePressure')?.unit).toBe('kPa(a)');
-		// PRD §3.2.1: static, dynamic and total pressure per node.
+		// PRD §3.2.1: static, dynamic and total pressure per node; the API's `pressure` is the static
+		// pressure, so its column is named so.
 		expect(si.map((c) => c.label)).toEqual([
 			'Elevation',
-			'Pressure',
+			'Static pressure',
 			'Dynamic pressure',
 			'Total pressure',
 			'Absolute pressure',
@@ -207,6 +208,11 @@ describe('node table', () => {
 		expect(us.find((c) => c.key === 'pressure')?.unit).toBe('psig');
 		expect(us.find((c) => c.key === 'absolutePressure')?.unit).toBe('psia');
 		expect(us.find((c) => c.key === 'hgl')?.unit).toBe('ft');
+	});
+
+	it('hides dynamic pressure by default, every other column shown (the owner, 2026-12-06)', () => {
+		const columns = nodeTable(project, solved, SI_UNITS).columns;
+		expect(columns.filter((c) => c.hiddenByDefault).map((c) => c.key)).toEqual(['dynamicPressure']);
 	});
 
 	it('converts SI values to the display units', () => {
@@ -1051,12 +1057,13 @@ describe('Results per pump hides hydraulic power, NPSHa, NPSHr and the NPSH marg
 		);
 	});
 
-	it('is set by no other table of the Results views: none of the other builders’ columns carries it, and outside the tests only results.ts, ResultsTable and the Pumps together card’s two tables name it (a guard)', () => {
+	it('is set by no other table of the Results views but Nodes’ dynamic pressure: none of the other builders’ columns carries it, and outside the tests only results.ts, ResultsTable and the Pumps together card’s two tables name it (a guard)', () => {
 		const solved = pumpTransferSolved();
 		const gravity = gravityBranchExample();
 		const link = solved.linkResults.L1!;
+		// Nodes hides its dynamic pressure, and nothing else (the owner, 2026-12-06).
+		expect(defaultHidden(nodeTable(project, solved, SI_UNITS))).toEqual(['dynamicPressure']);
 		const others: [string, Table][] = [
-			['nodes', nodeTable(project, solved, SI_UNITS)],
 			['links', linkTable(project, solved, SI_UNITS)],
 			['segments', segmentTable('L1', link, SI_UNITS)],
 			['fittings', fittingTable('L1', link, SI_UNITS)],

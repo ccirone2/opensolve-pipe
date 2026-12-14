@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.6"
+METHOD_VERSION = "1.6.5"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -483,27 +483,6 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "pressure, status, flag, message, trace and methods text of a solve, every point of "
             "every system curve and every value of every pump group's curves are as before (corpus "
             "comparison).",
-        ],
-    },
-    {
-        "version": "1.6.6",
-        "date": "2026-12-14",
-        "changes": [
-            "A closed pump now re-opens where the head across it at zero flow is within 1e-9 m of "
-            "its shutoff head s²H₀(0) (at its speed; at its maximum speed for a speed-controlled "
-            "pump). On 1.6.5 it re-opened only at or below s²H₀(0), so where a static head equals "
-            "the shutoff head, as round inputs make it (a 30 m lift against a 30 m shutoff head), "
-            "the last bit of the solved heads decided the test, and that bit differs between "
-            "processors' floating-point libraries: the same project could report a pump running "
-            "on one processor and at no flow on another. A pump on the curve 30, 31, 29, 31 and "
-            "20 m at 0 to 0.04 m³/s against a static head of exactly 30 m now runs at "
-            "0.01235 m³/s on every processor. The band, 1e-9 m, is the slack the zero-flow head "
-            "tests already give the heads' rounding; past the band the closed state holds as "
-            "before, and the held pump's trace note and methods item state it.",
-            "Every other result is unchanged: where no closed pump's head lies within the band "
-            "above its shutoff head, every flow, head, pressure, status, flag, message, trace and "
-            "methods text of a solve, every point of every system curve and every value of every "
-            "pump group's curves are as before (corpus comparison).",
         ],
     },
 ]

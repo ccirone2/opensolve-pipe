@@ -70,15 +70,7 @@ from .relief import (
     SIMSCAPE,
     VISCOSITY_LIMIT,
 )
-from .status import (
-    HTOL,
-    K_TOL,
-    MAX_OUTER_ITERATIONS,
-    OFFSET_TOL,
-    QTOL,
-    SHUTOFF_TIE,
-    OuterLoopResult,
-)
+from .status import HTOL, K_TOL, MAX_OUTER_ITERATIONS, OFFSET_TOL, QTOL, OuterLoopResult
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import IDEAL_CONTROL_VALVE
 from .version import METHOD_VERSION
@@ -642,15 +634,13 @@ def methods_summary(
             "A pump on a curve that rises above its shutoff head can run with a head above it "
             "(this solve: " + ", ".join(sorted(outer.held_pumps)) + "). EPANET 2.2's pumpstatus "
             "closes it there, and closed, with the head across it at zero flow within its "
-            f"shutoff head (to {SHUTOFF_TIE:g} m, so that a tie is decided alike on every "
-            "processor), re-opens it: the rule has no state it can keep (EPANET 2.2 rejects "
+            "shutoff head, re-opens it: the rule has no state it can keep (EPANET 2.2 rejects "
             "a head curve that rises with flow, error 227). Such a pump runs, the one of the "
             "two states that holds: its head test is left out while its head stays within its "
             f"curve's highest point, s² H₀,max + {HTOL:g} m, and its reverse-flow test is kept. "
             "Where it closed, with every other element's status as solved and the tees' "
             "losses settled for that state, keeps every status rule (the head across it at zero "
-            f"flow above s² H₀(0) + {SHUTOFF_TIE:g} m, no other status changing), that closed "
-            "state holds and "
+            "flow above s² H₀(0), no other status changing), that closed state holds and "
             "EPANET's rule closes it.",
         ]
     reliefs = relief_section(built)

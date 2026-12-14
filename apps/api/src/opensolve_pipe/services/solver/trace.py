@@ -174,7 +174,6 @@ from .status import (
     HTOL,
     MAX_OUTER_ITERATIONS,
     QTOL,
-    SHUTOFF_TIE,
     HeldPump,
     OuterLoopResult,
     Status,
@@ -1451,13 +1450,7 @@ def _held_running_note(
         )
     elif held.closed_head is not None:
         runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
-        within = _ineq(
-            "EGL_d − EGL_s",
-            held.closed_head,
-            "≤",
-            f"s² H₀(0) + {SHUTOFF_TIE:g} m (status.SHUTOFF_TIE)",
-            shutoff + SHUTOFF_TIE,
-        )
+        within = _ineq("EGL_d − EGL_s", held.closed_head, "≤", "s² H₀(0)", shutoff)
         closed = (
             "closed, with every other element's status as solved, the head across it at zero "
             f"flow is within its shutoff head, {within}, so its rule re-opens it"

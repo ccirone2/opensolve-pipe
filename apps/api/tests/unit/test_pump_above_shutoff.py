@@ -168,6 +168,48 @@ def test_every_shape_runs_at_its_running_point(shape: str, static: float) -> Non
     assert pump.operating_head == pytest.approx(head, rel=1e-9)
 
 
+TIE_LEVELS = {
+    "exact": H_R1 + 30.0,
+    "one ulp above": math.nextafter(H_R1 + 30.0, math.inf),
+    "one ulp below": math.nextafter(H_R1 + 30.0, -math.inf),
+    "half the band above": H_R1 + 30.0 + 0.5 * solver_status.SHUTOFF_TIE,
+}
+"""R2's level, m, at the shutoff head and within the tie band about it (method 1.6.6)."""
+
+
+@pytest.mark.parametrize("level", sorted(TIE_LEVELS))
+@pytest.mark.parametrize("shape", ["drooping", "two_maxima"])
+def test_a_static_head_equal_to_the_shutoff_head_is_decided_alike(shape: str, level: str) -> None:
+    """A static head equal to the 30 m shutoff head (R2 at 32 m, a round input) puts the head
+    across the pump closed at its shutoff head, a tie the last bit of the solved heads decided on
+    1.6.5: there the processor's floating-point library chose running or no flow (CI's runners
+    differed on 'two_maxima'). Since 1.6.6 a closed pump re-opens within SHUTOFF_TIE (1e-9 m) of
+    its shutoff head, so the tie, one unit in the last place either side of it and half the band
+    above it all give the running point (on 1.6.5, R2 one ulp above 32 m gave no flow)."""
+    points = SHAPES[shape]
+    h2 = TIE_LEVELS[level]
+    [q] = running_points(points, h2)
+    head = pump_head(points, q)
+    state = solve_line(points, h2)
+    assert state.converged, state.convergence.message
+    pump = state.pump_results["PU"]
+    assert pump.status == "running", (h2, pump.status)
+    assert pump.operating_flow == pytest.approx(q, rel=1e-9)
+    assert pump.operating_head == pytest.approx(head, rel=1e-9)
+
+
+@pytest.mark.parametrize("shape", ["drooping", "two_maxima"])
+def test_a_static_head_past_the_tie_band_stays_at_no_flow(shape: str) -> None:
+    """Ten times the band above the shutoff head (1e-8 m, still within Htol) the closed state
+    holds, as in CS-2's band: the band is a tie's, not a new tolerance."""
+    h2 = H_R1 + 30.0 + 10 * solver_status.SHUTOFF_TIE
+    state = solve_line(SHAPES[shape], h2)
+    assert state.converged, state.convergence.message
+    pump = state.pump_results["PU"]
+    assert pump.status == "no_flow"
+    assert pump.operating_head == pytest.approx(h2 - H_R1, abs=1e-9)
+
+
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_the_cs2_band_stays_at_no_flow(shape: str) -> None:
     """R2 at 32.3 m: the static head, 30.3 m, is above the shutoff head, so the closed state
@@ -220,8 +262,8 @@ def test_the_held_pump_states_true_inequalities() -> None:
     static = f"{h2 - H_R1:.10g}"  # closed, the head across it is the static head
     assert (
         "closed, with every other element's status as solved, the head across it at zero flow "
-        f"is within its shutoff head, EGL_d − EGL_s = {static} m ≤ s² H₀(0) = 30 m, so its rule "
-        "re-opens it"
+        f"is within its shutoff head, EGL_d − EGL_s = {static} m ≤ s² H₀(0) + 1e-09 m "
+        "(status.SHUTOFF_TIE) = 30 m, so its rule re-opens it"  # 30.000000001 m to 10 digits
     ) in note
     assert (
         f"EGL_d − EGL_s = {head:.10g} m ≤ s² H₀,max + Htol = 31.0001 m (at s Q₀,peak = 0.01 m³/s)"
@@ -231,6 +273,8 @@ def test_the_held_pump_states_true_inequalities() -> None:
     items, references = pumps_section(state)
     [held] = [item for item in items if "rises above its shutoff head" in item]
     assert "(this solve: PU)" in held
+    assert "within its shutoff head (to 1e-09 m, so that a tie is decided alike on every " in held
+    assert "flow above s² H₀(0) + 1e-09 m, no other status changing" in held
     assert any("decision D9" in r for r in references)
 
     normal = solve_line(DROOPING, 30.0)  # static 28 m: running within its shutoff head

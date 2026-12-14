@@ -122,6 +122,7 @@ from .gga import (
     CONTINUITY_ATOL,
     CONTINUITY_RTOL,
     STEADY_DECLINE_ITERATIONS,
+    ZERO_FLOW_HEAD_TOL,
     FloatArray,
     GgaResult,
     SteadyDecline,
@@ -143,6 +144,16 @@ HTOL = 1.0e-4
 """m. Head tolerance of the status rules (EPANET's Htol; a numerical choice, design §5)."""
 QTOL = 1.0e-8
 """m³/s. Flow tolerance of the status rules (EPANET's Qtol; a numerical choice, design §5)."""
+SHUTOFF_TIE = ZERO_FLOW_HEAD_TOL
+"""m. A closed pump re-opens where the head across it at zero flow is at most its shutoff head
+s²H₀(0) plus this (``pump_status``; method 1.6.6): the slack the zero-flow head tests give the
+heads' rounding (``gga.ZERO_FLOW_HEAD_TOL``, 1e-9 m). A static head equal to the shutoff head
+(round inputs: a 30 m lift against a 30 m shutoff head) puts that head exactly at the shutoff
+head, and the solved heads' last bit then decided the test; it differs between processors'
+floating-point libraries, so on 1.6.5 the same project gave a pump running on one and at no flow
+on another (CI's runners, two_maxima at R2 32 m). The band, at least eight units in the last
+place of any head below 10⁶ m and 10⁻⁵ of Htol, decides such a tie alike everywhere; past it the
+closed state holds as before."""
 K_TOL = 1.0e-4
 """Branch K values have converged when they change by less than this (design §5)."""
 OFFSET_TOL = 1.0e-6
@@ -223,16 +234,18 @@ def check_valve_status(status: Status, dh: float, q: float, cracking_head: float
 def pump_status(status: Status, gain: float, q: float, shutoff: float) -> Status:
     """Running pump: EPANET 2.2 pumpstatus (hydstatus.c:234-235: XHEAD if the head gain
     exceeds s²·Hmax + Htol) and linkstatus re-opening XHEAD pumps for the next check
-    (hydstatus.c:131-136), with design §5.1's reverse-flow test and re-open threshold::
+    (hydstatus.c:131-136), with design §5.1's reverse-flow test and re-open threshold, the
+    latter within SHUTOFF_TIE (1e-9 m, method 1.6.6) so that a tie is decided alike on every
+    processor::
 
         OPEN   -> CLOSED if gain > s²H₀(0) + Htol or Q < −Qtol
-        CLOSED -> OPEN   if gain <= s²H₀(0)
+        CLOSED -> OPEN   if gain <= s²H₀(0) + SHUTOFF_TIE
     """
     if status is Status.OPEN:
         if gain > shutoff + HTOL or q < -QTOL:
             return Status.CLOSED
         return Status.OPEN
-    return Status.OPEN if gain <= shutoff else Status.CLOSED
+    return Status.OPEN if gain <= shutoff + SHUTOFF_TIE else Status.CLOSED
 
 
 def held_pump_status(status: Status, gain: float, q: float, shutoff: float, peak: float) -> Status:
@@ -241,7 +254,7 @@ def held_pump_status(status: Status, gain: float, q: float, shutoff: float, peak
     s²H₀,max (``PumpCurveModel.highest_point``) in place of its shutoff head while it runs::
 
         OPEN   -> CLOSED if gain > s²H₀,max + Htol or Q < −Qtol
-        CLOSED -> OPEN   if gain <= s²H₀(0)
+        CLOSED -> OPEN   if gain <= s²H₀(0) + SHUTOFF_TIE
     """
     return pump_status(status, gain, q, peak if status is Status.OPEN else shutoff)
 
@@ -283,7 +296,7 @@ def flow_pump_status(
                    X2 otherwise ``pump_status`` at s_max (EPANET 2.2 pumpstatus)
         MIN_SPEED: N1 ACTIVE once Q <= Q_set
                    N2 otherwise ``pump_status`` at s_min: CLOSED stays CLOSED, OPEN -> MIN_SPEED
-        CLOSED:    C1 ``pump_status`` at s_max: OPEN once gain <= F(s_max, 0)
+        CLOSED:    C1 ``pump_status`` at s_max: OPEN once gain <= F(s_max, 0) + SHUTOFF_TIE
 
     A0 (an ACTIVE pump whose flow the network cannot take or supply, ``GgaResult.
     starved_links``, goes OPEN: a flow controller that sees no flow runs to maximum speed) is

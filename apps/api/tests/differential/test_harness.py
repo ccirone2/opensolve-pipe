@@ -175,6 +175,9 @@ def test_rule_pump_holds_a_fixed_speed_pump_up_to_its_curve_s_highest_point(spee
     assert ck.rule_pump("running", between, -2 * QTOL, shutoff, peak) == "no_flow"
     assert ck.rule_pump("no_flow", between, 0.0, shutoff, peak) == "no_flow"
     assert ck.rule_pump("no_flow", shutoff, 0.0, shutoff, peak) == "running"
+    # method 1.6.6: closed, it re-opens within the tie band above its shutoff head, not past it
+    assert ck.rule_pump("no_flow", shutoff + ck.SHUTOFF_TIE, 0.0, shutoff, peak) == "running"
+    assert ck.rule_pump("no_flow", shutoff + 2 * ck.SHUTOFF_TIE, 0.0, shutoff, peak) == "no_flow"
     # a speed-controlled pump is never held: at a speed limit its rule is EPANET 2.2's
     on_rising = pump("PU", 0.0, "PR", speed=speed).model_copy(
         update={"control": PumpControl(mode="flow", setpoint=Q_SET, min_speed=0.5 * speed)}

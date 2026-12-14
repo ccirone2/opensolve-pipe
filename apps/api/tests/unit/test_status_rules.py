@@ -12,13 +12,16 @@ import math
 
 import pytest
 
+from opensolve_pipe.services.solver.gga import ZERO_FLOW_HEAD_TOL
 from opensolve_pipe.services.solver.status import (
     HTOL,
     QTOL,
+    SHUTOFF_TIE,
     Status,
     check_valve_status,
     fcv_status,
     flow_pump_status,
+    held_pump_status,
     prv_status,
     psv_status,
     pump_status,
@@ -74,12 +77,40 @@ SHUTOFF = 30.0
         (OPEN, SHUTOFF - D, Q, OPEN),
         (CLOSED, SHUTOFF, 0.0, OPEN),  # re-opened when gain <= shutoff (design §5.1)
         (CLOSED, SHUTOFF - D, 0.0, OPEN),
+        # within the tie band (method 1.6.6): an exact tie decided alike whatever its last bit
+        (CLOSED, math.nextafter(SHUTOFF, math.inf), 0.0, OPEN),
+        (CLOSED, SHUTOFF + 0.5 * SHUTOFF_TIE, 0.0, OPEN),
+        (CLOSED, SHUTOFF + SHUTOFF_TIE, 0.0, OPEN),
+        (CLOSED, SHUTOFF + 2 * SHUTOFF_TIE, 0.0, CLOSED),
         (CLOSED, SHUTOFF + 0.5 * HTOL, 0.0, CLOSED),
         (CLOSED, SHUTOFF + D, 0.0, CLOSED),
     ],
 )
 def test_pump_status(status: Status, gain: float, q: float, expected: Status) -> None:
     assert pump_status(status, gain, q, SHUTOFF) is expected
+
+
+def test_the_shutoff_tie_is_the_zero_flow_heads_rounding_slack() -> None:
+    """The band a closed pump re-opens in above its shutoff head (method 1.6.6) is the slack the
+    zero-flow head tests give the heads' rounding (gga.ZERO_FLOW_HEAD_TOL, 1e-9 m): at least
+    eight units in the last place of any head below 10⁶ m, and 10⁻⁵ of Htol (1e-4 m)."""
+    assert SHUTOFF_TIE == ZERO_FLOW_HEAD_TOL == 1.0e-9
+    assert 8 * math.ulp(1.0e6) < SHUTOFF_TIE
+    assert pytest.approx(1.0e-5 * HTOL, rel=1e-12) == SHUTOFF_TIE
+
+
+@pytest.mark.parametrize(
+    ("gain", "expected"),
+    [
+        (SHUTOFF, OPEN),
+        (math.nextafter(SHUTOFF, math.inf), OPEN),
+        (SHUTOFF + SHUTOFF_TIE, OPEN),
+        (SHUTOFF + 2 * SHUTOFF_TIE, CLOSED),
+    ],
+)
+def test_a_held_pump_re_opens_within_the_tie_band_too(gain: float, expected: Status) -> None:
+    """Closed, a held pump follows the same re-open test (``held_pump_status``; CLAUDE.md D9)."""
+    assert held_pump_status(CLOSED, gain, 0.0, SHUTOFF, SHUTOFF + 1.0) is expected
 
 
 # --- PRV: prvstatus (hydstatus.c:242-299) ---------------------------------------------------
@@ -210,7 +241,10 @@ def flow_rule(status: Status, gain: float, q: float) -> Status:
         (MIN, math.nextafter(S_MIN + HTOL, UP), 2 * QS, CLOSED),  # N2: above it (rising curve)
         # CLOSED: C1, pumpstatus at s_max
         (CLOSED, S_MAX, 0.0, OPEN),  # re-opens at maximum speed once gain <= S_max
-        (CLOSED, math.nextafter(S_MAX, UP), 0.0, CLOSED),
+        # within the tie band (method 1.6.6), and past it
+        (CLOSED, math.nextafter(S_MAX, UP), 0.0, OPEN),
+        (CLOSED, S_MAX + SHUTOFF_TIE, 0.0, OPEN),
+        (CLOSED, math.nextafter(S_MAX + SHUTOFF_TIE, UP), 0.0, CLOSED),
     ],
 )
 def test_flow_pump_status(status: Status, gain: float, q: float, expected: Status) -> None:

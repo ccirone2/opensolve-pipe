@@ -65,6 +65,9 @@ HEAD_FLOOR = 0.01
 FLOW_FLOOR = 1.0e-9
 HTOL = 1.0e-4
 QTOL = 1.0e-8
+SHUTOFF_TIE = 1.0e-9
+"""m. The band above its shutoff head within which a closed pump re-opens, so that a head equal
+to it is decided alike whatever its last bit (status.py's documented rule as of method 1.6.6)."""
 STRICT_FLOW_FLOOR = 1.0e-7
 """Strict flow comparison (``compare(strict=True)``): 0.5 % or 1e-7 m³/s (plus EPANET's
 closed-link leak), without the D6 head-equivalent floor (0.01 m / dh/dQ), which accepts almost
@@ -334,7 +337,7 @@ def rule_pump(status: str, gain: float, q: float, shutoff: float, peak: float | 
     gain = EGL_d − EGL_s::
 
         running -> no_flow if gain > s²H₀(0) + Htol or Q < −Qtol
-        no_flow -> running if gain <= s²H₀(0)
+        no_flow -> running if gain <= s²H₀(0) + SHUTOFF_TIE
 
     ``peak``: s²H₀,max (``curve_peak``) for a fixed-speed pump on a curve that rises above its
     shutoff head, which CLAUDE.md D9 (as of 1.6.5, a deliberate departure from EPANET 2.2, which
@@ -348,7 +351,7 @@ def rule_pump(status: str, gain: float, q: float, shutoff: float, peak: float | 
     if status == "running":
         top = shutoff if peak is None else peak
         return "no_flow" if (gain > top + HTOL or q < -QTOL) else "running"
-    return "running" if gain <= shutoff else "no_flow"
+    return "running" if gain <= shutoff + SHUTOFF_TIE else "no_flow"
 
 
 def curve_peak(curve: PumpCurve, speed: float) -> float | None:

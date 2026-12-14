@@ -46,13 +46,18 @@ from opensolve_pipe.services.solver import solve_project
 from opensolve_pipe.services.solver import status as solver_status
 from opensolve_pipe.services.solver.builder import build_network
 from tests.reference import network_check as nc
+from tests.reference.case_format import custom_fluid, make_project, pump_curve, reservoir
+from tests.reference.case_format import pump as pump_component
 from tests.reference.derivations_messages_a2 import (
     DROOPING,
+    FLUID_NAME,
     H_R1,
+    MU,
     NU,
+    RHO,
     PumpLine,
 )
-from tests.reference.line import ROUGHNESS
+from tests.reference.line import ROUGHNESS, Line
 
 D = 0.1
 """m: the bore of both pipes of the line (``PumpLine``)."""
@@ -337,6 +342,79 @@ def test_a_forward_solve_that_does_not_converge_leaves_the_1_6_5_answer(
     outer = first.outer_iterations + plain.outer_iterations
     assert (fallback.inner_iterations, fallback.outer_iterations) == (inner, outer)
     assert fallback.message == f"converged: {inner} Newton iterations in {outer} outer iteration(s)"
+
+
+def test_the_rerun_keeps_the_callers_forced_flows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fallback's rerun (``status.run_outer_loop``, method 1.6.6) solves the same problem as
+    the run before it: a system-curve point's forced flow stays forced. Two separate lines: PA, the
+    two-maxima line of the test above (speed 0.8, L1 50 m, L2 100 m, its static head the shutoff
+    head), its forward start made a reverse flow so that the fallback runs, and PB on the drooping
+    curve to a 25 m rise, its flow forced at 0.01 m³/s as for a point of its system curve. The
+    answer equals 1.6.5's loop's own with the same forced flow, PB at 0.01 m³/s; a rerun without
+    the caller's arguments would report PB's own running point there."""
+    s = 0.8
+    lines = (
+        ("1", "PA", "CA", H_R1 + s * s * 30.0, 50.0, 100.0),
+        ("2", "PB", "CB", H_R1 + 25.0, 10.0, 20.0),
+    )
+    components: list[Any] = []
+    connections: list[Any] = []
+    for n, pid, cid, h_out, l_in, l_out in lines:
+        components += [
+            reservoir(f"RS{n}", 0.0, H_R1),
+            pump_component(pid, 0.0, cid, speed=s if pid == "PA" else 1.0),
+            reservoir(f"RD{n}", 0.0, h_out),
+        ]
+        connections += [
+            Line(D, l_in).connect(f"LS{n}", f"RS{n}:port_1", f"{pid}:suction"),
+            Line(D, l_out).connect(f"LD{n}", f"{pid}:discharge", f"RD{n}:port_1"),
+        ]
+    project = make_project(
+        "two-lines",
+        "Two pump lines, one at its shutoff head (method 1.6.6's fallback)",
+        custom_fluid(FLUID_NAME, RHO, MU),
+        components,
+        connections,
+        pump_library=[pump_curve("CA", SHAPES["two_maxima"]), pump_curve("CB", DROOPING)],
+    )
+    fluid = fluid_properties(project.fluid)
+    options = project.settings.solver_options
+    forced = {"PB": 0.01}
+    real = solver_status._outer_loop
+    runs: list[bool] = []
+
+    def watched(built: Any, **kwargs: Any) -> solver_status.OuterLoopResult:
+        assert kwargs["forced_flows"] == forced  # both runs solve the caller's problem
+        outcome = real(built, **kwargs)
+        runs.append(kwargs["forwarded"] is not None and bool(kwargs["forwarded"]))
+        return outcome
+
+    monkeypatch.setattr(solver_status, "_outer_loop", watched)
+    monkeypatch.setattr(solver_status, "_forward_flow", lambda built, pump_id: -0.05)
+    fallback = solver_status.run_outer_loop(
+        build_network(project, fluid),
+        tolerance=options.tolerance,
+        max_iterations=options.max_iterations,
+        forced_flows=forced,
+    )
+    assert runs == [True, False]  # the forward step was taken, did not converge, and the rerun ran
+    assert fallback.converged, fallback.message
+    plain = real(
+        build_network(project, fluid),
+        tolerance=options.tolerance,
+        max_iterations=options.max_iterations,
+        forced_flows=forced,
+        warm=None,
+        open_valves=False,
+        held_open=(),
+        forced_links=None,
+        forwarded=None,
+    )
+    assert np.array_equal(fallback.gga.flows, plain.gga.flows)
+    assert np.array_equal(fallback.gga.heads, plain.gga.heads)
+    pb = fallback.controls["PB"].link
+    assert float(fallback.gga.flows[pb]) == pytest.approx(0.01, rel=1e-12)
+    assert abs(float(fallback.gga.flows[fallback.controls["PA"].link])) <= solver_status.QTOL
 
 
 @pytest.mark.parametrize("shape", sorted(SHAPES))

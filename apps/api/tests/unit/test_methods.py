@@ -544,12 +544,12 @@ def test_method_1_6_5_says_what_loose_ends_c_changes() -> None:
 def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward() -> None:
     """GOALS §4.3 (the owner's answer of 2026-12-14, after CI's runners split on a held pump): a
     retried pump on a curve that rises at zero flow that its retry leaves open at zero flow is
-    solved once more from its curve's highest point's flow, so a static head equal to its shutoff
-    head gives its running point whatever the processor's math library, and where that solve does
-    not converge the loop is run again as on 1.6.5. That changes a solved value where 1.6.5
-    reported such a pump at zero flow, so it is method 1.6.6, after 1.6.5, with one entry saying
-    what changes and what it did before, and one saying what is unchanged. The 1.6.5 entry keeps
-    its words."""
+    solved once more from its curve's highest point's flow, so CI's line, its static head equal to
+    the shutoff head, gives its running point with either math kernels; where that solve does not
+    converge the loop is run again as on 1.6.5, and the splits that remain are said. That changes a
+    solved value where 1.6.5 reported such a pump at zero flow, so it is method 1.6.6, after 1.6.5,
+    with one entry saying what changes, what it did before and its limits, and one saying what is
+    unchanged. The 1.6.5 entry keeps its words."""
     assert METHOD_VERSION == "1.6.6"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.5", "1.6.6"]
     entry = METHOD_CHANGELOG[-1]
@@ -561,5 +561,8 @@ def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward(
     assert "on 1.6.5 the same project reported the pump running at 0.0 m³/s on one" in start
     assert "now runs at 0.01235 m³/s with either" in start
     assert "it is run again as on 1.6.5 and that answer stands" in start
+    assert "counting the Newton iterations of both solves" in start
+    assert "can reach a farther one than a solve from zero flow does (a known limit)" in start
+    assert "1.6.5's answer can still differ between processors" in start
     assert unchanged.startswith("Every other result is unchanged: where no such pump is left at")
     assert "no solve that converged on 1.6.5 fails to converge" in unchanged

@@ -502,12 +502,16 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "another. A pump on the curve 30, 31, 29, 31 and 20 m at 0 to 0.04 m³/s against a "
             "static head of exactly 30 m now runs at 0.01235 m³/s with either. Where the solve "
             "from that start does not converge, it is run again as on 1.6.5 and that answer "
-            "stands; every result satisfies the same laws and rules.",
+            "stands, its message counting the Newton iterations of both solves. Where the curve "
+            "meets the system at more than one running point, the solve from that start can reach "
+            "a farther one than a solve from zero flow does (a known limit), and where it does not "
+            "converge, 1.6.5's answer can still differ between processors. Every result satisfies "
+            "the same laws and rules.",
             "Every other result is unchanged: where no such pump is left at zero flow, every flow, "
             "head, pressure, status, flag, message, trace and methods text of a solve, every point "
             "of every system curve and every value of every pump group's curves are as before "
-            "(corpus comparison), and no solve that converged on 1.6.5 fails to converge (sweeps "
-            "of 3,771 networks with such pumps, with both kernels).",
+            "(corpus comparison), and no solve that converged on 1.6.5 fails to converge (3,747 "
+            "networks with such pumps, solved with both kernels).",
         ],
     },
 ]

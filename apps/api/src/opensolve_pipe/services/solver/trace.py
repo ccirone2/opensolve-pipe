@@ -104,6 +104,7 @@ from .friction import (
     FlowRegime,
     range_warning,
 )
+from .gga import CONTINUITY_ATOL, ZERO_FLOW_RTOL
 from .labels import fitting_label, fitting_position, pipe_label, pipe_name
 from .library import USER_SOURCE, load_pipe_materials
 from .methods import (
@@ -182,7 +183,10 @@ from .status import (
     Status,
     active_state,
     closed_tie_band,
+    cracking_head_overflow_words,
+    cracking_head_overflows,
     open_loss,
+    setpoint_head_words,
 )
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import CRANE_DEFAULTS, IDEAL_CONTROL_VALVE
@@ -302,6 +306,10 @@ class TraceInputs:
     boundaries: dict[str, BoundaryResult] = field(default_factory=dict)
     flags: list[Flag] = field(default_factory=list)
     dead_links: frozenset[int] = frozenset()
+    orifices_from_head: dict[str, float] = field(default_factory=dict)
+    """Plate id -> the energy stop test's tolerance on its link, for each plate at a reported
+    flow of 0 whose reading and vena contracta drop come from its solved head loss
+    (``results._Mapper.orifice_result``; proposals/solver-limits.md §5 OP-1/OP-2)."""
 
     @property
     def converged(self) -> bool:
@@ -1747,8 +1755,24 @@ def _num(x: float) -> str:
 
 
 def _ineq(lhs: str, a: float, op: str, rhs: str, b: float, unit: str = M) -> str:
-    """A stated inequality with the values it holds for: 'lhs = a unit op rhs = b unit'."""
-    return f"{lhs} = {_num(a)} {unit} {op} {rhs} = {_num(b)} {unit}"
+    """A stated inequality with the values it holds for: 'lhs = a unit op rhs = b unit'. A side
+    that is not a finite number, an active PRV's or PSV's setpoint head at the schema's bounds
+    (proposal solver-limits.md §5 SB-4), is said in words (``_side``): no text prints 'inf'."""
+    return f"{_side(lhs, a, unit)} {op} {_side(rhs, b, unit)}"
+
+
+def _side(name: str, x: float, unit: str) -> str:
+    """'name = x unit', or, where x is not a finite number, 'name, which is above the largest
+    floating-point number (1.79769e+308 m)' (below the most negative one for −inf; 'which is
+    not a number' otherwise)."""
+    if math.isfinite(x):
+        return f"{name} = {_num(x)} {unit}"
+    if math.isnan(x):
+        return f"{name}, which is not a number"
+    largest = float(np.finfo(np.float64).max)
+    if x > 0.0:
+        return f"{name}, which is above the largest floating-point number ({largest:.6g} {unit})"
+    return f"{name}, which is below the most negative floating-point number ({-largest:.6g} {unit})"
 
 
 def _forward(q: float) -> str:
@@ -1977,6 +2001,14 @@ def _valve_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
                 f"The cracking pressure is not used: the valve is {valve.status.replace('_', ' ')} "
                 "by the user, with no check action."
             )
+        elif cracking_head_overflows(data):
+            # proposals/solver-limits.md §5 SB-3: its value row is left out (not finite).
+            t.note(
+                "The cracking head h_c = Δp_c/(ρ g), "
+                f"{cracking_head_overflow_words(data, ctx.fluid.density)}, so it has no value "
+                "here: no head across the valve can exceed it, so the valve starts closed and "
+                "stays closed (EPANET 2.2 cvstatus opens it only above h_c + Htol)."
+            )
     if isinstance(valve, ControlValve):
         if valve.valve_type == "fcv":
             t.input("Setpoint Q_set (flow)", valve.setpoint, M3S, "user")
@@ -2069,6 +2101,13 @@ def _valve_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
                 node = ctx.nodes.get(held)
                 h_set = active_state(ctx.built, data).head(ctx.flows)
                 t.value("Setpoint head H_set", h_set, M)
+                if not math.isfinite(h_set):
+                    # Its value row is left out (proposal solver-limits.md §5 SB-4).
+                    t.note(
+                        "The setpoint head H_set = z + p_set/(ρ g) + v²/(2g) is not a finite "
+                        "number, so it has no value here: "
+                        f"{setpoint_head_words(ctx.built, valve)}."
+                    )
                 if node is not None:
                     t.value("Velocity at the held port", node.velocity, MS)
                     t.value(
@@ -2107,6 +2146,21 @@ def _valve_state_notes(
             )
         elif valve.status == "locked_closed":
             t.note("Locked closed by the user: no flow.")
+        elif cracking_head_overflows(data):
+            # proposals/solver-limits.md §5 SB-3: closed from its start, whatever the heads.
+            if result is None:
+                t.note(
+                    "Closed (EPANET 2.2 cvstatus): its cracking head is above the largest "
+                    "floating-point number, so no head across it can exceed it; it started "
+                    "closed and stays closed."
+                )
+            else:
+                t.note(
+                    "Closed: its cracking head is above the largest floating-point number, so "
+                    f"the head across it, EGL_in − EGL_out = {_num(result.head_loss)} m, cannot "
+                    "exceed h_c + Htol; it started closed and no head opens it (EPANET 2.2 "
+                    "cvstatus)."
+                )
         elif result is None:
             t.note(
                 f"{(state or 'closed').capitalize()} (EPANET 2.2 cvstatus): it opens once the "
@@ -2547,6 +2601,14 @@ def _orifice_trace(ctx: TraceInputs, data: OrificeData) -> ElementTrace:
         "p_vc = p_up + ρ g (z_up − z_down) − (1 − β⁴)/(C_L² β⁴) · ρ v²/2: the static pressure at "
         "the vena contracta (up: the port the flow enters; down: the port it leaves by)"
     )
+    from_head = comp.id in ctx.orifices_from_head
+    if from_head:
+        reading = "Δp = ρ g h (1 − β⁴)/((C_M β²)((C_M β²) K)) and " if taps is not None else ""
+        t.equation(
+            "At a reported flow of 0 with a head loss beyond the energy stop test's tolerance: "
+            f"{reading}Δp_vc = ρ g |h| (1 − β⁴)/((C_L β²)((C_L β²) K)), eq. (1) and the vena "
+            "contracta drop with v|v| = 2 g h/K from h = K v|v|/(2g) at the same flow"
+        )
     t.equation(
         "p_in = ρ g (EGL_in − z_in − v_in²/(2g)), p_out = ρ g (EGL_out − z_out − v_out²/(2g)): "
         "static gauge pressures at the ports, v in the pipe connected there"
@@ -2664,7 +2726,12 @@ def _orifice_trace(ctx: TraceInputs, data: OrificeData) -> ElementTrace:
         t.value(
             "Differential pressure Δp at the taps (the reading)", result.differential_pressure, PA_D
         )
-        t.value("Vena contracta drop (1 − β⁴)/(C_L² β⁴) ρ v²/2", st.vena_drop, PA_D)
+        vena_drop = (
+            law.pressure_from_head(abs(result.head_loss), st.loss_c, st.k)
+            if from_head
+            else st.vena_drop
+        )
+        t.value("Vena contracta drop (1 − β⁴)/(C_L² β⁴) ρ v²/2", vena_drop, PA_D)
         if result.vena_contracta_pressure is not None:
             t.value("Vena contracta static pressure p_vc", result.vena_contracta_pressure, PA_G)
             t.value(
@@ -2718,7 +2785,38 @@ def _orifice_trace(ctx: TraceInputs, data: OrificeData) -> ElementTrace:
     if result is not None:
         st = law.state(result.flow)
         q = result.flow
-        if q == 0.0 and law.uses_rhg:
+        if from_head:
+            h = result.head_loss
+            held = " (held at their Re_lo where eq. (4) gives them)" if law.uses_rhg else ""
+            tapped = taps is not None
+            values = "C_L, C_M and K are" if tapped else "C_L and K are"
+            what = (
+                "the reading (eq. (1)) and the vena contracta drop come"
+                if tapped
+                else "the vena contracta drop comes"
+            )
+            t.note(
+                f"Reported flow 0 with a head loss across the plate: the solved h = {_num(h)} m "
+                "lies beyond the energy stop test's tolerance "
+                f"({_num(ctx.orifices_from_head[comp.id])} m) of the law's h at a flow of 0, so "
+                "the flow solved is a round-off flow, reported as 0 (|Q| ≤ "
+                f"{ZERO_FLOW_RTOL:g} × the largest flow + {CONTINUITY_ATOL:g} m³/s), at which the "
+                f"plate takes that head. {values} their values at a flow of 0{held}, and {what} "
+                "from h, with v|v| = 2 g h/K from h = K v|v|/(2g) at one flow. That is exact for "
+                "the law's own h; where h is near the resolution of the heads it would only "
+                "reproduce their round-off, so within the stop test's tolerance they are taken "
+                "at the reported flow, 0. No vena contracta pressure is reported at a reported "
+                "flow of 0."
+            )
+            if h < 0.0:
+                signed = ", and the reading is signed as the head loss" if tapped else ""
+                t.note(
+                    f"Reverse head at a reported flow of 0: h = {_num(h)} m < 0, so the round-off "
+                    "flow runs from outlet to inlet. ISO 5167-2's coefficient is for flow onto "
+                    "the plate's upstream face: the loss is taken as for forward flow at the same "
+                    f"flow rate on the inlet pipe's D{signed}; it is flagged."
+                )
+        elif q == 0.0 and law.uses_rhg:
             t.note(
                 f"No flow: C_L is the held value at Re_lo = {_num(law.re_lo)}, and h = 0 (no jet: "
                 "no vena contracta pressure)."

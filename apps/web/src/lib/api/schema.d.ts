@@ -1220,7 +1220,7 @@ export interface components {
             connectionId: string | null;
             /**
              * Details
-             * @description Values behind the message, SI. segmentIndex and fittingIndex are 0-based indexes into the connection's piping.pipes and piping.fittings; messages number pipes and fittings from 1, as the web app does
+             * @description Values behind the message, SI. segmentIndex and fittingIndex are 0-based indexes into the connection's piping.pipes and piping.fittings; messages number pipes and fittings from 1, as the web app does. NOT_CONVERGED, where a Newton step's matrix was singular: singularStepAt, the links whose weight 1/(dh/dQ) was lost in rounding where they alone join a part of the network to every fixed head, with singularStepFlow, singularStepSlope and singularStepCoefficient, the first one's; where no such link was found (since 1.6.7), singularStepWeakestAt, the link whose weight is the smallest share of a sum in the matrix, with singularStepWeakestShare, that share in units in the last place of the sum of the other weights at its end, and singularStepLargestFlowAt, the link of the iterate's largest flow, with singularStepLargestFlow, that flow's magnitude, m³/s. A value that is not a finite number is left out
              */
             details: {
                 [key: string]: number | string;
@@ -2152,7 +2152,7 @@ export interface components {
             coefficientSource: "iso_5167_2" | "entered";
             /**
              * Differentialpressure
-             * @description The meter's reading between the plate's taps, Pa (a difference), signed as the flow: ISO 5167-2 eq. (1) solved for Δp with ε = 1, at meterDischargeCoefficient. It does not act on the network; null for a plate without taps
+             * @description The meter's reading between the plate's taps, Pa (a difference), signed as the flow: ISO 5167-2 eq. (1) solved for Δp with ε = 1, at meterDischargeCoefficient. At a reported flow of 0 with a head loss beyond the solver's energy stop test's tolerance (a round-off flow at which the plate takes that head), it comes from the head loss, eq. (1) with h = K v|v|/(2g) at one flow, signed as it; 0 on a dead-end link. It does not act on the network; null for a plate without taps
              */
             differentialPressure: number | null;
             /**

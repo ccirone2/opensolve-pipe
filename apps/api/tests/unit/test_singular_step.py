@@ -9,7 +9,19 @@ floating point and SuperLU finds the matrix singular, though the steady state is
 step is unchanged (the case still does not converge; proposal §7); the message and the
 NOT_CONVERGED flag now name each such link, its slope, its flow and its loss coefficient, and say
 which iterate they quote (``singularStepAt``, ``singularStepFlow``, ``singularStepSlope``,
-``singularStepCoefficient``). Where no lost weight is found the plain message stays.
+``singularStepCoefficient``). Where no lost weight is found the plain message stays (and gains the
+facts of method 1.6.7, ``test_singular_share``).
+
+Since method 1.6.7 (proposal solver-limits.md §5 SB-1) a solve that ends on such a step is run
+again taking bridge steps (``test_bridge_steps``), and the networks below that a single bridge cuts
+off converge. Their naming is unchanged: each assertion is kept on the solve's first run, 1.6.6's
+solve, reported as a solve is (``first_run``), whose message the build reports wherever the re-run
+ends on an inner solve that failed too (the 2-edge cut, which no bridge step reaches; and
+``plugged_branch`` at c = 1e240, ``test_bridge_steps``); each test gains the converged answer of
+its network (``converged_valve``). A check valve facing the wrong way beyond the valve, the
+proposal's way to keep them on a network that fails end to end, does not: the re-run then ends on
+the network's own reason, no reservoir reaching the assigned flow, and that message stands (§5,
+the design review's change 1; measured).
 
 The first step's threshold is a closed form. R1 (10 m) -> 10 m of 0.1 m pipe -> gate valve V1 ->
 10 m of pipe -> AF1, in 998 kg/m³ and 1 mPa·s: at the start flow Q0 = 1 ft/s × πD²/4 (EPANET
@@ -33,11 +45,19 @@ from fluids.constants import foot, g
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.results import Flag, SolvedState
 from opensolve_pipe.services.fluids import fluid_properties
-from opensolve_pipe.services.solver import solve_project
+from opensolve_pipe.services.solver import atmospheric_pressure, solve_project
 from opensolve_pipe.services.solver.builder import build_network
-from opensolve_pipe.services.solver.gga import solve_gga
+from opensolve_pipe.services.solver.gga import (
+    CONTINUITY_ATOL,
+    CONTINUITY_RTOL,
+    ENERGY_ROUNDOFF,
+    ENERGY_TOL,
+    BridgeSteps,
+    solve_gga,
+)
 from opensolve_pipe.services.solver.network import NORMAL
-from opensolve_pipe.services.solver.status import initial_controls, link_states
+from opensolve_pipe.services.solver.results import build_solved_state
+from opensolve_pipe.services.solver.status import initial_controls, link_states, run_outer_loop
 
 from .helpers import (
     assigned_flow,
@@ -221,6 +241,36 @@ def not_converged(state: SolvedState) -> Flag:
     return flag
 
 
+def first_run(project: Project) -> SolvedState:
+    """The solve's first run, reported as the solve reports its result: ``run_outer_loop`` with
+    bridge steps neither taken nor run again (``gga.BridgeSteps(take=False)``, as a run nested in
+    another solve runs; proposal solver-limits.md §5 SB-1). It is 1.6.6's solve of the network,
+    ending where 1.6.6's ended (module docstring)."""
+    built = build_network(project, fluid_properties(project.fluid))
+    options = project.settings.solver_options
+    outer = run_outer_loop(
+        built,
+        tolerance=options.tolerance,
+        max_iterations=options.max_iterations,
+        bridges=BridgeSteps(take=False),
+    )
+    p_atm, p_atm_source = atmospheric_pressure(project)
+    return build_solved_state(built, outer, p_atm, p_atm_source)
+
+
+def converged_valve(state: SolvedState, cid: str, c: float, q: float) -> None:
+    """The converged answer at a nearly closed valve (method 1.6.7, SB-1): its flow q within the
+    continuity stop test summed over eight nodes (CONTINUITY_RTOL × q + CONTINUITY_ATOL each), and
+    its head loss its own law c Q|Q| at that flow within the energy stop test at that head
+    (ENERGY_TOL + 4ε × the loss, the round-off term doubled for this closed form's evaluation;
+    ``gga.energy_tolerances``, TSD §5.2), c from fluids' Cv_to_K (D9)."""
+    assert state.converged, state.convergence.message
+    result = state.valve_results[cid]
+    assert result.flow == pytest.approx(q, abs=8 * (CONTINUITY_RTOL * abs(q) + CONTINUITY_ATOL))
+    loss = c * result.flow * abs(result.flow)
+    assert result.head_loss == pytest.approx(loss, abs=ENERGY_TOL + 2 * ENERGY_ROUNDOFF * abs(loss))
+
+
 def named_terms(message: str) -> list[tuple[str, float, float, float | None]]:
     """Each link the message names: (id, slope, flow, coefficient or None)."""
     pattern = (
@@ -313,9 +363,10 @@ def test_the_message_says_which_iterate_of_which_solve() -> None:
 
 def test_the_flag_names_the_lost_weight_with_its_values() -> None:
     """The whole solve at Cv 1e-6 (c ≈ 1.77e20, far past c*): the NOT_CONVERGED details carry V1,
-    its flow, slope and coefficient as numbers (HEAD: none of them)."""
+    its flow, slope and coefficient as numbers (HEAD: none of them). Since 1.6.7 the solve
+    converges, V1 carrying AF1's flow at its own law's loss; the first run names them."""
     project = bridge(1.0e-6)
-    state = solve_project(project)
+    state = first_run(project)
     flag = not_converged(state)
     c = c_of(1.0e-6)
     assert c > C_STAR
@@ -327,6 +378,7 @@ def test_the_flag_names_the_lost_weight_with_its_values() -> None:
     assert flag.details["singularStepSlope"] == pytest.approx(2.0 * c * Q0, rel=1e-12)
     assert flag.details["singularStepCoefficient"] == pytest.approx(c, rel=1e-12)
     assert flag.message == f"the solve did not converge: {state.convergence.message}"
+    converged_valve(solve_project(project), "V1", c, 0.01)
 
 
 def test_a_weight_lost_beside_a_floating_sections_held_level_is_named_in_true_words() -> None:
@@ -337,7 +389,7 @@ def test_a_weight_lost_beside_a_floating_sections_held_level_is_named_in_true_wo
     to it, and its weight is lost at V9:outlet at the starting flows (``floating_section``). The
     message names V9 in words true of that held level (d101793: "which reaches a reservoir or
     reference node only through it", where none is reached), and the plain bridge beyond R1
-    names V1 in the same words."""
+    names V1 in the same words. Since 1.6.7 both converge; their first runs name them."""
     cv = cv_of(100.0 * C_STAR)
     assert c_of(cv) > C_STAR
     project = floating_section(cv)
@@ -347,7 +399,7 @@ def test_a_weight_lost_beside_a_floating_sections_held_level_is_named_in_true_wo
     [section] = inner.floating_sections
     assert section[0] == built.network.node_index["V1:outlet"]
     assert [item.element_id for item in inner.lost_weights] == ["V9"]
-    state = solve_project(project)
+    state = first_run(project)
     flag = not_converged(state)
     message = state.convergence.message
     assert flag.details["singularStepAt"] == "V9"
@@ -357,10 +409,12 @@ def test_a_weight_lost_beside_a_floating_sections_held_level_is_named_in_true_wo
     ), message
     assert message.endswith(ONE), message
     assert "reaches a reservoir or reference node" not in message
-    plain = solve_project(bridge(1.0e-6))
+    plain = first_run(bridge(1.0e-6))
     assert not_converged(plain).details["singularStepAt"] == "V1"
     assert [t[0] for t in named_terms(plain.convergence.message)] == ["V1"]
     assert plain.convergence.message.endswith(ONE), plain.convergence.message
+    converged_valve(solve_project(project), "V9", c_of(cv), 0.01)
+    converged_valve(solve_project(bridge(1.0e-6)), "V1", c_of(1.0e-6), 0.01)
 
 
 # --------------------------------------------------------------------------- not the cause
@@ -370,7 +424,8 @@ def test_a_lost_weight_whose_ends_stay_grounded_is_not_named() -> None:
     """VH, between the reservoirs in series with pipes, is lost too, but each of its ends stays
     grounded through a pipe of its own: only the bridge V1 cuts a part off. The largest energy
     error still lies on VH (the residual is truly largest there; CLAUDE.md D7: the largest
-    residual can lie elsewhere), so the flag's two names differ (HEAD: VH alone)."""
+    residual can lie elsewhere), so the flag's two names differ (HEAD: VH alone). Since 1.6.7 the
+    solve converges, V1 carrying AF1's flow; the first run names them."""
     data = project_dict(
         [
             reservoir("R1", level=10.0, ports=("port_1", "port_2", "port_3")),
@@ -388,12 +443,14 @@ def test_a_lost_weight_whose_ends_stay_grounded_is_not_named() -> None:
         ],
         fluid=custom_fluid(RHO, MU),
     )
-    state = solve_project(Project.model_validate(data))
+    project = Project.model_validate(data)
+    state = first_run(project)
     flag = not_converged(state)
     assert flag.details["singularStepAt"] == "V1"
     assert [t[0] for t in named_terms(state.convergence.message)] == ["V1"]
     assert "'VH'" not in state.convergence.message
     assert flag.details["maxEnergyResidualAt"] == "VH"
+    converged_valve(solve_project(project), "V1", c_of(1.0e-7), 0.01)
 
 
 def test_two_lost_weights_that_together_cut_a_part_off_are_named_in_link_order() -> None:
@@ -432,19 +489,24 @@ def test_two_lost_valves_in_series_are_both_named() -> None:
     between them, {V1:outlet, V2:inlet}, reaches R1 only through V1, and the part beyond V2,
     {V2:outlet, AF1}, only through V2 and then V1: both are named, in link order, in the plural
     (HEAD: V1 alone, though the part beyond V2 reaches the fixed head only through V2). With V1
-    at Cv 1.0, whose weight is kept, V2 alone is named (as on HEAD)."""
-    state = solve_project(series(1.0e-6, 1.0e-6))
+    at Cv 1.0, whose weight is kept, V2 alone is named (as on HEAD). Since 1.6.7 both converge,
+    the valves carrying AF1's flow; their first runs name them."""
+    state = first_run(series(1.0e-6, 1.0e-6))
     flag = not_converged(state)
     assert flag.details["singularStepAt"] == "V1, V2"
     message = state.convergence.message
     assert [t[0] for t in named_terms(message)] == ["V1", "V2"]
     assert "the weights 1/(dh/dQ) of 'V1'" in message
     assert message.endswith(MANY), message
-    state = solve_project(series(1.0, 1.0e-6))
+    state = first_run(series(1.0, 1.0e-6))
     flag = not_converged(state)
     assert flag.details["singularStepAt"] == "V2"
     assert [t[0] for t in named_terms(state.convergence.message)] == ["V2"]
     assert state.convergence.message.endswith(ONE), state.convergence.message
+    both = solve_project(series(1.0e-6, 1.0e-6))
+    converged_valve(both, "V1", c_of(1.0e-6), 0.01)
+    converged_valve(both, "V2", c_of(1.0e-6), 0.01)
+    converged_valve(solve_project(series(1.0, 1.0e-6)), "V2", c_of(1.0e-6), 0.01)
 
 
 def test_a_valve_before_a_plug_lost_at_both_its_ends_is_named_from_the_plugged_end() -> None:
@@ -455,12 +517,13 @@ def test_a_valve_before_a_plug_lost_at_both_its_ends_is_named_from_the_plugged_e
     plugged part {V2:outlet, PL}, a dead end beyond the tee's part, only through V2 and then V1.
     V2 leads from the tee's part only to that dead end, but from its plugged end it is the
     dead end's one way to R1: both are named, in link order, with the slope 2cQ0, the flow Q0
-    and the coefficient c (HEAD: V1 alone)."""
+    and the coefficient c (HEAD: V1 alone). Since 1.6.7 the solve converges, V1 carrying AF1's
+    flow and V2 none; the first run names them."""
     c = c_of(1.0e-6)
     assert c > C_STAR
     w_valve, w_pipe = 1.0 / (2.0 * c * Q0), pipe_weight(Q0)
     assert w_pipe + w_valve == w_pipe
-    state = solve_project(plugged_branch(1.0e-6))
+    state = first_run(plugged_branch(1.0e-6))
     flag = not_converged(state)
     assert flag.details["singularStepAt"] == "V1, V2"
     message = state.convergence.message
@@ -474,13 +537,18 @@ def test_a_valve_before_a_plug_lost_at_both_its_ends_is_named_from_the_plugged_e
         assert flow == pytest.approx(Q0, rel=5e-3)
         assert coefficient == pytest.approx(c, rel=1e-5)
     assert message.endswith(MANY), message
+    solved = solve_project(plugged_branch(1.0e-6))
+    converged_valve(solved, "V1", c, 0.01)
+    converged_valve(solved, "V2", c, 0.0)
 
 
 def test_a_steep_pipe_is_named_with_its_laminar_slope_and_no_coefficient() -> None:
     """1e6 m of 1 mm pipe from R1 into an ideal tee whose other legs are 1 mm of 1 m pipe, to
     AF1 (1e-6 m³/s) and a plug: the steep pipe's weight is lost beside the wide ones. Laminar at
     its flows (Re ≈ 1.3e3 at 1e-6 m³/s), its slope is Hagen-Poiseuille's, 128 μ L/(π ρ g D⁴),
-    whatever the flow; a pipe's friction has no single coefficient, so none is quoted."""
+    whatever the flow; a pipe's friction has no single coefficient, so none is quoted. Since
+    1.6.7 the solve converges, L1 carrying AF1's flow at that slope's loss; the first run names
+    it."""
     data = project_dict(
         [reservoir("R1", level=10.0), tee("T1"), assigned_flow("AF1", 1.0e-6), plug("PL")],
         [
@@ -490,7 +558,8 @@ def test_a_steep_pipe_is_named_with_its_laminar_slope_and_no_coefficient() -> No
         ],
         fluid=custom_fluid(RHO, MU),
     )
-    state = solve_project(Project.model_validate(data))
+    project = Project.model_validate(data)
+    state = first_run(project)
     flag = not_converged(state)
     assert flag.details["singularStepAt"] == "L1"
     laminar = 128.0 * MU * 1.0e6 / (math.pi * RHO * g * 1.0e-3**4)
@@ -499,6 +568,13 @@ def test_a_steep_pipe_is_named_with_its_laminar_slope_and_no_coefficient() -> No
     [(cid, slope, _, coefficient)] = named_terms(state.convergence.message)
     assert (cid, coefficient) == ("L1", None)
     assert slope == pytest.approx(laminar, rel=5e-3)
+    solved = solve_project(project)
+    assert solved.converged, solved.convergence.message
+    q = solved.link_results["L1"].flow
+    assert q == pytest.approx(1.0e-6, abs=8 * (CONTINUITY_RTOL * 1.0e-6 + CONTINUITY_ATOL))
+    loss = laminar * q  # Hagen-Poiseuille, exact in the laminar range
+    tol = ENERGY_TOL + 2 * ENERGY_ROUNDOFF * abs(loss)
+    assert solved.link_results["L1"].head_loss == pytest.approx(loss, abs=tol)
 
 
 # --------------------------------------------------------------------------- lost_weights itself

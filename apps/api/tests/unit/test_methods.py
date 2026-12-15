@@ -1,6 +1,8 @@
 """Methods-and-assumptions summary of a solve (design §13): the sections, assumptions and
 software versions a deliverable needs."""
 
+import re
+
 import CoolProp
 import fluids
 import numpy as np
@@ -591,14 +593,32 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     Slice A (§4) changes solved values: a retried, or zero-flow, fixed-speed pump on a curve that
     rises at zero flow, or one closed at the tie within round-off, starts at the first crossing of
     its own head balance at the scanned flows; its item says what it did before, its examples, the
-    closed tie's band and CS-2's offset kept, the scan's limit and the fallback, and the
-    closing item says that nothing else changes, as the corpus comparison is to confirm. The 1.6.6
-    entry keeps its words."""
+    closed tie's band and CS-2's offset kept, the scan's limit and the fallback. Slice C (§5)
+    changes solved values at the schema's bounds: a run again with bridge steps (SB-1), the facts
+    of a plain singular step (SB-2), a check valve whose cracking head is not a finite number
+    (SB-3), an active PRV or PSV whose held head overflows (SB-4) and a plate's reading at a
+    reported flow of 0 (OP-1/OP-2); each item says what it did before, with its measured
+    examples and counts, what still fails, and the deadline's price. The closing item says that
+    nothing else changes, as the corpus comparison is to confirm. The 1.6.6 entry keeps its
+    words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-12-15"
-    slow, farthest, statuses, prints, dead_head, first_crossing, unchanged = entry["changes"]
+    (
+        slow,
+        farthest,
+        statuses,
+        prints,
+        dead_head,
+        first_crossing,
+        bridges,
+        plain_singular,
+        cracking,
+        held,
+        reading,
+        unchanged,
+    ) = entry["changes"]
     # D2: a slow, steady decline far from the root
     assert slow.startswith("A solve that did not converge because an inner solve stopped at")
     assert "slowly and steadily but far from where it converges" in slow
@@ -703,19 +723,96 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "iteration counts include every run and every solve at a fixed flow" in first_crossing
     assert "Speed-controlled pumps are never searched." in first_crossing
     assert "first running point" not in first_crossing  # worded to the scan (§4)
-    # Nothing else changes: solved values change only for the pumps of slice A's item.
+    # Slice C, SB-1: a run again with bridge steps (proposal §5, with the design review's changes)
+    assert bridges.startswith(
+        "A nearly closed valve, or another link whose loss coefficient is very large, before a "
+        "dead end or an assigned flow:"
+    )
+    assert "on 1.6.6 the solve ended not converged" in bridges  # what it did before
+    assert "it is now run again taking bridge steps" in bridges
+    assert "(a bridge, Tarjan's algorithm) is cut" in bridges
+    assert "its head from the bridge's own law at that flow, solved exactly" in bridges
+    assert "Of 903 such test networks, 168 did not converge on 1.6.6 and all now converge" in (
+        bridges
+    )
+    assert "none of the 735 that converged changed" in bridges
+    # the design review's change 1: a failed re-run's message, and only then
+    assert (
+        "a check valve facing the wrong way or an active PSV beyond the valve now reads 'no "
+        "reservoir or reference node reaches"
+    ) in bridges
+    assert "otherwise the first run's message stands, word for word" in bridges
+    assert "Iteration counts include both runs." in bridges
+    # what still fails, the design's and the measurement's (§5: recorded)
+    assert "two nearly closed valves in parallel into one dead part" in bridges
+    assert "c = 1e240 and 1e274 s²/m⁵" in bridges
+    assert "some of which converge with one OpenBLAS kernel and not with the other" in bridges
+    # the deadline's price (the design review's change 3; the measurement's 44 s)
+    assert "where the budget runs out during it, the first run's answer stands" in bridges
+    assert "44 s on a constructed network of 998 components" in bridges
+    assert "a solve near the request's time budget can now run out of it" in bridges
+    assert "6 failing solves run again, fail again and keep their message" in bridges
+    # SB-2: the facts of a plain singular step
+    assert plain_singular.startswith(
+        "Where a Newton step's matrix is singular and no weight lost in rounding is found"
+    )
+    assert "on 1.6.6 read 'the linear system could not be solved (singular matrix)' alone" in (
+        plain_singular
+    )
+    assert (
+        "the smallest share of a sum is the weight of 'VB', 0.248 units in the last place of the "
+        "sum of the other weights at its end (a slope of 9.08e+15 s/m² at a flow of -0.000589 "
+        "m³/s); the largest flow of that iterate is 0.00104 m³/s, in 'L2'"
+    ) in plain_singular
+    assert (
+        "singularStepWeakestAt, singularStepWeakestShare, singularStepLargestFlowAt and "
+        "singularStepLargestFlow, finite values only"
+    ) in plain_singular
+    # SB-3: a check valve whose cracking head is not a finite number
+    assert cracking.startswith(
+        "An active check or stop-check valve whose cracking head Δp_c/(ρ g) is not a finite number"
+    )
+    assert "now starts closed and stays closed" in cracking
+    assert "On 1.6.6 it started open and the solve stopped at its first iterate" in cracking
+    assert "gives no crackingHead" in cracking
+    assert "its ISOLATED_SECTION flag splits in two, as for a valve locked closed" in cracking
+    # SB-4: the held head's note, and the trace's words
+    assert held.startswith("Where a solve ends not converged and an active PRV's or PSV's")
+    assert "the solve with it active diverged" in held
+    assert "on 1.6.6 only the closed state's 'no reservoir … reaches …' was given" in held
+    assert "the final reason, which is unchanged" in held
+    assert "states its status rule's bound in words" in held
+    # OP-1/OP-2: the reading at a reported flow of 0
+    assert reading.startswith("An orifice plate whose flow is reported as 0 while")
+    assert "Δp = ρ g h (1 − β⁴)/((C_M β²)((C_M β²) K))" in reading
+    assert "now reads 97,952.95 Pa where it read null" in reading
+    assert "reads 97,757.04 Pa where it read 0 Pa" in reading
+    assert "flagged CORRELATION_OUT_OF_RANGE for reverse flow" in reading
+    assert "a plate on a dead-end link reads 0" in reading
+    assert "every reading at a non-zero reported flow is as before" in reading
+    for item in (bridges, plain_singular, cracking, held, reading):
+        # no text prints inf or nan (CLAUDE.md D10)
+        assert not re.search(r"\b(inf|nan|infinity)\b", item, re.IGNORECASE), item
+    # Nothing else changes: solved values change only as the items above say.
     assert unchanged.startswith(
-        "Apart from the pumps of the item above, words only: where no search finds a crossing "
-        "from which the solve converges, no flow, head, pressure, status, flag code or flag "
-        "detail of a solve changes,"
+        "Apart from the items above that change values (the pumps searched from a first "
+        "crossing, the solves that now converge with bridge steps, the check valves whose "
+        "cracking head is not a finite number and the plates' readings at a reported flow of 0), "
+        "words only: where no search finds a crossing from which the solve converges and no run "
+        "again with bridge steps stands, no flow, head, pressure, status, flag code or flag "
+        "detail of a solve changes, but the NOT_CONVERGED details of a singular step that names "
+        "no lost weight,"
     )
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
     # /system-curve point); its values, reason code and component list do not change, apart from
     # the search its solves take as a solve does.
     assert "nor any value, reason code or component list of a point" in unchanged
-    assert "(whose solves at each flow search such a pump as a solve does)" in unchanged
+    assert (
+        "(whose solves at each flow search such a pump, and run again with bridge steps, as a "
+        "solve does)"
+    ) in unchanged
     assert "whose messages change only as the items above say" in unchanged
-    assert "and their iteration counts only by a search's solves" in unchanged
+    assert "and their iteration counts only by a search's solves and a run again" in unchanged
     assert unchanged.endswith("(to be confirmed by the corpus comparison).")
 
 

@@ -859,7 +859,71 @@ def lost_weights(d_inv: FloatArray, sc: IntArray, ec: IntArray, nf: int) -> list
     return found
 
 
-def singular_message(found: Sequence[LostWeight], iteration: int, *, resumed: bool = False) -> str:
+@dataclass(frozen=True)
+class SmallestShare:
+    """Of the weights 1/(dh/dQ) added into the Schur matrix's diagonal at each head column with
+    two or more, the one that is the smallest share of that sum: w / ulp(S), S the sum of the
+    other weights there, rounded once (``smallest_share``). Named where the step is singular and
+    no lost weight is (proposal solver-limits.md §5 SB-2): a fact true without a threshold. In
+    every case the design measured it named a nearly closed valve (one of two in parallel into
+    one dead part, or one kept in its sum by less than about an ulp, which the LU's elimination
+    then loses) or, in a runaway iterate, a pipe at a flow the largest flow shows absurd."""
+
+    link: int
+    element_id: str
+    share: float
+    """Units in the last place of the sum of the other weights at its end."""
+    slope: float
+    """s/m²: the slope dh/dQ the Jacobian used."""
+    flow: float
+    """m³/s: the link's flow in the iterate whose step was singular."""
+
+
+@dataclass(frozen=True)
+class LargestFlow:
+    """The largest flow in magnitude of the iterate whose step was singular, and its link
+    (proposal solver-limits.md §5 SB-2): in a runaway iterate (flows of 1e7 to 1e29 m³/s in the
+    fuzz census, the matrix singular as a whole) it shows that no single link is the cause."""
+
+    link: int
+    element_id: str
+    flow: float
+    """m³/s, signed as the link's flow."""
+
+
+def smallest_share(
+    d_inv: FloatArray, sc: IntArray, ec: IntArray, nf: int
+) -> tuple[int, float] | None:
+    """The Newton position whose weight is the smallest share of a sum in the Schur matrix's
+    diagonal, and that share (``SmallestShare``): at each column with two or more weights, each
+    weight w over ulp(S), S the others' sum rounded once (``math.fsum``, as ``lost_weights``
+    sums them), the smallest over every column and link, the first in column order on a tie.
+    None where no column has two weights (a weight alone is the whole entry)."""
+    at_column: list[list[int]] = [[] for _ in range(nf)]
+    for pos in np.flatnonzero(sc != ec).tolist():
+        for j in (int(sc[pos]), int(ec[pos])):
+            if j >= 0:
+                at_column[j].append(pos)
+    best: tuple[int, float] | None = None
+    for positions in at_column:
+        if len(positions) < 2:
+            continue
+        weights = [float(d_inv[p]) for p in positions]
+        for i, pos in enumerate(positions):
+            share = weights[i] / math.ulp(math.fsum(weights[:i] + weights[i + 1 :]))
+            if best is None or share < best[1]:
+                best = (pos, share)
+    return best
+
+
+def singular_message(
+    found: Sequence[LostWeight],
+    iteration: int,
+    *,
+    resumed: bool = False,
+    smallest: SmallestShare | None = None,
+    largest: LargestFlow | None = None,
+) -> str:
     """``SINGULAR``, then which iterate the step was taken from (``iteration``: the steps taken
     before it; 0 at the inner solve's starting flows, which are the previous solve's where
     ``resumed``: the flows handed in, after a status change in the outer loop, or a warm start)
@@ -868,9 +932,42 @@ def singular_message(found: Sequence[LostWeight], iteration: int, *, resumed: bo
     at a flow of 0.00239 m³/s; loss coefficient K/(2 g A²) = 1.76758e+20 s²/m⁵) is lost in
     rounding: added to the weights of the other links at its end beyond it, it leaves their sum
     unchanged, so the network beyond it, which reaches a fixed or held head only through it, has
-    none in the Newton step". With none found, ``SINGULAR`` alone."""
+    none in the Newton step".
+
+    With none found, the facts that hold without a threshold, where given (proposal
+    solver-limits.md §5 SB-2; method 1.6.7): "...: in Newton iteration 4, at the flows after
+    iteration 3, no weight 1/(dh/dQ) lost in rounding was found to leave a part of the network
+    with no fixed or held head; the smallest share of a sum is the weight of 'VB', 0.248 units
+    in the last place of the sum of the other weights at its end (a slope of 9.08e+15 s/m² at a
+    flow of -0.000589 m³/s); the largest flow of that iterate is 0.00104 m³/s, in 'L2'", each
+    fact left out where it is missing or not finite; with neither, ``SINGULAR`` alone."""
+    start = "the previous solve's flows" if resumed else "the starting flows"
+    where = start if iteration == 0 else f"the flows after iteration {iteration}"
+    # Newton's count restarts with each inner solve: past its first step, say which solve it is.
+    of = f" of a solve started from {start}" if resumed and iteration > 0 else ""
     if not found:
-        return SINGULAR
+        facts = []
+        if smallest is not None and all(
+            math.isfinite(x) for x in (smallest.share, smallest.slope, smallest.flow)
+        ):
+            facts.append(
+                f"the smallest share of a sum is the weight of '{smallest.element_id}', "
+                f"{smallest.share:.3g} units in the last place of the sum of the other weights at "
+                f"its end (a slope of {smallest.slope:.3g} s/m² at a flow of "
+                f"{smallest.flow:.3g} m³/s)"
+            )
+        if largest is not None and math.isfinite(largest.flow):
+            facts.append(
+                f"the largest flow of that iterate is {abs(largest.flow):.3g} m³/s, in "
+                f"'{largest.element_id}'"
+            )
+        if not facts:
+            return SINGULAR
+        return (
+            f"{SINGULAR}: in Newton iteration {iteration + 1}{of}, at {where}, no weight "
+            "1/(dh/dQ) lost in rounding was found to leave a part of the network with no fixed "
+            f"or held head; {'; '.join(facts)}"
+        )
     terms = []
     for item in found:
         coefficient = (
@@ -882,10 +979,6 @@ def singular_message(found: Sequence[LostWeight], iteration: int, *, resumed: bo
             f"'{item.element_id}' (a slope of {item.slope:.3g} s/m² at a flow of "
             f"{item.flow:.3g} m³/s{coefficient})"
         )
-    start = "the previous solve's flows" if resumed else "the starting flows"
-    where = start if iteration == 0 else f"the flows after iteration {iteration}"
-    # Newton's count restarts with each inner solve: past its first step, say which solve it is.
-    of = f" of a solve started from {start}" if resumed and iteration > 0 else ""
     # "A fixed or held head": every head the step holds fixed (``lost_weights``), a reservoir's
     # or reference node's, an active PRV's or PSV's held head, or a floating section's held
     # level, where no reservoir or reference node is reached.
@@ -908,6 +1001,233 @@ def singular_message(found: Sequence[LostWeight], iteration: int, *, resumed: bo
         f"1/(dh/dQ) of "
         f"{_listed(terms)} {lost}, has none in the Newton step"
     )
+
+
+@dataclass
+class BridgeSteps:
+    """How the inner solves of one run of the outer loop meet a singular Newton step, and what
+    they met (proposal solver-limits.md §5 SB-1; method 1.6.7). One record is shared by every
+    inner solve of the run, its search's solves at fixed flows and its closed trials included
+    (``status.run_outer_loop``)."""
+
+    take: bool
+    """Take the bridge step (``bridge_step``) where SuperLU finds the step singular and one is
+    available; False to stop there as before, only counting it in ``available``."""
+    available: int = 0
+    """Singular steps met, and not taken, on which a bridge step was available."""
+    taken: int = 0
+    """Bridge steps taken."""
+
+
+def dangling_bridges(sc: IntArray, ec: IntArray, nf: int) -> list[int]:
+    """The Newton positions that are bridges of the graph of the head columns and the ground,
+    every fixed or held head (column −1) one vertex: links whose removal leaves a part of the
+    free nodes with no fixed or held head, which reaches one only through them (Tarjan's
+    algorithm, iterative, from the ground: R. E. Tarjan, "A note on finding the bridges of a
+    graph", Information Processing Letters 2(6), 1974, 160-161). Every column reaches the ground
+    through Newton links (head-offset links merge their nodes into one column), so every bridge
+    found has the ground on one side and dangles on the other. Two links between the same columns
+    are no bridge (each is the other's way round); a link joining a column to itself, or two
+    fixed heads, joins nothing. ``sc``, ``ec``, ``nf`` as for ``lost_weights``."""
+    ground = nf
+    adjacent: list[list[tuple[int, int]]] = [[] for _ in range(nf + 1)]
+    for pos in range(sc.size):
+        a = ground if sc[pos] < 0 else int(sc[pos])
+        b = ground if ec[pos] < 0 else int(ec[pos])
+        if a != b:
+            adjacent[a].append((b, pos))
+            adjacent[b].append((a, pos))
+    order = [-1] * (nf + 1)
+    """Each vertex's discovery index (−1: not reached yet)."""
+    low = [0] * (nf + 1)
+    """The least discovery index reached from the vertex's subtree by one link not to its
+    parent's."""
+    order[ground] = low[ground] = 0
+    count = 1
+    found: list[int] = []
+    stack: list[tuple[int, int, int]] = [(ground, -1, 0)]
+    """(vertex, the link it was reached by, the next of its links to look at)."""
+    while stack:
+        u, via, i = stack[-1]
+        if i < len(adjacent[u]):
+            stack[-1] = (u, via, i + 1)
+            v, pos = adjacent[u][i]
+            if pos == via:
+                continue
+            if order[v] < 0:
+                order[v] = low[v] = count
+                count += 1
+                stack.append((v, pos, 0))
+            else:
+                low[u] = min(low[u], order[v])
+            continue
+        stack.pop()
+        if stack:
+            parent = stack[-1][0]
+            low[parent] = min(low[parent], low[u])
+            if low[u] > order[parent]:
+                found.append(via)
+    return sorted(found)
+
+
+def _cut_parts(sc: IntArray, ec: IntArray, nf: int, is_cut: NDArray[np.bool_]) -> IntArray:
+    """Each column's part with the cut links taken out (``bridge_step``): columns joined by kept
+    links are one part (union-find), and the columns a kept link joins to a fixed or held head
+    are the ground's part, −1; any other part is numbered by one of its columns."""
+    parent = list(range(nf))
+
+    def find(v: int) -> int:
+        while parent[v] != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+
+    grounded: set[int] = set()
+    for pos in np.flatnonzero(~is_cut).tolist():
+        a, b = int(sc[pos]), int(ec[pos])
+        if a >= 0 and b >= 0:
+            parent[find(a)] = find(b)
+        elif a >= 0 or b >= 0:
+            grounded.add(max(a, b))
+    ground = {find(j) for j in grounded}
+    return np.array([-1 if find(j) in ground else find(j) for j in range(nf)], dtype=np.int64)
+
+
+def bridge_step(
+    d_inv: FloatArray,
+    sc: IntArray,
+    ec: IntArray,
+    nf: int,
+    m21: sp.csr_matrix,
+    a12: sp.csr_matrix,
+    continuity: FloatArray,
+    energy: FloatArray,
+    laws: Sequence[LinkLaw],
+    q: FloatArray,
+    h: FloatArray,
+) -> tuple[FloatArray, FloatArray] | None:
+    """(dH, dQ): the Newton step solved block by block with every dangling bridge cut
+    (``dangling_bridges``), for a step whose Schur matrix SuperLU found singular (proposal
+    solver-limits.md §5 SB-1; method 1.6.7). A nearly closed valve's weight 1/(dh/dQ), added at
+    the far end beside weights 10¹⁶ or more times larger, is lost from the sum, or kept by less
+    than an ulp and lost in the elimination; the part beyond it then has no fixed or held head in
+    the step, though the steady state is determined. Cut, nothing small is added to anything:
+
+    - each part beyond a bridge takes the bridge's flow change from its own continuity, the rows
+      of the step's equations for its columns summed (exact: the links inside it cancel, and the
+      bridges of the parts hanging from it are known first);
+    - the part with the fixed heads is solved as usual, with the bridges' flows known;
+    - each part beyond, from the ground outward, takes the head at the bridge's far end from the
+      bridge's own law at its new flow, h(Q + dQ) = (H_start + dH_start) − (H_end + dH_end),
+      solved exactly in place of Newton's linear change slope × dQ (the design measured the
+      linear change leaving the far heads off by about c dQ², 1e9 to 1e11 m, and the next step
+      running away), and the rest of its columns from its own kept links, a Laplacian grounded
+      at that head;
+    - each kept link's flow change is Newton's, −(e + A12 dH)/(dh/dQ).
+
+    A part whose summed continuity carries a link it does not hang from, or a coefficient other
+    than ±1 (an active PRV's or PSV's coupling to the pipe on its held port, ``m21``), is not its
+    own: it stays joined to its parent, and the parts are found again. None where no bridge is
+    left, a part's own system is still singular (a weight lost inside a part: two nearly closed
+    valves in parallel into one dead part, a 2-edge cut), a coupling joins two parts, or a
+    bridge's law at its new flow raises or is not finite. ``laws``, ``q``, ``h``: the Newton
+    links' laws, flows and head losses at the iterate."""
+    nl = d_inv.size
+    cut = set(dangling_bridges(sc, ec, nf))
+    while True:
+        if not cut:
+            return None
+        is_cut = np.zeros(nl, dtype=bool)
+        is_cut[sorted(cut)] = True
+        member = _cut_parts(sc, ec, nf, is_cut)
+        parts = sorted(set(member.tolist()) - {-1})
+        below: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
+        for pos in sorted(cut):
+            a, b = int(sc[pos]), int(ec[pos])
+            u = -1 if a < 0 else int(member[a])
+            v = -1 if b < 0 else int(member[b])
+            if u == v:
+                return None
+            below[u].append((v, pos))
+            below[v].append((u, pos))
+        if len(cut) != len(parts):
+            return None
+        up: dict[int, int] = {}
+        """Each part's bridge towards the ground."""
+        order: list[int] = []
+        """The parts from the ground outward (breadth first)."""
+        seen, queue = {-1}, deque([-1])
+        while queue:
+            u = queue.popleft()
+            for v, pos in below[u]:
+                if v not in seen:
+                    seen.add(v)
+                    up[v] = pos
+                    order.append(v)
+                    queue.append(v)
+        if len(order) != len(parts):
+            return None
+        sums: dict[int, dict[int, float]] = {}
+        coupled: list[int] = []
+        for part in parts:
+            total = np.asarray(m21[np.flatnonzero(member == part)].sum(axis=0)).ravel()
+            entries = {int(p): float(total[p]) for p in np.flatnonzero(total != 0.0)}
+            if any(not is_cut[p] or abs(x) != 1.0 for p, x in entries.items()):
+                coupled.append(part)
+            sums[part] = entries
+        if not coupled:
+            break
+        cut -= {up[part] for part in coupled}
+    kept_inv = np.where(is_cut, 0.0, d_inv)
+    kept = (m21 @ sp.diags(kept_inv) @ a12).tocoo()
+    if np.any((kept.data != 0.0) & (member[kept.row] != member[kept.col])):
+        return None
+    k_matrix = kept.tocsr()
+    dq = np.zeros(nl)
+    for part in reversed(order):  # the parts hanging from each part come first
+        bridge = up[part]
+        terms = sums[part]
+        if bridge not in terms:
+            return None
+        rows = np.flatnonzero(member == part)
+        others = [sign * float(dq[p]) for p, sign in terms.items() if p != bridge]
+        dq[bridge] = -math.fsum([*(float(c) for c in continuity[rows]), *others]) / terms[bridge]
+    rhs = continuity - m21 @ (kept_inv * energy) + m21 @ np.where(is_cut, dq, 0.0)
+    dh = np.zeros(nf)
+    near = np.flatnonzero(member == -1)
+    if near.size:
+        solved = _solve_linear(k_matrix[near][:, near].tocsc(), rhs[near])
+        if solved is None:
+            return None
+        dh[near] = solved
+    for part in order:
+        bridge = up[part]
+        a, b = int(sc[bridge]), int(ec[bridge])
+        try:
+            change = float(laws[bridge].evaluate(float(q[bridge] + dq[bridge]))[0]) - float(
+                h[bridge]
+            )
+        except (ArithmeticError, ValueError):
+            return None
+        if not math.isfinite(change):
+            return None
+        # e + (h(Q + dQ) − h(Q)) − dH_start + dH_end = 0, the bridge's own energy equation.
+        if a >= 0 and member[a] == part:
+            far = a
+            dh[far] = float(energy[bridge]) + change + (float(dh[b]) if b >= 0 else 0.0)
+        else:
+            far = b
+            dh[far] = (float(dh[a]) if a >= 0 else 0.0) - float(energy[bridge]) - change
+        rows = np.flatnonzero(member == part)
+        rest = rows[rows != far]
+        if rest.size:
+            column = np.asarray(k_matrix[rest][:, [far]].todense()).ravel()
+            solved = _solve_linear(k_matrix[rest][:, rest].tocsc(), rhs[rest] - column * dh[far])
+            if solved is None:
+                return None
+            dh[rest] = solved
+    dq_kept = -kept_inv * (energy + a12 @ dh)
+    return dh, np.where(is_cut, dq, dq_kept)
 
 
 def evaluate_each(
@@ -997,6 +1317,13 @@ class GgaResult:
     1/(dh/dQ) was lost in rounding and that lead from a part of the free nodes towards the
     fixed heads (``lost_weights``), in link order, each element once; [] otherwise, and where
     none was found."""
+    smallest_share: SmallestShare | None = None
+    """Where the step's matrix was singular and no lost weight was found: the weight that is the
+    smallest share of a sum in the matrix (``smallest_share``; proposal solver-limits.md §5
+    SB-2); None otherwise, and where no column has two weights."""
+    largest_flow: LargestFlow | None = None
+    """Where the step's matrix was singular and no lost weight was found: the iterate's largest
+    flow in magnitude and its link (SB-2); None otherwise."""
 
     check_heads: FloatArray | None = None
     """EGL per node at the last finite iterate within CHECK_ITERATIONS (None if none)."""
@@ -1370,12 +1697,17 @@ def solve_gga(
     tolerance: float,
     max_iterations: int,
     initial_flows: FloatArray | None = None,
+    bridges: BridgeSteps | None = None,
 ) -> GgaResult:
     """One inner solve with link modes fixed. Non-convergence is reported, not raised.
 
     A diverging iterate can overflow; numpy is told not to warn about it (``np.errstate``,
     which numpy keeps in a context variable, so it is thread-safe): the iteration tests its
-    values for finiteness and reports the failure itself, whatever the warning filters."""
+    values for finiteness and reports the failure itself, whatever the warning filters.
+
+    ``bridges``: where SuperLU finds a step singular, whether to take the bridge step
+    (``bridge_step``) where one is available, and the record of those met and taken (proposal
+    solver-limits.md §5 SB-1; ``status.run_outer_loop``); None to take none and record none."""
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         return _solve_gga(
             network,
@@ -1383,6 +1715,7 @@ def solve_gga(
             tolerance=tolerance,
             max_iterations=max_iterations,
             initial_flows=initial_flows,
+            bridges=bridges,
         )
 
 
@@ -1393,6 +1726,7 @@ def _solve_gga(
     tolerance: float,
     max_iterations: int,
     initial_flows: FloatArray | None,
+    bridges: BridgeSteps | None = None,
 ) -> GgaResult:
     nodes, links = network.nodes, network.links
     n, m = len(nodes), len(links)
@@ -1737,6 +2071,8 @@ def _solve_gga(
     nonfinite: list[NonFiniteLaw] = []
     balances: list[NonFiniteBalance] = []
     singular: list[LostWeight] = []
+    smallest: SmallestShare | None = None
+    largest: LargestFlow | None = None
     # The component that fixes each fixed or held head, for a balance that overflows from it.
     holders = {v: nodes[v].component_id for v in np.flatnonzero(boundary).tolist()}
     holders |= {held[k]: _element_id(links[k]) for k in live_head_fixing}
@@ -1918,8 +2254,23 @@ def _solve_gga(
             lhs = (m21 @ sp.diags(d_inv) @ a12).tocsc()
             solved = _solve_linear(lhs, continuity - m21 @ (d_inv * energy))
             if solved is None:
+                if bridges is not None:
+                    # The step with every dangling bridge cut (proposal solver-limits.md §5
+                    # SB-1; method 1.6.7): taken where this run takes it, otherwise only
+                    # counted, the solve stopping here as before (``status.run_outer_loop``).
+                    step = bridge_step(d_inv, sc, ec, nf, m21, a12, continuity, energy, laws, q, h)
+                    if step is not None and all(np.all(np.isfinite(x)) for x in step):
+                        if bridges.take:
+                            bridges.taken += 1
+                            h_free += step[0]
+                            q += step[1]
+                            iterations = it + 1
+                            continue
+                        bridges.available += 1
                 # Name the links whose weight was lost in rounding (method 1.6.2); the step
-                # itself is unchanged, and with none found the message stays SINGULAR alone.
+                # itself is unchanged. With none found, the facts that hold without a
+                # threshold (method 1.6.7, SB-2): the smallest share of a sum, and the
+                # iterate's largest flow.
                 named_lost: dict[str, LostWeight] = {}
                 for pos in lost_weights(d_inv, sc, ec, nf):
                     k, flow = int(newton[pos]), float(q[pos])
@@ -1934,7 +2285,30 @@ def _solve_gga(
                     )
                     named_lost.setdefault(item.element_id, item)
                 singular = list(named_lost.values())
-                message = singular_message(singular, it, resumed=initial_flows is not None)
+                if not singular:
+                    weakest = smallest_share(d_inv, sc, ec, nf)
+                    if weakest is not None:
+                        pos, share = weakest
+                        k = int(newton[pos])
+                        smallest = SmallestShare(
+                            link=k,
+                            element_id=_element_id(links[k]),
+                            share=share,
+                            slope=float(slopes[pos]),
+                            flow=float(q[pos]),
+                        )
+                    if q_all.size:
+                        k = int(np.argmax(np.abs(q_all)))
+                        largest = LargestFlow(
+                            link=k, element_id=_element_id(links[k]), flow=float(q_all[k])
+                        )
+                message = singular_message(
+                    singular,
+                    it,
+                    resumed=initial_flows is not None,
+                    smallest=smallest,
+                    largest=largest,
+                )
                 break
             dh = solved
         else:
@@ -1976,6 +2350,8 @@ def _solve_gga(
         nonfinite_laws=nonfinite,
         nonfinite_balances=balances,
         lost_weights=singular,
+        smallest_share=smallest,
+        largest_flow=largest,
         check_heads=check_heads,
         check_flows=check_flows,
         still_converging=still,

@@ -29,7 +29,10 @@ Its law acts on the energy grade line (D7):
   its Jacobian only, as for every link that is not a pipe (decision 9).
 - A meter's reading (decision 14) is ISO 5167-2 eq. (1) solved for Δp with ε = 1:
   Δp = (1 − β⁴)/(C_M² β⁴) · ρ v|v|/2, C_M ISO's C at the plate's own taps (held at their own
-  Re_lo), or the entered C as entered.
+  Re_lo), or the entered C as entered. Where the flow is reported as 0 but the solved head loss
+  h lies beyond the energy stop test's tolerance, a round-off flow at which a plate with a tiny
+  C takes the head, the reading and the vena contracta drop come from h instead
+  (``pressure_from_head``; proposals/solver-limits.md §5 OP-1/OP-2).
 - The vena contracta (decision 15) lies Δp_vc = (1 − β⁴)/(C_L² β⁴) · ρ v²/2 below the static
   pressure of the port the flow enters, at the elevation of the port it leaves by (WANDA).
 
@@ -427,10 +430,36 @@ class OrificeLaw:
         return k * self._head_coefficient
 
     def pressure_term(self, flow: float, c: float) -> float:
-        """(1 − β⁴)/(C² β⁴) · ρ v|v|/2: ISO eq. (1) solved for Δp at C (ε = 1)."""
+        """(1 − β⁴)/(C² β⁴) · ρ v|v|/2: ISO eq. (1) solved for Δp at C (ε = 1). Exactly 0 at
+        Q = 0, eq. (1) there: the factor (1 − β⁴)/(C² β⁴) overflows for a C that rule (d)
+        accepts (about 1e-154/β² and below), and inf · 0 was NaN, a null reading (to 1.6.6;
+        proposals/solver-limits.md §5 OP-1)."""
+        if flow == 0.0:
+            return 0.0
         v = flow / self.area
         beta2 = self.beta * self.beta
         return self.one_minus_beta4 / (c * c * beta2 * beta2) * self.density * v * abs(v) / 2.0
+
+    def pressure_from_head(self, head: float, c: float, k: float) -> float:
+        """ISO eq. (1) solved for Δp at C with the velocity taken from the law at the same flow
+        (proposals/solver-limits.md §5 OP-1/OP-2): the law h = K v|v|/(2g) gives v|v| = 2 g h/K,
+        and eq. (1), Δp = (1 − β⁴)/(C² β⁴) · ρ v|v|/2, becomes
+
+            Δp = (1 − β⁴)/(C² β⁴) · ρ (2 g h/K)/2 = ρ g h (1 − β⁴)/((C β²)((C β²) K)),
+
+        an exact rearrangement at one flow, signed as h. With C = C_M it is the reading, with
+        C = C_L the vena contracta drop (decision 15), each with K at C_L (``k_of_c``). It is
+        used where the flow is reported as 0 and the solved head loss is not (``results``): a
+        round-off flow, below the zero report, at which a plate with a tiny C takes the head.
+        It is exact for the law's own h; where h is near the resolution of the heads, it only
+        reproduces their round-off, so the results take it only beyond the energy stop test's
+        tolerance (CLAUDE.md D7). Written so, its partial products stay normal doubles for every
+        plate rule (d) accepts: K at most the largest double × min(1, 2 g A²) at the least C
+        and K ≈ (1 − β⁴)/(C_L² β⁴) give C β² ≥ about √((1 − β⁴)/DBL_MAX) ≈ 7e-155, (C β²) K
+        up to about 1e154 and (C β²)² K of the order of 1 − β⁴ (C² β⁴ alone underflows there;
+        test_orifice_zero_flow_reading.py checks it on the edge plates)."""
+        cb2 = c * self.beta * self.beta
+        return self.density * self.g * head * self.one_minus_beta4 / (cb2 * (cb2 * k))
 
     def state(self, flow: float) -> OrificeState:
         """Every value the results and the trace report at ``flow`` (module docstring)."""

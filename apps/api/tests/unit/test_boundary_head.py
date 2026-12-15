@@ -533,10 +533,13 @@ def test_a_relief_valve_whose_set_head_overflows_is_already_refused() -> None:
     assert codes == [("RELIEF_VALVE_OUT_OF_RANGE", ["RV1"])]
 
 
-def test_a_check_valve_whose_cracking_head_overflows_is_named_not_refused() -> None:
-    """Passes before and after, and left so (proposal open-defects-2.md §7): an active check
-    valve's cracking head p_c/(ρ g) overflows at 1e6 Pa in 5e-305 kg/m³; the solve diverges at
-    its first iterate and names the valve's law, so it is not the unnamed defect."""
+def test_a_check_valve_whose_cracking_head_overflows_is_named_closed_not_refused() -> None:
+    """Not refused, and named (proposals/solver-limits.md §5 SB-3): an active check valve's
+    cracking head p_c/(ρ g) overflows at 1e6 Pa in 5e-305 kg/m³. To 1.6.6 the solve diverged at
+    its first iterate naming the valve's law (proposal open-defects-2.md §7); no head can exceed
+    that cracking head, so the valve now starts closed and stays closed: the solve converges
+    with CV1 closed at no flow, and CV1's CHECK_VALVE_CLOSED flag names it and says why, with
+    no crackingHead (JSON has no inf) and no divergence (``test_check_valve_overflow.py``)."""
     rho = 5.0e-305
     assert math.isinf(1.0e6 / (rho * g))
     check = {
@@ -553,8 +556,14 @@ def test_a_check_valve_whose_cracking_head_overflows_is_named_not_refused() -> N
         reservoir("R1", level=20.0), check, reservoir("R2", level=1.0), fluid=custom_fluid(rho)
     )
     state = solve_project(Project.model_validate(data))
-    flag = not_converged(state)
-    assert flag.details["nonFiniteLawAt"] == "CV1"
-    assert state.convergence.message.startswith(
-        f"{DIVERGED}: not a finite number in the law of 'CV1'"
+    assert state.converged, state.convergence.message
+    assert [f for f in state.flags if f.code == "NOT_CONVERGED"] == []
+    assert (state.valve_results["CV1"].state, state.valve_results["CV1"].flow) == ("closed", 0.0)
+    [flag] = [f for f in state.flags if f.code == "CHECK_VALVE_CLOSED"]
+    assert flag.component_id == "CV1"
+    assert "crackingHead" not in flag.details
+    assert flag.message.startswith(
+        "check valve 'CV1' is closed: its cracking head Δp_c/(ρ g), at a cracking pressure of "
+        "1e+06 Pa and the fluid's density of 5e-305 kg/m³, is above the largest floating-point "
+        f"number ({MAX:.6g} m)"
     )

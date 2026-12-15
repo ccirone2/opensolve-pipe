@@ -17,13 +17,23 @@ import re
 import sys
 from typing import Any
 
+import numpy as np
 import pytest
 from fluids.constants import g
 
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.services.solver import solve_project
 
-from .helpers import assigned_flow, custom_fluid, reservoir
+from .helpers import (
+    assigned_flow,
+    connection,
+    custom_fluid,
+    custom_pipe,
+    plug,
+    project_dict,
+    reservoir,
+    tee,
+)
 from .test_boundary_head import edge, line
 
 MAX = sys.float_info.max
@@ -237,3 +247,214 @@ def test_4c_4d_the_trace_says_the_held_head_overflows_in_words(
     ) in trace.notes
     [line_note] = [n for n in trace.notes if n.startswith("State ")]
     assert STATE_LINES[name] in line_note, line_note
+
+
+# --------------------------------------------------------------------------- the slice's review
+
+
+@pytest.mark.parametrize(
+    ("rho", "setpoint", "named"),
+    [
+        (998.0, 1.0e5, False),  # p/(ρ g) = 10.2 m: the velocity head at a runaway flow overflowed
+        (5.0e-305, -1.0e5, True),  # 4a's premise: p/(ρ g) is not a finite number
+        (4.0e5 / g / MAX, -1.0e5, False),  # p/(ρ g) = −DBL_MAX/4, finite, below half of it
+    ],
+)
+@pytest.mark.parametrize("path", ["held head", "balance"])
+def test_a_valve_is_named_only_where_its_setpoints_pressure_head_can_be_why(
+    rho: float, setpoint: float, named: bool, path: str
+) -> None:
+    """The slice's review, C2-3 and F5: the note blames the pressure head p/(ρ g) of the setpoint,
+    which is the cause only where that head is not a finite number or exceeds half the largest
+    double in magnitude: |a − b| ≤ |a| + |b|, so a sum or difference of two heads overflows only
+    if one of them exceeds half the largest double, and below that the overflow came from another
+    term, the velocity head v²/(2g) at a flow that ran away (fuzz seeds 34 and 211 of the
+    review, at 9.3e185 and 1.9e203 m³/s, named a PSV at 5.1088 m and a PRV at 20.4352 m; HEAD:
+    named whatever the head). The solve's result is built by hand, as the loop reads it: V1's
+    held head not a finite number at a flow of 1.08e182 m³/s ('held head'), or the balance of the
+    pipe after it, its start fixed by V1, not one ('balance'). 4e (−1.79769e308 m) is named by
+    ``test_4e_a_finite_held_head_whose_balance_overflows_is_named_too``."""
+    from opensolve_pipe.services.fluids import fluid_properties
+    from opensolve_pipe.services.solver.builder import build_network
+    from opensolve_pipe.services.solver.gga import GgaResult, NonFiniteBalance, NonFiniteLaw
+    from opensolve_pipe.services.solver.status import _held_heads_diverged, initial_controls
+
+    head = setpoint / (rho * g)
+    assert (not math.isfinite(head) or abs(head) > MAX / 2.0) is named
+    project = prv_before_demand(rho, setpoint)
+    built = build_network(project, fluid_properties(project.fluid))
+    controls = initial_controls(built)
+    assert controls["V1"].status.value == "active"
+    laws = [NonFiniteLaw(link=0, element_id="V1", flow=1.08e182, value="held head")]
+    balances = [
+        NonFiniteBalance(
+            link=1,
+            element_id="L2",
+            flow=1.08e182,
+            loss=MAX,
+            start_head=-MAX,
+            end_head=-MAX,
+            start_holder="V1",
+        )
+    ]
+    result = GgaResult(
+        heads=np.zeros(1),
+        flows=np.zeros(1),
+        iterations=3,
+        converged=False,
+        max_continuity=0.0,
+        max_continuity_node=None,
+        max_energy=0.0,
+        max_energy_link=None,
+        message="the iteration diverged",
+        nonfinite_laws=laws if path == "held head" else [],
+        nonfinite_balances=balances if path == "balance" else [],
+    )
+    assert (_held_heads_diverged(built, controls, result) == ["V1"]) is named
+
+
+def _fuzz_control(cid: str, kind: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "type": "valve",
+        "id": cid,
+        "name": cid,
+        "elevation": 0.0,
+        "valveType": kind,
+        "status": "active",
+        "ports": [{"id": "inlet", "nominalSize": 0.1}, {"id": "outlet", "nominalSize": 0.1}],
+        **fields,
+    }
+
+
+def _gate(cid: str, cv: float) -> dict[str, Any]:
+    return _fuzz_control(cid, "gate", resistance={"kind": "Cv", "value": cv})
+
+
+def _pipes(length: float) -> list[dict[str, Any]]:
+    return [custom_pipe(length, 0.1, 4.5e-5)]
+
+
+def _wired(components: list[dict[str, Any]], links: str) -> Project:
+    """A network of the review's fuzz generator written out: ``links`` one connection a line,
+    'id from.port to.port length', 0.1 m pipes of 4.5e-5 m roughness, water at 998 kg/m³ and
+    1 mPa·s, Maximum iterations 100."""
+    conns = []
+    for row in links.strip().splitlines():
+        cid, a, b, length = row.split()
+        conns.append(
+            connection(cid, tuple(a.split(".")), tuple(b.split(".")), pipes=_pipes(float(length)))
+        )
+    return Project.model_validate(
+        project_dict(components, conns, fluid=custom_fluid(998.0, 1.0e-3), max_iterations=100)
+    )
+
+
+def fuzz_211() -> Project:
+    """The review's fuzz seed 211: a PRV (2e5 Pa(g)) beyond a nearly closed gate, with gates, check
+    valves, a PSV, two FCVs, assigned flows and a reservoir beyond it."""
+    return _wired(
+        [
+            reservoir("R1", level=20.0),
+            _gate("V1", 1.0e-9),
+            _fuzz_control("X1", "check", crackingPressure=0.0),
+            _fuzz_control("X3", "prv", setpoint=2.0e5),
+            tee("T5"),
+            _gate("X7", 1.0e-6),
+            _gate("X9", 50.0),
+            tee("T11"),
+            _gate("X13", 1.0e-6),
+            _fuzz_control("X15", "fcv", setpoint=0.001),
+            assigned_flow("E17", 0.005),
+            reservoir("E19", level=25.0),
+            _fuzz_control("X21", "check", crackingPressure=1.0e4),
+            _fuzz_control("X23", "check", crackingPressure=0.0),
+            tee("T25"),
+            _fuzz_control("X27", "psv", setpoint=1.0e4),
+            assigned_flow("E29", 0.001),
+            _fuzz_control("X31", "fcv", setpoint=0.001),
+            assigned_flow("E33", 0.02),
+        ],
+        """
+        L0 R1.port_1 V1.inlet 10
+        L2 V1.outlet X1.outlet 1
+        L4 X1.inlet X3.inlet 10
+        L6 X3.outlet T5.run_inlet 10
+        L8 T5.run_outlet X7.inlet 10
+        L10 X7.outlet X9.inlet 1
+        L12 X9.outlet T11.run_inlet 10
+        L14 T11.run_outlet X13.inlet 10
+        L16 X13.outlet X15.inlet 10
+        L18 X15.outlet E17.port_1 10
+        L20 T11.branch E19.port_1 10
+        L22 T5.branch X21.inlet 10
+        L24 X21.outlet X23.outlet 1
+        L26 X23.inlet T25.run_inlet 10
+        L28 T25.run_outlet X27.inlet 10
+        L30 X27.outlet E29.port_1 10
+        L32 T25.branch X31.inlet 10
+        L34 X31.outlet E33.port_1 10
+        """,
+    )
+
+
+def fuzz_34() -> Project:
+    """The review's fuzz seed 34: a PSV (5e4 Pa(g)) and a PRV (1e4 Pa(g)) beyond a nearly closed
+    gate, with check valves, an FCV, assigned flows, a plug and a reservoir beyond it."""
+    return _wired(
+        [
+            reservoir("R1", level=20.0),
+            _gate("V1", 1.0e-9),
+            _fuzz_control("X1", "check", crackingPressure=0.0),
+            _fuzz_control("X3", "psv", setpoint=5.0e4),
+            tee("T5"),
+            _fuzz_control("X7", "prv", setpoint=1.0e4),
+            tee("T9"),
+            _fuzz_control("X11", "fcv", setpoint=0.001),
+            assigned_flow("E13", -0.001),
+            plug("E15"),
+            _gate("X17", 1.0e-6),
+            _fuzz_control("X19", "check", crackingPressure=0.0),
+            tee("T21"),
+            _fuzz_control("X23", "check", crackingPressure=0.0),
+            reservoir("E25", level=25.0),
+            assigned_flow("E27", -0.001),
+        ],
+        """
+        L0 R1.port_1 V1.inlet 10
+        L2 V1.outlet X1.inlet 1
+        L4 X1.outlet X3.inlet 1
+        L6 X3.outlet T5.run_inlet 10
+        L8 T5.run_outlet X7.inlet 1
+        L10 X7.outlet T9.run_inlet 10
+        L12 T9.run_outlet X11.inlet 1
+        L14 X11.outlet E13.port_1 10
+        L16 T9.branch E15.port_1 10
+        L18 T5.branch X17.inlet 10
+        L20 X17.outlet X19.outlet 10
+        L22 X19.inlet T21.run_inlet 10
+        L24 T21.run_outlet X23.outlet 1
+        L26 X23.inlet E25.port_1 10
+        L28 T21.branch E27.port_1 10
+        """,
+    )
+
+
+@pytest.mark.parametrize("network", [fuzz_211, fuzz_34], ids=["seed-211", "seed-34"])
+def test_a_runaway_velocity_head_names_no_setpoint(network: Any) -> None:
+    """The slice's review, C2-3 and F5, end to end: in the review's fuzz seeds 211 and 34 a PRV's
+    or PSV's held head stopped being a finite number only through its velocity head at a flow that
+    ran away (1.9e203 and 9.3e185 m³/s), its setpoint's pressure head being 20.4352 m and 5.1088
+    m, and the note put that head first as if it were the cause, before 1.6.6's own message (seed
+    211 without any run again). The message is now the one without the note, 1.6.6's own path
+    (``first_run``), and seed 211's begins with its own reason, the FCV's (HEAD: "PRV 'X3' could
+    not be solved active: …" and "PSV 'X3' could not be solved active: …")."""
+    from .test_bridge_steps import first_run
+
+    project = network()
+    state = solve_project(project)
+    assert not state.converged
+    message = state.convergence.message
+    assert "could not be solved active" not in message, message[:300]
+    assert message == first_run(project).message
+    if network is fuzz_211:
+        assert message.startswith("in these statuses only FCV 'X15' can connect"), message[:300]

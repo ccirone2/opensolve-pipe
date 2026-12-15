@@ -732,29 +732,81 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "it is now run again taking bridge steps" in bridges
     assert "(a bridge, Tarjan's algorithm) is cut" in bridges
     assert "its head from the bridge's own law at that flow, solved exactly" in bridges
+    # the trigger as built: any singular step on which a bridge step is available (the slice's
+    # review, W1: the fuzz solves that run again met theirs in runaway iterates)
+    assert (
+        "an inner solve met a singular step on which a bridge step is available (such a step, or "
+        "any other singular step on which one is: the 6 fuzz solves that run again met theirs in "
+        "runaway iterates, at flows of 1e6 m³/s and more)"
+    ) in bridges
     assert "Of 903 such test networks, 168 did not converge on 1.6.6 and all now converge" in (
         bridges
     )
+    # the closed forms of the 168 themselves, not the worst over the 735 that converged before
+    # (the slice's review, W2)
+    assert (
+        "(no flow and every EGL exactly the reservoir's 10 m before a plug; before an assigned "
+        "flow, its flow exactly and its heads within 1.84e-16 relative of the closed form)"
+    ) in bridges
+    assert "7.3e-11" not in bridges
     assert "none of the 735 that converged changed" in bridges
     # the design review's change 1: a failed re-run's message, and only then
     assert (
         "a check valve facing the wrong way or an active PSV beyond the valve now reads 'no "
         "reservoir or reference node reaches"
     ) in bridges
+    # ... an FCV's as built (the slice's review, W3)
+    assert (
+        "an FCV beyond it, whose 1.6.6 message gave its own reason and then the singular step, now "
+        "gives its own reason alone"
+    ) in bridges
+    # ... as reliable as 1.6.6's loop (the slice's review, C2-2)
+    assert (
+        "That reason is the status rules' own, as reliable as 1.6.6's loop, which can end on a "
+        "false 'no steady state' where a control was closed by its failed-solve fallback (two PRVs "
+        "in series before nearly closed valves)"
+    ) in bridges
+    # ... and neither stands on a rule decided within round-off, nor with pressures that overflow
+    # (the slice's review, F1, F2 and F3)
+    assert (
+        "Neither the run again's answer nor its reason stands where a status rule on its way was "
+        "decided within the round-off of the EGLs at its element's ends"
+    ) in bridges
+    assert "converged closed with the other path carrying the whole 0.05 m³/s" in bridges
+    assert "nor a converged answer whose pressures are not finite numbers" in bridges
     assert "otherwise the first run's message stands, word for word" in bridges
-    assert "Iteration counts include both runs." in bridges
+    # counts, but for the deadline's (the slice's review, C2-4 and W4)
+    assert (
+        "Iteration counts include both runs, except where the request's time budget runs out "
+        "during the run again, where the first run's answer keeps its own counts."
+    ) in bridges
+    assert "Iteration counts include both runs." not in bridges
     # what still fails, the design's and the measurement's (§5: recorded)
     assert "two nearly closed valves in parallel into one dead part" in bridges
     assert "c = 1e240 and 1e274 s²/m⁵" in bridges
     assert "some of which converge with one OpenBLAS kernel and not with the other" in bridges
     # the deadline's price (the design review's change 3), as measured once the bridge step's
-    # part sums were one product: 4.7 s at most on the measurement's constructed networks (44 s
-    # before, the same answers to the bit), 0.31 s at most in the fuzz profiles
+    # part sums were one product and the PRV couplings' flows taken in order (the slice's review,
+    # C2-1), with its spread on a shared host (W5), and multiplied over a request's solves (F4)
     assert "where the budget runs out during it, the first run's answer stands" in bridges
-    assert "it took at most 0.31 s in the fuzz profiles" in bridges
-    assert "at most 4.7 s on constructed networks of up to 998 components" in bridges
+    assert "it took about 0.3 s in the fuzz profiles" in bridges
+    assert (
+        "and at most about 3.6 s on constructed networks of up to 999 components with up to 350 "
+        "PRVs (measured on a shared 4-CPU host, three runs on each OpenBLAS kernel: 2.5 to 3.6 s "
+        "where the run again ends at its iteration limit of 1000, 0.05 to 0.27 s where it "
+        "converges)"
+    ) in bridges
+    assert "at most 4.7 s" not in bridges
     assert "a solve near the request's time budget can now run out of it" in bridges
     assert "6 failing solves run again, fail again and keep their message" in bridges
+    assert "a request that solves many times runs again at every failing solve" in bridges
+    assert "its /system-curve took 0.38 s on 1.6.6 and the whole 45 s here" in bridges
+    # that comb as built, R1, the pump, a tee, R2, V0, 100 × (tee, gate, plug) and the assigned
+    # flow, and the points the deadline left, 25 on the review's run and 26 on the integrator's
+    # (a shared host's timing)
+    assert "a comb of 100 nearly closed gates behind one, 306 components" in bridges
+    assert "305 components" not in bridges
+    assert "25 or 26 of its 41 points not computed" in bridges
     # SB-2: the facts of a plain singular step
     assert plain_singular.startswith(
         "Where a Newton step's matrix is singular and no weight lost in rounding is found"
@@ -784,6 +836,15 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "the solve with it active diverged" in held
     assert "on 1.6.6 only the closed state's 'no reservoir … reaches …' was given" in held
     assert "the final reason, which is unchanged" in held
+    # ... only where the setpoint's pressure head can be the cause (the slice's review, C2-3, F5)
+    assert (
+        "the pressure head p/(ρ g) of its setpoint not a finite number or above half the largest "
+        "floating-point number in magnitude"
+    ) in held
+    assert (
+        "A held head that overflows only through its velocity head at a flow that ran away names "
+        "nothing."
+    ) in held
     assert "states its status rule's bound in words" in held
     # OP-1/OP-2: the reading at a reported flow of 0
     assert reading.startswith("An orifice plate whose flow is reported as 0 while")

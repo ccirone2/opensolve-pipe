@@ -1017,6 +1017,25 @@ class BridgeSteps:
     """Singular steps met, and not taken, on which a bridge step was available."""
     taken: int = 0
     """Bridge steps taken."""
+    unresolved: list["UnresolvedRule"] = field(default_factory=list)
+    """In a run that takes bridge steps, the status rules whose result would change with the
+    heads they read moved within the round-off of the EGLs at their elements' ends
+    (``status._update_controls``; the slice's review, F1 and F2), each the first such decision of
+    its element."""
+
+
+@dataclass(frozen=True)
+class UnresolvedRule:
+    """A status rule decided within the round-off of the EGLs at its element's ends, in a run
+    taking bridge steps (``BridgeSteps.unresolved``): with each head it reads moved by up to
+    ``roundoff``, its result changes, so the heads cannot tell what it decided."""
+
+    element_id: str
+    kind: str
+    """The element's kind in words ('check valve', 'PRV', 'pump', …)."""
+    roundoff: float
+    """m: ENERGY_ROUNDOFF × the larger magnitude of the EGLs at the element's ends, the energy
+    stop test's round-off term there (``energy_tolerances``)."""
 
 
 def dangling_bridges(sc: IntArray, ec: IntArray, nf: int) -> list[int]:
@@ -1145,8 +1164,10 @@ def bridge_step(
     the step, though the steady state is determined. Cut, nothing small is added to anything:
 
     - each part beyond a bridge takes the bridge's flow change from its own continuity, the rows
-      of the step's equations for its columns summed (exact: the links inside it cancel, and the
-      bridges of the parts hanging from it are known first);
+      of the step's equations for its columns summed (exact: the links inside it cancel, and
+      every other bridge its sums carry is known first: those of the parts hanging from it, and
+      the pipe on an active PRV's or PSV's held port that the valve's coupling, ``m21``, puts in
+      its other port's row, another part's bridge; the slice's review, C2-1);
     - the part with the fixed heads is solved as usual, with the bridges' flows known;
     - each part beyond, from the ground outward, takes the head at the bridge's far end from the
       bridge's own law at its new flow, h(Q + dQ) = (H_start + dH_start) − (H_end + dH_end),
@@ -1156,11 +1177,12 @@ def bridge_step(
       at that head;
     - each kept link's flow change is Newton's, −(e + A12 dH)/(dh/dQ).
 
-    A part whose summed continuity carries a link it does not hang from, or a coefficient other
-    than ±1 (an active PRV's or PSV's coupling to the pipe on its held port, ``m21``), is not its
-    own: it stays joined to its parent, and the parts are found again. None where no bridge is
-    left, a part's own system is still singular (a weight lost inside a part: two nearly closed
-    valves in parallel into one dead part, a 2-edge cut), a coupling joins two parts, or a
+    A part whose summed continuity carries a kept link, or a coefficient other than ±1 (where an
+    active PRV's or PSV's coupling adds to a link's own entry), is not its own: it stays joined
+    to its parent, and the parts are found again. None where no bridge is left, a part's own
+    system is still singular (a weight lost inside a part: two nearly closed valves in parallel
+    into one dead part, a 2-edge cut), a coupling joins two parts, the parts' flows have no order
+    in which every other bridge a part's sums carry comes first (a cycle of couplings), or a
     bridge's law at its new flow raises or is not finite. ``laws``, ``q``, ``h``: the Newton
     links' laws, flows and head losses at the iterate."""
     nl = d_inv.size
@@ -1213,15 +1235,30 @@ def bridge_step(
     if np.any((kept.data != 0.0) & (member[kept.row] != member[kept.col])):
         return None
     k_matrix = kept.tocsr()
+    owner = {up[part]: part for part in parts}
+    needs = {part: {owner[p] for p in sums[part] if p != up[part]} for part in parts}
+    """The parts whose bridges' flow changes a part's summed continuity carries besides its own:
+    those hanging from it, and the part beyond the pipe on an active PRV's or PSV's held port
+    where the valve's coupling puts that pipe's flow in this part's rows (the slice's review,
+    C2-1: taken in breadth-first order alone, that part's could still be 0 here)."""
     dq = np.zeros(nl)
-    for part in reversed(order):  # the parts hanging from each part come first
-        bridge = up[part]
-        terms = sums[part]
-        if bridge not in terms:
-            return None
-        rows = columns[part]
-        others = [sign * float(dq[p]) for p, sign in terms.items() if p != bridge]
-        dq[bridge] = -math.fsum([*(float(c) for c in continuity[rows]), *others]) / terms[bridge]
+    done: set[int] = set()
+    pending = list(reversed(order))  # the parts hanging from each part come first
+    while pending:
+        ready = [part for part in pending if needs[part] <= done]
+        if not ready:
+            return None  # the couplings and the bridges form a cycle: no part can go first
+        for part in ready:
+            bridge = up[part]
+            terms = sums[part]
+            if bridge not in terms:
+                return None
+            rows = columns[part]
+            others = [sign * float(dq[p]) for p, sign in terms.items() if p != bridge]
+            total = math.fsum([*(float(c) for c in continuity[rows]), *others])
+            dq[bridge] = -total / terms[bridge]
+            done.add(part)
+        pending = [part for part in pending if part not in done]
     rhs = continuity - m21 @ (kept_inv * energy) + m21 @ np.where(is_cut, dq, 0.0)
     dh = np.zeros(nf)
     near = columns.get(-1, np.zeros(0, dtype=np.int64))

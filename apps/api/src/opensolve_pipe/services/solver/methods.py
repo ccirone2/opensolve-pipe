@@ -8,6 +8,8 @@ assumptions; and the software versions, with the calculation-method version. Eve
 is a constant the solver uses or a value of this solve.
 """
 
+from collections.abc import Sequence
+
 import CoolProp
 import fluids
 import numpy as np
@@ -35,6 +37,7 @@ from .gga import (
     ENERGY_TOL,
     JACOBIAN_FLOOR_RELATIVE,
     ZERO_FLOW_RTOL,
+    UnresolvedRule,
 )
 from .labels import fitting_name, pipe_name
 from .library import load_pipe_materials
@@ -551,39 +554,78 @@ def libraries() -> dict[str, str]:
 
 
 BRIDGE_STEPS = (
-    "A Newton step whose matrix SuperLU finds singular, where a nearly closed valve's weight "
-    "1/(dh/dQ) is lost in rounding beside far larger ones before a dead end or an assigned flow, "
-    "can be taken block by block: every link that alone joins a part of the network with no "
-    "fixed or held head to the rest (a bridge, Tarjan's algorithm) is cut, the part's flow follows "
-    "from its own continuity and its head from the bridge's own law at that flow, solved exactly, "
-    "and the rest is solved as usual."
+    "A Newton step whose matrix SuperLU finds singular can be taken block by block where links "
+    "alone join parts of the network with no fixed or held head to the rest (as where a nearly "
+    "closed valve's weight 1/(dh/dQ) is lost in rounding beside far larger ones before a dead end "
+    "or an assigned flow): every such link (a bridge, Tarjan's algorithm) is cut, the part's flow "
+    "follows from its own continuity and its head from the bridge's own law at that flow, solved "
+    "exactly, and the rest is solved as usual."
 )
-"""The bridge step (``gga.bridge_step``; proposal solver-limits.md §5 SB-1, method 1.6.7)."""
+"""The bridge step (``gga.bridge_step``; proposal solver-limits.md §5 SB-1, method 1.6.7), worded
+by what triggers it, any singular step on which a bridge step is available (the slice's review,
+W1: the fuzz solves that run again met theirs in runaway iterates, none at a nearly closed
+valve)."""
+
+
+def _unresolved_words(rules: Sequence[UnresolvedRule]) -> str:
+    """The status rules a run again decided within the round-off of the EGLs at their elements'
+    ends (``status._note_unresolved``), in words: "the status rule of check valve 'CV' decided
+    within the round-off of the EGLs at its ends (±393 m, 4ε times the larger of them)"."""
+    if len(rules) == 1:
+        [rule] = rules
+        return (
+            f"the status rule of {rule.kind} '{rule.element_id}' decided within the round-off of "
+            f"the EGLs at its ends (±{rule.roundoff:.3g} m, 4ε times the larger of them)"
+        )
+    named = [f"{u.kind} '{u.element_id}' (±{u.roundoff:.3g} m)" for u in rules]
+    listed = ", ".join(named[:-1]) + " and " + named[-1]
+    return (
+        f"the status rules of {listed} decided within the round-off of the EGLs at their "
+        "elements' ends (4ε times the larger of them)"
+    )
 
 
 def _bridge_items(outer: OuterLoopResult) -> list[str]:
     """The methods item of a solve run again with bridge steps (``status.run_outer_loop``, step
-    4; ``OuterLoopResult.bridge_rerun``), saying which answer stands and why; none otherwise."""
+    4; ``OuterLoopResult.bridge_rerun``), saying what triggered it and which answer stands and
+    why; none otherwise (the slice's review, W1 and W4)."""
     if outer.bridge_rerun is None:
         return []
-    again = "Its first run did not converge and met such a step; run again taking bridge steps"
+    again = (
+        "Its first run did not converge and met a singular Newton step on which a bridge step was "
+        "available; run again taking bridge steps"
+    )
+    both = "the iterations of both runs counted."
+    unresolved = (
+        _unresolved_words(outer.bridge_unresolved) if outer.bridge_rerun == "unresolved" else ""
+    )
     stands = {
         "converged": (
             f"{again} ({outer.bridge_steps} taken), it converged, and that answer stands, the "
             "Newton and outer iterations of both runs counted."
         ),
         "its_reason": (
-            "Its first run ended on such a step; run again taking bridge steps, its inner solves "
-            "got past it, and it ended for the reason its message gives, which stands, the "
-            "iterations of both runs counted."
+            "Its first run ended on a singular Newton step; run again taking bridge steps, its "
+            "inner solves got past it, and it ended for the reason its message gives, which "
+            f"stands, {both}"
         ),
         "first_stands": (
-            f"{again}, it did not converge either, and the first run's message stands, the "
-            "iterations of both runs counted."
+            f"{again}, it did not converge either, and the first run's message stands, {both}"
+        ),
+        "unresolved": (
+            f"{again}, {unresolved}, where no head difference "
+            "smaller than that can be told, so neither its answer nor its reason stands, and the "
+            f"first run's message stands, {both}"
+        ),
+        "overflow": (
+            f"{again}, it converged, but its EGLs give pressures beyond the largest "
+            f"floating-point number ({float(np.finfo(np.float64).max):.6g} Pa) in magnitude, so "
+            f"its answer does not stand, and the first run's message stands, {both}"
         ),
         "out_of_time": (
             f"{again}, the request's time budget ran out, and the first run's answer stands as "
-            "it was."
+            "it was, its iteration counts the first run's alone (the run again's are not "
+            "counted)."
         ),
     }[outer.bridge_rerun]
     return [f"{BRIDGE_STEPS} {stands}"]

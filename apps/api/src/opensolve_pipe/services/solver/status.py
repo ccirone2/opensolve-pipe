@@ -127,6 +127,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
+from functools import partial
 from typing import Literal, NamedTuple
 
 import numpy as np
@@ -150,12 +151,14 @@ from .flags import make_flag
 from .gga import (
     CONTINUITY_ATOL,
     CONTINUITY_RTOL,
+    ENERGY_ROUNDOFF,
     SINGULAR,
     STEADY_DECLINE_ITERATIONS,
     BridgeSteps,
     FloatArray,
     GgaResult,
     SteadyDecline,
+    UnresolvedRule,
     disconnected_message,
     solve_gga,
 )
@@ -618,12 +621,15 @@ def _update_controls(
     branches: "dict[str, BranchTracker] | None" = None,
     held_pumps: Collection[str] = (),
     record: dict[str, PumpTest] | None = None,
+    bridges: BridgeSteps | None = None,
 ) -> list[str]:
     """Apply the status rules (design §5.1-5.3); the ids of the elements that changed.
     ``branches``: the Crane branches, whose held legs bound the free-level sections their ports
     lie in (``_border_constraints``). ``held_pumps``: fixed-speed pumps held running above
     their shutoff head, which follow ``held_pump_status`` (``_no_fixed_point``). ``record``
     collects each fixed-speed pump's test where its own rule is applied (``PumpTest``).
+    ``bridges``: the record of a run taking bridge steps, in which each rule applied with its
+    element's heads is checked against their round-off (``_note_unresolved``).
 
     Sections whose level is free (``closed_off_sections``) have exact head differences inside:
     a closed-off section's zero-flow heads, a floating section's solved heads (on an arbitrary
@@ -689,39 +695,48 @@ def _update_controls(
                 levelled.append(control)
         elif control.kind == "pump":
             pump = built.pumps[control.component_id]
-            gain = head(pump.discharge) - head(pump.suction)
+            h_d, h_s = head(pump.discharge), head(pump.suction)
+            gain = h_d - h_s
+            q = float(flows[control.link])
             if pump.control is None:
                 s = pump.component.speed
                 shutoff = pump.curve.shutoff_head(s)
-                q = float(flows[control.link])
                 peak = pump.curve.highest_point(s) if control.component_id in held_pumps else None
-                control.status = (
-                    pump_status(old, gain, q, shutoff)
-                    if peak is None
-                    else held_pump_status(old, gain, q, shutoff, peak.head)
+                pump_rule = partial(
+                    _fixed_speed_rule, old, q, shutoff, None if peak is None else peak.head
                 )
+                control.status = pump_rule(h_d, h_s)
+                _note_unresolved(bridges, control, h_d, h_s, pump_rule)
                 if record is not None:
                     record[control.component_id] = PumpTest(old, control.status, gain, q)
             else:
-                q = float(flows[control.link])
-                control.status = controlled_pump_status(old, gain, q, pump.control)
+                pump_rule = partial(_speed_controlled_rule, old, q, pump.control)
+                control.status = pump_rule(h_d, h_s)
+                _note_unresolved(bridges, control, h_d, h_s, pump_rule)
         else:
             data = built.valves[control.component_id]
             h1 = head(data.inlet)
             h2 = head(data.outlet)
             q = float(flows[control.link])
             if control.kind in ONE_WAY:
-                control.status = check_valve_status(old, h1 - h2, q, data.cracking_head)
+                valve_rule = partial(_one_way_rule, old, q, data.cracking_head)
             elif control.kind == "fcv":
                 valve = data.component
                 assert isinstance(valve, ControlValve)
-                control.status = fcv_status(
-                    old, h1, h2, q, valve.setpoint, open_loss(data, valve.setpoint)
+                valve_rule = partial(
+                    _fcv_rule, old, q, valve.setpoint, open_loss(data, valve.setpoint)
                 )
             else:
-                hset = setpoint_head(built, data, flows)
-                rule = prv_status if control.kind == "prv" else psv_status
-                control.status = rule(old, h1, h2, hset, open_loss(data, q), q)
+                valve_rule = partial(
+                    _held_rule,
+                    prv_status if control.kind == "prv" else psv_status,
+                    old,
+                    setpoint_head(built, data, flows),
+                    open_loss(data, q),
+                    q,
+                )
+            control.status = valve_rule(h1, h2)
+            _note_unresolved(bridges, control, h1, h2, valve_rule)
         if control.status is not old:
             changed.append(control.component_id)
     if levelled:
@@ -744,6 +759,78 @@ def _update_controls(
             controls[cid].status = status
             changed.append(cid)
     return changed
+
+
+def _fixed_speed_rule(
+    old: Status, q: float, shutoff: float, peak: float | None, h_d: float, h_s: float
+) -> Status:
+    """A fixed-speed pump's rule at the heads of its discharge and suction (``pump_status``, or
+    ``held_pump_status`` with its curve's highest point ``peak`` where it is held running)."""
+    gain = h_d - h_s
+    if peak is None:
+        return pump_status(old, gain, q, shutoff)
+    return held_pump_status(old, gain, q, shutoff, peak)
+
+
+def _speed_controlled_rule(
+    old: Status, q: float, control: PumpControlData, h_d: float, h_s: float
+) -> Status:
+    """A speed-controlled pump's rule at the heads of its discharge and suction."""
+    return controlled_pump_status(old, h_d - h_s, q, control)
+
+
+def _one_way_rule(old: Status, q: float, cracking_head: float, h1: float, h2: float) -> Status:
+    """A check or relief valve's rule at the heads of its inlet and outlet."""
+    return check_valve_status(old, h1 - h2, q, cracking_head)
+
+
+def _fcv_rule(old: Status, q: float, q_set: float, hml: float, h1: float, h2: float) -> Status:
+    """An FCV's rule at the heads of its inlet and outlet."""
+    return fcv_status(old, h1, h2, q, q_set, hml)
+
+
+def _held_rule(
+    rule: Callable[[Status, float, float, float, float, float], Status],
+    old: Status,
+    hset: float,
+    hml: float,
+    q: float,
+    h1: float,
+    h2: float,
+) -> Status:
+    """A PRV's or PSV's rule (``prv_status``, ``psv_status``) at the heads of its inlet and
+    outlet."""
+    return rule(old, h1, h2, hset, hml, q)
+
+
+def _note_unresolved(
+    bridges: BridgeSteps | None,
+    control: Control,
+    h1: float,
+    h2: float,
+    rule: Callable[[float, float], Status],
+) -> None:
+    """In a run taking bridge steps, record a status rule decided within the round-off of the
+    EGLs at its element's ends (``gga.BridgeSteps.unresolved``; the slice's review, F1 and F2):
+    its result, ``rule`` at the heads (h1, h2) it reads, changes with either of them moved by
+    r = ENERGY_ROUNDOFF × max(|h1|, |h2|), the energy stop test's round-off term there
+    (``gga.energy_tolerances``), which is all the solve determines a head, or the difference of
+    two across a link, to. Beyond a nearly closed valve the EGLs reach 1e16 m and more, where r
+    is metres to hundreds of metres: a check valve's head difference, a few metres of loss and a
+    cracking head of 0.1 m, is lost in them, and its rule reads 0 m across it and closes it,
+    though the steady state has it open (the review's loop, EGLs of −4.4e17 m, r about 390 m).
+    Such a decision decides nothing, and an answer that rests on it does not stand
+    (``_bridge_rerun``). The first such decision of each element is kept. Nothing is recorded in
+    any other run, so every solve that converges without bridge steps is unchanged."""
+    if bridges is None or not bridges.take:
+        return
+    if any(u.element_id == control.component_id for u in bridges.unresolved):
+        return
+    r = ENERGY_ROUNDOFF * max(abs(h1), abs(h2))
+    decided = rule(h1, h2)
+    moved = ((h1 - r, h2), (h1 + r, h2), (h1, h2 - r), (h1, h2 + r))
+    if any(rule(a, b) is not decided for a, b in moved):
+        bridges.unresolved.append(UnresolvedRule(control.component_id, KIND_NAMES[control.kind], r))
 
 
 def _runaway_status(
@@ -2029,12 +2116,17 @@ class ClosedTrial(NamedTuple):
     """Newton iterations over every solve of the trial."""
 
 
-BridgeRerun = Literal["converged", "its_reason", "first_stands", "out_of_time"]
+BridgeRerun = Literal[
+    "converged", "its_reason", "first_stands", "unresolved", "overflow", "out_of_time"
+]
 """Which answer stands after the runs again with bridge steps (``run_outer_loop``, step 4;
 ``_bridge_rerun``): 'converged', theirs, converged; 'its_reason', theirs, not converged, where the
 first ended on a singular step and they end for a reason of the network's, not on an inner
-solve that failed; 'first_stands', the first's, they too not converged; 'out_of_time', the
-first's, the request's deadline reached during them."""
+solve that failed; 'first_stands', the first's, they too not converged; 'unresolved', the
+first's, where theirs would stand but rests on a status rule decided within the round-off of
+the EGLs at its element's ends (``gga.BridgeSteps.unresolved``); 'overflow', the first's, where
+they converged with EGLs whose pressures are not finite numbers (``_pressures_finite``);
+'out_of_time', the first's, the request's deadline reached during them."""
 
 
 @dataclass
@@ -2082,6 +2174,9 @@ class OuterLoopResult:
     bridge_steps: int = 0
     """The bridge steps taken by the inner solves of the run whose answer stands
     (``gga.BridgeSteps.taken``)."""
+    bridge_unresolved: tuple[UnresolvedRule, ...] = ()
+    """Where ``bridge_rerun`` is 'unresolved', the status rules of the runs again decided within
+    the round-off of the EGLs at their elements' ends (``gga.BridgeSteps.unresolved``)."""
 
     @property
     def residual_solve(self) -> GgaResult:
@@ -2220,17 +2315,32 @@ def _bridge_rerun(
     runs: Callable[[BridgeSteps, tuple[int, int]], OuterLoopResult],
 ) -> OuterLoopResult:
     """Step 4 of ``run_outer_loop`` (proposal solver-limits.md §5 SB-1, with the design review's
-    changes): the runs again, every inner solve taking bridge steps, their counts after the
-    first's. Which answer stands (``OuterLoopResult.bridge_rerun``):
+    changes and the slice's review's): the runs again, every inner solve taking bridge steps,
+    their counts after the first's. Which answer stands (``OuterLoopResult.bridge_rerun``):
     - theirs where they converge;
     - theirs where they do not, the first ended on a singular step (``_ends_singular``), and
-      they end for another reason, not on an inner solve that failed (``_ends_failed``): their
-      bridge steps got the inner solves through, and what stops the solve is the network's own
-      (no steady state carrying an assigned flow, controls over-controlled, statuses that
-      oscillate). With no steady state beyond a nearly closed valve, a check valve facing the
-      wrong way or an active PSV there, the first run blames the valve, which isolating would
-      not mend, and theirs says that no reservoir reaches the assigned flow and what closes it
-      off (the design review's change 1);
+      they end for another reason, not on an inner solve that failed (``_ends_failed``): no
+      steady state carrying an assigned flow, controls over-controlled, statuses that
+      oscillate. That ending is the status rules' own, as 1.6.6's loop ends where no singular
+      step stops it, and as reliable as that loop: with no steady state beyond a nearly closed
+      valve, a check valve facing the wrong way or an active PSV there, the first run blames the
+      valve, which isolating would not mend, and theirs says that no reservoir reaches the
+      assigned flow and what closes it off (the design review's change 1). The loop can end on a
+      false "no steady state" where a control was closed by its failed-solve fallback
+      (``_open_bad_valves``), as 1.6.6's does: two PRVs in series before nearly closed valves
+      (the slice's review, C2-2: its fuzz seed 610 as listed, whose reversed listing converges
+      with the first PRV active and the second open, a state every rule keeps; 1.6.6 itself ends
+      so at the third valve's Cv 3e-5, in both listings);
+    - but neither of those where a status rule of theirs was decided within the round-off of the
+      EGLs at its element's ends (``gga.BridgeSteps.unresolved``, ``_note_unresolved``; the
+      slice's review, F1 and F2): beyond a nearly closed valve the EGLs reach 1e16 m and more, a
+      check valve's head difference is lost in them, and its rule closed it there, giving a
+      converged answer with the wrong flow split and reasons ("no reservoir … reaches …",
+      "statuses oscillate …") where a steady state with it open exists. The first's answer
+      stands ('unresolved'), the rules named in the methods summary;
+    - nor a converged answer whose EGLs give a static pressure, or a difference of two, that is
+      not a finite number (``_pressures_finite``; the slice's review, F3): its pressures would be
+      reported as '-inf Pa' and null. The first's answer stands ('overflow');
     - otherwise the first's, its message bit for bit, its counts those of both (review H2):
       where they too end on an inner solve that failed (a singular step that no bridge step
       reaches, as two nearly closed valves in parallel into one dead part, a 2-edge cut; or their
@@ -2242,30 +2352,60 @@ def _bridge_rerun(
 
     The request's time budget (D10, 45 s; ``budget.py``): the solver checks it at every outer and
     Newton iteration, so a re-run that reaches the deadline stops at its next check, and the
-    first's not-converged answer stands as it is (counts included), never a deadline error in its
-    place: a solve's own result is unchanged. Its time still comes out of the request's budget, so
-    later work of the same request (a system curve's further points, a goal seek's further
-    trials, a pump group's further curves) can reach the deadline sooner and be reported as not
-    computed, as any work past the deadline is. Only failing solves with a bridgeable singular
-    step re-run (1 of 1,200 fuzz seeds in the design review's census); a client that has gone
-    still cancels it (SolveCancelledError is not caught)."""
+    first's not-converged answer stands as it is, with its own counts (the re-run's iterations
+    are not counted: they are lost with the exception), never a deadline error in its place: a
+    solve's own result is unchanged. Its time still comes out of the request's budget, so later
+    work of the same request (a system curve's further points, a goal seek's further trials, a
+    pump group's further curves) can reach the deadline sooner and be reported as not computed,
+    as any work past the deadline is; a request that solves many times runs again at every
+    failing solve (the slice's review, F4: a comb of 100 nearly closed gates behind one, 306
+    components, its /system-curve 0.38 s on 1.6.6 and the whole 45 s here, 25 or 26 of its 41
+    points not computed). Only failing solves with a bridgeable singular step re-run (6 of the 9,000
+    fuzz seeds with SkylakeX's OpenBLAS kernel, 5 with Haswell's, in the measurement); a client
+    that has gone still cancels it (SolveCancelledError is not caught)."""
     steps = BridgeSteps(take=True)
     try:
         again = runs(steps, (first.outer_iterations, first.inner_iterations))
     except SolveDeadlineError:
         _restore_laws(built, first)
         return replace(first, bridge_rerun="out_of_time")
-    if again.converged:
-        return replace(again, bridge_rerun="converged")
-    if _ends_singular(first) and not _ends_failed(again):
-        return replace(again, bridge_rerun="its_reason")
+    outcome: BridgeRerun = "first_stands"
+    if again.converged or (_ends_singular(first) and not _ends_failed(again)):
+        if steps.unresolved:
+            outcome = "unresolved"
+        elif not again.converged:
+            return replace(again, bridge_rerun="its_reason")
+        elif _pressures_finite(built, again):
+            return replace(again, bridge_rerun="converged")
+        else:
+            outcome = "overflow"
     _restore_laws(built, first)
     return replace(
         first,
         outer_iterations=again.outer_iterations,
         inner_iterations=again.inner_iterations,
-        bridge_rerun="first_stands",
+        bridge_rerun=outcome,
+        bridge_unresolved=tuple(steps.unresolved) if outcome == "unresolved" else (),
     )
+
+
+def _pressures_finite(built: BuiltNetwork, outcome: OuterLoopResult) -> bool:
+    """Whether every total pressure ρ g (H − z) that the EGLs H of ``outcome``'s answer give at
+    the network's nodes with a head (NaN: closed off), and the difference of the largest and
+    the least, is a finite number (the slice's review, F3). Not so, the result would report its
+    nodes' pressures and a valve's pressure drop as '-inf Pa' in words and null for the declared
+    numbers: an EGL of −1e306 m in water (c = 1e306 s²/m⁵ before 1 m³/s out) is finite, ρ g times
+    it is not. Every static pressure is ρ g (H − z) less the port's dynamic pressure, finite at
+    the flows of a converged answer."""
+    heads = np.asarray(outcome.gga.heads, dtype=np.float64)
+    known = ~np.isnan(heads)
+    if not np.any(known):
+        return True
+    z = np.array([node.elevation for node in built.network.nodes], dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        p = built.fluid.density * built.g * (heads[known] - z[known])
+        spread = float(np.max(p)) - float(np.min(p))
+    return bool(np.all(np.isfinite(p))) and math.isfinite(spread)
 
 
 def _ends_singular(outcome: OuterLoopResult) -> bool:
@@ -2299,13 +2439,15 @@ def _held_head_note(built: BuiltNetwork, outcome: OuterLoopResult) -> OuterLoopR
     cause is the pressure head p/(ρ g) of its setpoint, which overflows at the schema's bounds
     (−1e5 Pa(g) in a fluid below about 5.67e-305 kg/m³, 1e8 Pa(g) below about 5.67e-302 kg/m³),
     or lies at the largest double with the balance at it overflowing (the design review's
-    wording: the head, not the density). "PRV 'V1' could not be solved active: the pressure head
-    p/(ρ g) of its setpoint, p = -100000 Pa(g) at ρ = 5e-305 kg/m³, is above the largest
-    floating-point number, 1.79769e+308 m, in magnitude, and the solve with it active diverged
-    (that solve's message); the solve ends with it closed: " and the message, several such notes
-    joined by "; ". The final reason is unchanged after them. Refusal was rejected: such a valve
-    between two reservoirs converges with a meaningful answer, and a held head at the largest
-    double is finite. No text prints 'inf'."""
+    wording: the head, not the density); a valve whose setpoint head is not beyond half the
+    largest double is not named (``_setpoint_head_overflows``; the slice's review, C2-3). "PRV
+    'V1' could not be solved active: the pressure head p/(ρ g) of its setpoint, p = -100000 Pa(g)
+    at ρ = 5e-305 kg/m³, is above the largest floating-point number, 1.79769e+308 m, in
+    magnitude, and the solve with it active diverged (that solve's message); the solve ends with
+    it closed: " and the message, several such notes joined by "; ". The final reason is
+    unchanged after them. Refusal was rejected: such a valve between two reservoirs converges
+    with a meaningful answer, and a held head at the largest double is finite. No text prints
+    'inf'."""
     if outcome.converged or not outcome.held_divergences:
         return outcome
     notes: list[str] = []
@@ -2351,8 +2493,9 @@ def _held_heads_diverged(
 ) -> list[str]:
     """The active PRVs and PSVs of a failed inner solve that diverged on the head each holds: its
     held head not a finite number (``gga.NonFiniteLaw`` 'held head'), or an energy balance at
-    the head it holds not one (``gga.NonFiniteBalance``, fixed by it); each once, in the order
-    the solve names them (proposal solver-limits.md §5 SB-4; ``_held_head_note``)."""
+    the head it holds not one (``gga.NonFiniteBalance``, fixed by it), where the pressure head
+    of its setpoint can be why (``_setpoint_head_overflows``); each once, in the order the solve
+    names them (proposal solver-limits.md §5 SB-4; ``_held_head_note``)."""
     named = [x.element_id for x in result.nonfinite_laws if x.value == "held head"]
     named += [
         holder
@@ -2371,9 +2514,24 @@ def _held_heads_diverged(
             and data.component.valve_type in ("prv", "psv")
             and control is not None
             and control.status is Status.ACTIVE
+            and _setpoint_head_overflows(built, data.component)
         ):
             found.append(cid)
     return found
+
+
+def _setpoint_head_overflows(built: BuiltNetwork, valve: ControlValve) -> bool:
+    """Whether the pressure head p/(ρ g) of a PRV's or PSV's setpoint can itself be why its held
+    head z + p/(ρ g) + v²/(2g), or an energy balance at that head, is not a finite number: it is
+    not one, or it exceeds half the largest double in magnitude (the slice's review, C2-3 and
+    F5). |a − b| ≤ |a| + |b|, so a sum or difference of two heads overflows only if one of them
+    exceeds half the largest double; below that, the overflow came from another term, the
+    velocity head v²/(2g) at a flow that ran away (the review's fuzz seeds 34 and 211, at flows of
+    9.3e185 and 1.9e203 m³/s, a PSV at 5.1088 m and a PRV at 20.4352 m, both named before as if
+    their setpoint were the cause), and the valve is not named for it. 4a and 4b (not a finite
+    number) and 4e (−1.79769e308 m) are named."""
+    head = valve.setpoint / (built.fluid.density * built.g)
+    return not math.isfinite(head) or abs(head) > float(np.finfo(np.float64).max) / 2.0
 
 
 def _outer_loop(
@@ -2650,7 +2808,15 @@ def _outer_loop(
         if not (sequential and changed):
             record: dict[str, PumpTest] = {}
             updates = _update_controls(
-                built, result, controls, states, solved_before, branches, held_pumps, record
+                built,
+                result,
+                controls,
+                states,
+                solved_before,
+                branches,
+                held_pumps,
+                record,
+                bridges=bridges,
             )
             pump_tests[history[-1]] = record
             if single and len(set(updates)) > 1:
@@ -3317,7 +3483,15 @@ def _closed_state_holds(
             return ClosedTrial(False, unsettled, result, settled, iterations)
         record: dict[str, PumpTest] = {}
         changed = _update_controls(
-            built, result, trial, states, None, settled, set(held) - {pump_id}, record
+            built,
+            result,
+            trial,
+            states,
+            None,
+            settled,
+            set(held) - {pump_id},
+            record,
+            bridges=bridges,
         )
         test = record.get(pump_id)
         gain = None if test is None else test.gain

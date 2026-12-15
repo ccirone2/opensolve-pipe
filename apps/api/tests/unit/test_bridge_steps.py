@@ -20,6 +20,7 @@ evaluation (a few units in the last place of each term), and the flows within th
 stop test (CONTINUITY_RTOL × the largest flow + CONTINUITY_ATOL at each node on the path).
 """
 
+import itertools
 import math
 import re
 from fractions import Fraction
@@ -781,3 +782,438 @@ def test_the_bridge_step_is_the_exact_newton_step_with_the_bridges_law_solved_ex
         assert abs(dh[j] - float(exact_dh[j])) <= 8 * np.spacing(scale[j]), j
     for p in range(nl):
         assert dq[p] == pytest.approx(float(exact_dq[p]), rel=8 * np.finfo(float).eps), p
+
+
+# --------------------------------------------------------------------------- the slice's review
+
+
+def prv_coupled(order: tuple[int, ...]) -> Project:
+    """R1 (100 m) -> L1 -> PRV PR (active, 1e5 Pa(g)) -> L2 -> V2 (Cv 1e-6) -> L3 -> AF1 (0.001
+    m³/s out), its connections listed in ``order`` (the slice's review, C2-1). PR's inlet column
+    hangs from L1 alone, and L2, the pipe on its held outlet, is the bridge of the part beyond;
+    PR's coupling (``m21``) puts L2's flow in the inlet's continuity, so the inlet part's flow
+    change needs L2's first, whichever part the listing makes the search reach first."""
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PR", "inlet"), pipes=pipe_list()),
+        connection("L2", ("PR", "outlet"), ("V2", "inlet"), pipes=pipe_list()),
+        connection("L3", ("V2", "outlet"), ("AF1", "port_1"), pipes=pipe_list()),
+    ]
+    data = project_dict(
+        [
+            reservoir("R1", level=100.0),
+            _control("PR", "prv", status="active", setpoint=1.0e5),
+            valve("V2", 1.0e-6),
+            assigned_flow("AF1", 0.001),
+        ],
+        [conns[i] for i in order],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0)])
+def test_a_prvs_coupled_bridge_flow_is_known_before_its_inlet_part_takes_its_own(
+    order: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The slice's review, C2-1: every bridge step taken is the exact Newton step, so it satisfies
+    its own linearised continuity, continuity + M21 dQ = 0, at every row to a few units in the
+    last place, whatever order the connections are listed in (HEAD: in orders (1, 0, 2) and (2,
+    1, 0) the search reaches the part beyond L2 first, the inlet part's flow change is taken with
+    L2's still 0, and the PRV inlet's row is left at the whole flow change, 1.39e-3 m³/s)."""
+    from opensolve_pipe.services.solver import gga
+
+    taken: list[tuple[np.ndarray, Any, np.ndarray]] = []
+    real = gga.bridge_step
+
+    def recorded(*args: Any) -> Any:
+        step = real(*args)
+        if step is not None:
+            continuity, m21 = args[6], args[4]
+            taken.append((continuity.copy(), m21, step[1].copy()))
+        return step
+
+    monkeypatch.setattr(gga, "bridge_step", recorded)
+    state = solve_project(prv_coupled(order))
+    assert state.converged, state.convergence.message
+    assert taken
+    for continuity, m21, dq in taken:
+        residual = continuity + m21 @ dq
+        scale = max(float(np.max(np.abs(continuity))), float(np.max(np.abs(dq))))
+        assert float(np.max(np.abs(residual))) <= 8 * np.spacing(scale), residual
+
+
+def _check(cid: str, cracking: float, resistance: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An active check valve on 0.1 m ports, cracking at ``cracking`` Pa."""
+    return {
+        **_control(cid, "check", status="active", crackingPressure=cracking),
+        **({"resistance": resistance} if resistance is not None else {}),
+    }
+
+
+LOOP_FLOW = 0.05
+"""m³/s: AF's flow out of ``check_loop``."""
+CHECK_K = 2.0
+"""The check valve's K in ``check_loop`` (test input)."""
+
+
+def check_loop(cv: float, cracking: float) -> Project:
+    """The slice's review, F1: R1 (20 m) -> L0 -> V1 (a gate, Cv ``cv``) -> L1 -> the ideal tee TA;
+    its run: L2 (10 m) -> CV (a check valve, K 2, cracking at ``cracking`` Pa) -> L3 (10 m) ->
+    the ideal tee TB; its branch: L4 (100 m) -> TB; TB's run -> L5 -> AF (0.05 m³/s out). The
+    steady state has CV open on the shorter path (``loop_split``)."""
+    data = project_dict(
+        [
+            reservoir("R1", level=20.0),
+            valve("V1", cv),
+            tee("TA"),
+            _check("CV", cracking, {"kind": "K", "value": CHECK_K}),
+            tee("TB"),
+            assigned_flow("AF", LOOP_FLOW),
+        ],
+        [
+            connection("L0", ("R1", "port_1"), ("V1", "inlet"), pipes=pipe_list()),
+            connection("L1", ("V1", "outlet"), ("TA", "run_inlet"), pipes=pipe_list()),
+            connection("L2", ("TA", "run_outlet"), ("CV", "inlet"), pipes=pipe_list(10.0)),
+            connection("L3", ("CV", "outlet"), ("TB", "run_inlet"), pipes=pipe_list(10.0)),
+            connection("L4", ("TA", "branch"), ("TB", "branch"), pipes=pipe_list(100.0)),
+            connection("L5", ("TB", "run_outlet"), ("AF", "port_1"), pipes=pipe_list()),
+        ],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+def loop_split(cracking: float) -> float:
+    """CV's flow in ``check_loop``, closed form: Q_cv + Q_4 = 0.05 m³/s, with the two paths'
+    losses equal, h_L2(Q_cv) + h_c + c_cv Q_cv² + h_L3(Q_cv) = h_L4(Q_4) (the tees ideal),
+    h_c = Δp_c/(ρ g), c_cv = K/(2 g A²) (D9), the pipes Darcy-Weisbach with fluids' Colebrook
+    (``pipe_loss``, which checks each flow turbulent), solved by Brent's method (scipy brentq)."""
+    from scipy.optimize import brentq
+
+    area = math.pi * D * D / 4.0
+    c_cv = CHECK_K / (2.0 * g * area * area)
+    h_c = cracking / (RHO * g)
+
+    def gap(q: float) -> float:
+        own = pipe_loss(q, 10.0) + h_c + c_cv * q * q + pipe_loss(q, 10.0)
+        return own - pipe_loss(LOOP_FLOW - q, 100.0)
+
+    return float(brentq(gap, 4.0e-3, LOOP_FLOW - 4.0e-3, xtol=1.0e-16))
+
+
+def test_the_loops_closed_form_holds_where_the_heads_resolve_the_check_valve() -> None:
+    """Guard of the next test's premise (it passes before the change too): at Cv 1e-3 the heads
+    beyond V1 are about 4.4e10 m and resolve CV's cracking head, and the solve converges with CV
+    open at the closed form's flow, within D6 (0.5 %)."""
+    state = solve_project(check_loop(1.0e-3, 1.0e3))
+    assert state.converged, state.convergence.message
+    assert state.valve_results["CV"].state == "open"
+    expected = loop_split(1.0e3)
+    assert state.valve_results["CV"].flow == pytest.approx(expected, rel=0.005)
+    assert state.link_results["L4"].flow == pytest.approx(LOOP_FLOW - expected, rel=0.005)
+
+
+def _bridge_item(state: SolvedState) -> str:
+    items = [i for s in state.trace.methods.sections for i in s.items if "bridge step" in i]
+    assert len(items) == 1, items
+    return items[0]
+
+
+@pytest.mark.parametrize(("cv", "cracking"), [(1.0e-6, 1.0e3), (1.0e-9, 1.0e3), (1.0e-9, 5.0e3)])
+def test_a_status_decided_within_the_heads_round_off_lets_no_bridged_answer_stand(
+    cv: float, cracking: float
+) -> None:
+    """The slice's review, F1: beyond V1 at Cv 1e-6 or 1e-9 the loop's EGLs are about −4.4e17 m,
+    where one unit in the last place is 64 m and the stop test's round-off allowance about 390 m,
+    and the head across CV (its cracking head 0.1 to 0.5 m and a few metres of loss) is lost in
+    them: they read 0 m across it, and its rule closed it, though the closed form has it open
+    carrying 0.032 m³/s. The run again with bridge steps converged so, every flow through L4
+    (HEAD: converged, CV closed at no flow). A status decided within the round-off of the EGLs at
+    its element's ends, here CV's, decides nothing: neither the run again's answer nor its reason
+    stands, and the first run's message stands, word for word, with the counts of both runs; the
+    methods item names CV and that round-off."""
+    project = check_loop(cv, cracking)
+    first = first_run(project)
+    assert not first.converged
+    state = solve_project(project)
+    assert not state.converged
+    assert state.convergence.message == first.message
+    assert state.convergence.message.startswith(SINGULAR)
+    assert "of 'V1'" in state.convergence.message
+    assert state.convergence.inner_iterations > first.inner_iterations
+    item = _bridge_item(state)
+    assert "the status rule of check valve 'CV' decided within the round-off" in item, item
+    assert "neither its answer nor its reason stands" in item
+    assert not re.search(r"\b(inf|nan)\b", item, re.IGNORECASE)
+
+
+def forward_check_beyond(cv: float, cracking: float) -> Project:
+    """The slice's review, F2: R1 (20 m) -> L0 -> V1 (Cv ``cv``) -> L3 -> CV (a check valve facing
+    the flow, active, cracking at ``cracking`` Pa) -> L5 -> AF (0.01 m³/s out). A steady state
+    exists, CV open carrying the flow (the same network with CV locked open converges so)."""
+    data = project_dict(
+        [
+            reservoir("R1", level=20.0),
+            valve("V1", cv),
+            _check("CV", cracking),
+            assigned_flow("AF", 0.01),
+        ],
+        [
+            connection("L0", ("R1", "port_1"), ("V1", "inlet"), pipes=pipe_list()),
+            connection("L3", ("V1", "outlet"), ("CV", "inlet"), pipes=pipe_list()),
+            connection("L5", ("CV", "outlet"), ("AF", "port_1"), pipes=pipe_list()),
+        ],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+def check_before_a_prv() -> Project:
+    """The slice's review's fuzz seed 98, written out: R1 (20 m) -> L0 -> V1 (Cv 1e-9) -> L3 ->
+    X2 (a check valve, 1e4 Pa) -> L5 -> the ideal tee T4; its run: L7 (1 m) -> PRV X6 (2e5
+    Pa(g)) -> L9 -> E8 (0.02 m³/s out); its branch: L11 -> E10 (a plug); Maximum iterations
+    100."""
+    data = project_dict(
+        [
+            reservoir("R1", level=20.0),
+            valve("V1", 1.0e-9),
+            _check("X2", 1.0e4),
+            tee("T4"),
+            _control("X6", "prv", status="active", setpoint=2.0e5),
+            assigned_flow("E8", 0.02),
+            plug("E10"),
+        ],
+        [
+            connection("L0", ("R1", "port_1"), ("V1", "inlet"), pipes=pipe_list()),
+            connection("L3", ("V1", "outlet"), ("X2", "inlet"), pipes=pipe_list()),
+            connection("L5", ("X2", "outlet"), ("T4", "run_inlet"), pipes=pipe_list()),
+            connection("L7", ("T4", "run_outlet"), ("X6", "inlet"), pipes=pipe_list(1.0)),
+            connection("L9", ("X6", "outlet"), ("E8", "port_1"), pipes=pipe_list()),
+            connection("L11", ("T4", "branch"), ("E10", "port_1"), pipes=pipe_list()),
+        ],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("network", "named"),
+    [
+        pytest.param(lambda: forward_check_beyond(1.0e-6, 1.0e3), True, id="series-1e-6-1e3"),
+        pytest.param(lambda: forward_check_beyond(1.0e-6, 1.0e4), True, id="series-1e-6-1e4"),
+        pytest.param(lambda: forward_check_beyond(1.0e-9, 1.0e3), True, id="series-1e-9-1e3"),
+        pytest.param(lambda: forward_check_beyond(1.0e-9, 1.0e4), True, id="series-1e-9-1e4"),
+        pytest.param(check_before_a_prv, True, id="seed-98"),
+        pytest.param(lambda: check_loop(5.0e-6, 1.0e3), False, id="loop-5e-6-1e3"),
+    ],
+)
+def test_a_reason_reached_through_a_status_decided_within_round_off_does_not_stand(
+    network: Any, named: bool
+) -> None:
+    """The slice's review, F2: the run again closed the check valve on a head difference lost in
+    the round-off of its EGLs (about 1.8e16 m and more beyond V1), as in F1, and then ended on
+    that closure's reason: "no reservoir … reaches assigned-flow node 'AF' … closed around it:
+    check valve 'CV'" in series, "statuses oscillate between states already solved" for seed 98's
+    X2 and the loop's CV at Cv 5e-6, though a steady state with them open exists; with Haswell's
+    kernel the series at Cv 1e-6 and 1e4 Pa converged open instead (HEAD). Such a reason does not
+    stand either: the first run's message stands, word for word, on both kernels, and the methods
+    item names the rule. (The loop at Cv 5e-6: with Haswell's kernel the run again ends on an
+    inner solve that failed, so the first run's message stands for that reason there.)"""
+    project = network()
+    first = first_run(project)
+    assert not first.converged
+    state = solve_project(project)
+    assert not state.converged
+    assert state.convergence.message == first.message
+    assert not state.convergence.message.startswith("no reservoir")
+    assert not state.convergence.message.startswith("statuses oscillate")
+    item = _bridge_item(state)
+    if named:
+        assert "decided within the round-off" in item, item
+    else:
+        assert "decided within the round-off" in item or "did not converge either" in item, item
+
+
+def huge_valve(c: float, flow: float) -> Project:
+    """The slice's review, F3: R1 (10 m) -> L1 -> V1 (a gate whose coefficient is ``c``
+    s²/m⁵ on 0.1 m, its Cv from fluids' K_to_Cv) -> L2 -> AF1 (``flow`` m³/s out), water."""
+    far = assigned_flow("AF1", flow)
+    data = project_dict(
+        [reservoir("R1", level=LEVEL), valve("V1", cv_of(c)), far],
+        [
+            connection("L1", ("R1", "port_1"), ("V1", "inlet"), pipes=pipe_list()),
+            connection("L2", ("V1", "outlet"), ("AF1", "port_1"), pipes=pipe_list()),
+        ],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+_addresses = itertools.count(1)
+
+
+def _post_solve(project: Project) -> dict[str, Any]:
+    """The project posted to /api/v1/solve from a client of its own address (so the API's
+    per-client limits never meet another test's): its solved state, after checking that no text
+    of the response prints 'inf' or 'nan' (CLAUDE.md D10)."""
+    from fastapi.testclient import TestClient
+
+    from opensolve_pipe.main import app
+
+    client = TestClient(app, client=(f"198.51.123.{next(_addresses)}", 50000))
+    body = {"project": project.model_dump(mode="json", by_alias=True, exclude_none=True)}
+    response = client.post("/api/v1/solve", json=body)
+    assert response.status_code == 200, response.text[:500]
+    assert not re.search(r"(?<![A-Za-z])(-?inf(inity)?|nan)(?![A-Za-z])", response.text, re.I), (
+        re.findall(r".{80}(?<![A-Za-z])(?:-?inf(?:inity)?|nan)(?![A-Za-z]).{40}", response.text)
+    )
+    result: dict[str, Any] = response.json()["solvedState"]
+    return result
+
+
+def test_a_bridged_answer_whose_pressures_overflow_does_not_stand() -> None:
+    """The slice's review, F3: V1 at c = 1e306 s²/m⁵ before 1 m³/s out. The run again converged
+    with an EGL of −1.0e306 m beyond V1, whose pressure ρ g (H − z) is not a finite number: the
+    response printed '-inf Pa' in BELOW_VAPOR_PRESSURE's words and sent null for the declared
+    numbers pressure, absolutePressure and totalPressure of the nodes beyond V1 and V1's
+    pressureDrop (HEAD). Such an answer does not stand: the first run's message stands, word for
+    word, no text prints 'inf' or 'nan', and no pressure is null; the methods item says why."""
+    project = huge_valve(1.0e306, 1.0)
+    first = first_run(project)
+    assert not first.converged
+    state = _post_solve(project)
+    assert not state["converged"]
+    assert state["convergence"]["message"] == first.message
+    for key, node in state["nodeResults"].items():
+        for field in ("pressure", "absolutePressure", "totalPressure"):
+            assert node[field] is not None, (key, field)
+    items = [i for s in state["trace"]["methods"]["sections"] for i in s["items"]]
+    [item] = [i for i in items if "bridge step" in i]
+    assert "pressures beyond the largest floating-point number" in item, item
+
+
+def test_a_bridged_answer_whose_pressures_are_finite_still_stands() -> None:
+    """Guard (it passes before the change too): V1 at c = 1e300 s²/m⁵ before 100 m³/s out
+    converges with an EGL of about −1e304 m beyond V1, whose pressures, down to about −9.79e307
+    Pa, are finite numbers, as is their spread."""
+    state = _post_solve(huge_valve(1.0e300, 100.0))
+    assert state["converged"], state["convergence"]["message"]
+    pressures = [node["pressure"] for node in state["nodeResults"].values()]
+    assert all(p is not None and math.isfinite(p) for p in pressures)
+    assert min(pressures) < -9.0e307
+
+
+def fcv_far(setpoint: float) -> Project:
+    """The review's fcv_far: R1 (10 m) -> L1 -> V1 (Cv 1e-6) -> L2 -> an active FCV FC (set to
+    ``setpoint``) -> L3 -> AF1 (0.01 m³/s out)."""
+    data = project_dict(
+        [
+            reservoir("R1", level=LEVEL),
+            valve("V1", 1.0e-6),
+            _control("FC", "fcv", status="active", setpoint=setpoint),
+            assigned_flow("AF1", 0.01),
+        ],
+        [
+            connection("L1", ("R1", "port_1"), ("V1", "inlet"), pipes=pipe_list()),
+            connection("L2", ("V1", "outlet"), ("FC", "inlet"), pipes=pipe_list()),
+            connection("L3", ("FC", "outlet"), ("AF1", "port_1"), pipes=pipe_list()),
+        ],
+        fluid=custom_fluid(RHO, MU),
+    )
+    return Project.model_validate(data)
+
+
+OVER_CONTROLLED = (
+    "the control(s) 'FC' and assigned-flow node(s) 'AF1' fix the same flow with no reservoir or "
+    "reference node fixing the pressure between them, so the control could hold it at any "
+    "throttling or speed: that and the pressure are undetermined (over-controlled)"
+)
+
+
+def test_an_fcv_beyond_the_valve_keeps_its_own_reason_without_the_valves_blame() -> None:
+    """The slice's review, W3, pins as built (proposal solver-limits.md §10, slice C): a first
+    message that begins with the network's own reason and quotes a singular inner solve counts as
+    ending on that step (``_ends_singular``), and the run again's reason stands where it does not
+    end on an inner solve that failed (``_ends_failed``). The FCV set to AF1's flow beyond V1 is
+    over-controlled: the first run gives that reason and then V1's singular step, quoted from an
+    inner solve, which is not the cause; the run again gives the reason alone, the singular
+    step's details going with it."""
+    project = fcv_far(0.01)
+    first = first_run(project)
+    assert first.message.startswith(OVER_CONTROLLED + "; " + SINGULAR)
+    assert "of 'V1'" in first.message
+    outcome = solved_loop(project)
+    assert outcome.bridge_rerun == "its_reason"
+    state = solve_project(project)
+    assert not state.converged
+    assert state.convergence.message == OVER_CONTROLLED
+    [flag] = [f for f in state.flags if f.code == "NOT_CONVERGED"]
+    assert flag.details == {"componentIds": "FC"}
+
+
+AGAIN = (
+    "Its first run did not converge and met a singular Newton step on which a bridge step was "
+    "available; run again taking bridge steps"
+)
+"""The methods item's words for the run again's trigger (the slice's review, W1): any singular
+step on which ``gga.bridge_step`` gives a step, not only a lost weight's."""
+
+
+def test_the_methods_item_says_what_triggers_the_run_again_and_why_each_answer_stands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The slice's review, W1 and W4 (CLAUDE.md D10): the methods item states the trigger as built,
+    a singular Newton step on which a bridge step was available, a lost weight before a dead end
+    or an assigned flow being one such case (the fuzz solves that run again met theirs in runaway
+    iterates), and for each outcome why its answer stands; where the deadline cut the run again
+    short, that the counts are the first run's alone (HEAD: 'met such a step', a lost weight's)."""
+    from opensolve_pipe.services.solver.budget import SolveDeadlineError
+
+    def item(project: Project) -> str:
+        return _bridge_item(solve_project(project))
+
+    for text in (
+        item(bridge(1.0e-6, "af")),
+        item(parallel_pair(1.0e-7, 1.0e-7)),
+    ):
+        assert text.startswith(
+            "A Newton step whose matrix SuperLU finds singular can be taken block by block where "
+            "links alone join parts of the network with no fixed or held head to the rest (as "
+            "where a nearly closed valve's weight 1/(dh/dQ) is lost in rounding beside far larger "
+            "ones before a dead end or an assigned flow): "
+        ), text
+    taken = solved_loop(bridge(1.0e-6, "af")).bridge_steps
+    assert taken > 0
+    assert item(bridge(1.0e-6, "af")).endswith(
+        f"{AGAIN} ({taken} taken), it converged, and that answer stands, the Newton and outer "
+        "iterations of both runs counted."
+    )
+    assert item(reversed_check_beyond(1.0e-6)).endswith(
+        "Its first run ended on a singular Newton step; run again taking bridge steps, its inner "
+        "solves got past it, and it ended for the reason its message gives, which stands, the "
+        "iterations of both runs counted."
+    )
+    assert item(parallel_pair(1.0e-7, 1.0e-7)).endswith(
+        f"{AGAIN}, it did not converge either, and the first run's message stands, the "
+        "iterations of both runs counted."
+    )
+    real = solver_status._outer_loop
+
+    def out_of_time(built: Any, **kwargs: Any) -> Any:
+        if kwargs["bridges"].take:
+            raise SolveDeadlineError("the request's time budget of 45 s ran out")
+        return real(built, **kwargs)
+
+    monkeypatch.setattr(solver_status, "_outer_loop", out_of_time)
+    project = bridge(1.0e-6, "af")
+    state = solve_project(project)
+    monkeypatch.undo()
+    first = first_run(project)
+    assert (state.convergence.inner_iterations, state.convergence.outer_iterations) == (
+        first.inner_iterations,
+        first.outer_iterations,
+    )
+    assert _bridge_item(state).endswith(
+        f"{AGAIN}, the request's time budget ran out, and the first run's answer stands as it "
+        "was, its iteration counts the first run's alone (the run again's are not counted)."
+    )

@@ -650,8 +650,19 @@ class ResidualLocation(OutputModel):
 
 
 class ConvergenceReport(OutputModel):
-    inner_iterations: int = Field(description="Newton iterations, summed over outer iterations")
-    outer_iterations: int = Field(description="Status / tee-K iterations")
+    inner_iterations: int = Field(
+        description=(
+            "Newton iterations of every inner solve: every run of the outer loop, a held pump's "
+            "closed trials and every solve at a fixed flow of a search for a first crossing "
+            "(method 1.6.7)"
+        )
+    )
+    outer_iterations: int = Field(
+        description=(
+            "Status / tee-K iterations of every run of the outer loop (a search's solves at "
+            "fixed flows add none)"
+        )
+    )
     max_continuity_residual: ResidualLocation = Field(description="m³/s, at a node")
     max_energy_residual: ResidualLocation = Field(description="m, on a link")
     oscillating_components: list[str] = Field(

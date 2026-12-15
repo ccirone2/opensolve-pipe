@@ -786,7 +786,7 @@ export interface components {
         ConvergenceReport: {
             /**
              * Inneriterations
-             * @description Newton iterations, summed over outer iterations
+             * @description Newton iterations of every inner solve: every run of the outer loop, a held pump's closed trials and every solve at a fixed flow of a search for a first crossing (method 1.6.7)
              */
             innerIterations: number;
             /** @description m³/s, at a node */
@@ -802,7 +802,7 @@ export interface components {
             oscillatingComponents: string[];
             /**
              * Outeriterations
-             * @description Status / tee-K iterations
+             * @description Status / tee-K iterations of every run of the outer loop (a search's solves at fixed flows add none)
              */
             outerIterations: number;
         };

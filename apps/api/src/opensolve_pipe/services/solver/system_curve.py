@@ -99,6 +99,7 @@ from .status import (
     closed_off_sections,
     initial_controls,
     run_outer_loop,
+    search_allowance,
     setpoint_head,
 )
 
@@ -1480,24 +1481,25 @@ def system_curve(
     options = project.settings.solver_options
     flows = curve_flows(flow_min, upper, num_points)
     p_atm = atmospheric_pressure(project)[0]
-    points = system_curve_points(
-        built,
-        pump_id,
-        flows,
-        tolerance=options.tolerance,
-        max_iterations=options.max_iterations,
-        p_atm=p_atm,
-    )
-    limit_points = [
-        point
-        for q in limit_flows(built, pump_id, flows, flow_min, upper)
-        for point in system_curve_points(
+    with search_allowance(num_points):  # status.SearchAllowance
+        points = system_curve_points(
             built,
             pump_id,
-            [q],
+            flows,
             tolerance=options.tolerance,
             max_iterations=options.max_iterations,
             p_atm=p_atm,
         )
-    ]
+        limit_points = [
+            point
+            for q in limit_flows(built, pump_id, flows, flow_min, upper)
+            for point in system_curve_points(
+                built,
+                pump_id,
+                [q],
+                tolerance=options.tolerance,
+                max_iterations=options.max_iterations,
+                p_atm=p_atm,
+            )
+        ]
     return SystemCurve(pump_id, points, flow_min, upper, limit_points)

@@ -668,23 +668,41 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "found with solves at fixed flows as for its system curve" in first_crossing
     assert "the only pump retried in that step and none is held in it" in first_crossing
     assert "the only such pump with which the solve would end open at zero flow" in first_crossing
-    # the closed tie (§4 T3): re-opened only within round-off of the shutoff head
+    # the closed tie (§4 T3): re-opened only within its band of the shutoff head, which holds
+    # the inputs' round-off as well as the linear solve's, and genuine offsets below 1e-9 m (the
+    # review of slice A, CORRECTNESS-1 and ADVERSARIAL-4), and its rule re-opening it within the
+    # band for the rest of the solve (CORRECTNESS-1: the tie's decision sticks)
     assert (
         "and, where there is none, the only such pump with which it would end closed with the head "
-        "across it within round-off of its shutoff head (within max(8 ulp of that head, 1e-9 m)), "
-        "where the last bits of the linear solve kept it closed, which is re-opened"
+        "across it within max(8 ulp of its shutoff head, 1e-9 m) of that head, where round-off, of "
+        "the inputs or of the linear solve, kept it closed (a genuine offset below 1e-9 m counts "
+        "too), which is re-opened, its rule then re-opening it within that band for the rest of "
+        "the solve"
     ) in first_crossing
+    assert "where the last bits of the linear solve kept it closed" not in first_crossing
     assert "On 1.6.6 the retry started from zero flow" in first_crossing  # what it did before
     assert "ran at 0.03168 m³/s with the one and did not converge with the other" in first_crossing
     assert "now runs at 0.01456 m³/s with either" in first_crossing
     assert "which ran at 0.03306 m³/s, now runs at 0.01589 m³/s, its first stable root" in (
         first_crossing
     )
+    # ... at the static head the solver computes, not the 19.2 m typed (the review of slice A,
+    # TRACEABILITY-1: typed, 1.6.6 ran it at 0.02463 m³/s with either kernels)
     assert (
         "The curve 30, 32.43, 29.99, 30.71 and 13.88 m at 0 to 0.04 m³/s at speed 0.8 on 2 m and "
-        "2 m pipes at a static head of exactly 19.2 m, which ran at 0.02463 m³/s with the AVX2 "
-        "kernels and stayed closed at no flow with the default ones, now runs at 0.01454 m³/s with "
-        "either"
+        "2 m pipes at a static head equal to its shutoff head as the solver computes it, 0.8 × 0.8 "
+        "× 30 m = 19.200000000000003 m (R2 at 2 + 0.8 × 0.8 × 30 = 21.200000000000003 m, R1 at "
+        "2 m), which ran at 0.02463 m³/s with the AVX2 kernels and stayed closed at no flow with "
+        "the default ones, now runs at 0.01454 m³/s with either (entered as 21.2 m, a static head "
+        "of 19.2 m as doubles, 3.6e-15 m below that shutoff head, it ran at 0.02463 m³/s with "
+        "either on 1.6.6)"
+    ) in first_crossing
+    assert "at a static head of exactly 19.2 m" not in first_crossing
+    # the closed tie of typed levels (CORRECTNESS-1, t_7_1)
+    assert (
+        "a line whose levels, typed 5.711 m and 25.411 m, differ by its 19.7 m shutoff head, but "
+        "as doubles by 3.6e-15 m more, which stayed closed at no flow with either kernels on "
+        "1.6.6, now runs at 0.00885 m³/s with either;"
     ) in first_crossing
     assert "a pump closed 1e-6 m above its shutoff head stays closed at no flow, as on 1.6.6" in (
         first_crossing
@@ -692,15 +710,79 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "inside one scanned part are not seen, and a later crossing is used (a known limit)" in (
         first_crossing
     )
+    # The triggers' limits (the review of slice A, ADVERSARIAL-3 and CORRECTNESS-2).
+    assert (
+        "A solve that retries two or more such pumps at once, or leaves two or more open at zero "
+        "flow, keeps 1.6.6's path and its dependence on the math kernels, even on independent "
+        "lines (two identical two-maxima tie lines on 2 m and 2 m pipes: the statuses oscillate "
+        "with the default kernels, and both pumps run at 0.0 m³/s with the AVX2 ones)."
+    ) in first_crossing
+    assert (
+        "At an exact tie inside a larger network the kernels' last bits can still choose the "
+        "answer where the open solve after a close and re-open reaches a later stable root and the "
+        "pump is held there, or where the inner solve fails with the pump open at zero flow: 7 of "
+        "160 tie lines beside a separate ladder of 3 Crane-tee pairs answered differently with the "
+        "two kernels (44 on 1.6.6)."
+    ) in first_crossing
+    # A pump re-opened at the closed tie whose partner is closed off now runs (CORRECTNESS-1).
+    assert (
+        "In a station, a pump re-opened at the closed tie beside a pump closed off from every "
+        "fixed head now runs at its crossing, where 1.6.6 held it at no flow (two of the 1.6.6 "
+        "review's Crane-tee parallels, one with either kernels and one with the default ones)."
+    ) in first_crossing
     assert "it is run again as on 1.6.6 and that answer stands" in first_crossing
     assert "no solve that converged on 1.6.6 fails to converge" in first_crossing
     # ... below the request's time budget only: the search and the second run take time (the
     # design review's cost finding; proposal §4, the chain)
+    # ... and a solve well inside it can take several times as long (the review of slice A,
+    # ADVERSARIAL-1: 1.35 s became 15.75 s, 4.55 s the budget error); the searches of one curve's
+    # points stop at its allowance (ADVERSARIAL-2)
     assert (
-        "fails to converge, though the search and that second run take time, and a solve near "
-        "the request's time budget can now run out of it;"
+        "fails to converge, though the search and that second run take time: a search's first "
+        "solve at a fixed flow starts from the network's initial state and its others from one of "
+        "its earlier solves, and a search is made at any such pump left open at zero flow, also "
+        "where zero flow is the balance the pump keeps, so a solve well inside the request's time "
+        "budget can take several times as long, and one near it can now run out of it;"
     ) in first_crossing
-    assert "iteration counts include every run and every solve at a fixed flow" in first_crossing
+    assert "and a solve near the request's time budget can now run out of it" not in first_crossing
+    assert (
+        "the searches of the points of one system curve or pump group curve together run at most "
+        "about as many solves at fixed flows as the curve has points, its later points being "
+        "solved without a search, as on 1.6.6."
+    ) in first_crossing
+    # Outer iterations count every run, not the solves at fixed flows (TRACEABILITY-2).
+    assert (
+        "Newton iteration counts include every run and every solve at a fixed flow, and outer "
+        "iteration counts every run."
+    ) in first_crossing
+    assert "; iteration counts include every run" not in first_crossing
+    # A station's other pump can start (TRACEABILITY-9); which state is A-3, the owner's.
+    assert (
+        "In a station of pumps in parallel the solve from the crossing can end with that pump held "
+        "at no flow and another running (33 of the 1.6.6 review's parallel answers, which ended "
+        "with it open at zero flow and the other closed); which state a station reports at a tie "
+        "is the owner's question."
+    ) in first_crossing
+    # At convergence, only a pump with a head across it from the fixed heads is at a tie (the
+    # review of slice A: a pump closed off was searched 39 times in the families).
+    assert (
+        "for the rest of the solve, each of these two counted only with both its sides reached "
+        "from a reservoir or reference node through open elements (a pump closed off from them has "
+        "no head across it and is at no tie). On 1.6.6 the retry started from zero flow"
+    ) in first_crossing
+    # CLAUDE.md D10: the iterations a search, a replaced run or 1.6.6's step spent are named.
+    assert (
+        "The trace and the methods summary name each search that found no crossing, with why, "
+        "each run from a crossing that did not converge and was run again, and, of 1.6.6's own "
+        "steps, which they did not name, each retried pump solved once more from its curve's "
+        "highest point's flow and each such run that was run again as on 1.6.5, with the Newton "
+        "iterations each spent."
+    ) in first_crossing
+    # ... and why each pump was searched (TRACEABILITY-3)
+    assert (
+        "Each searched pump's trace opens with why it was searched: retried alone, converged open "
+        "at zero flow, or closed at the tie."
+    ) in first_crossing
     assert "Speed-controlled pumps are never searched." in first_crossing
     assert "first running point" not in first_crossing  # worded to the scan (§4)
     # Nothing else changes: solved values change only for the pumps of slice A's item.
@@ -713,9 +795,23 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # /system-curve point); its values, reason code and component list do not change, apart from
     # the search its solves take as a solve does.
     assert "nor any value, reason code or component list of a point" in unchanged
-    assert "(whose solves at each flow search such a pump as a solve does)" in unchanged
+    assert (
+        "(whose solves at each flow search such a pump as a solve does, up to the curve's "
+        "allowance)"
+    ) in unchanged
+    # ... but the searches' time can run a request out of its budget (ADVERSARIAL-2)
+    assert (
+        "except where the time the searches take runs the request out of its time budget (a "
+        "solve then ends with the budget error, a point of a curve is not computed)"
+    ) in unchanged
     assert "whose messages change only as the items above say" in unchanged
-    assert "and their iteration counts only by a search's solves" in unchanged
+    # ... and a run from a crossing replaced adds its own counts (TRACEABILITY-2)
+    assert (
+        "and their iteration counts only by a search's solves and, where the run from a crossing "
+        "did not converge and was run again, by that run's too (a message of a solve that does "
+        "not converge can then quote about twice as many outer iterations, 61 or 68 where 1.6.6 "
+        "quoted 30 or 34)"
+    ) in unchanged
     assert unchanged.endswith("(to be confirmed by the corpus comparison).")
 
 
@@ -744,15 +840,24 @@ def test_the_pumps_section_says_where_a_search_started_a_pump() -> None:
         "in the same step"
     )
     assert "converged open at zero flow, the only such pump" in item
+    # ... with a head across it from the fixed heads (a pump closed off is at no tie)
     assert (
-        "or, with no such pump, converged closed with the head across it within round-off of its "
-        f"shutoff head, |EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of s² H₀(0), "
-        f"{CLOSED_TIE_HEAD:g} m), the only such pump, and re-opened (whether its rule re-opened it "
-        "was decided by the linear solve's last bits)"
+        "its rule then re-opening it within the band for the rest of the solve, each of the "
+        "last two counted only with both its sides reached from a reservoir or reference node "
+        "through open elements (a pump closed off from them has no head across it and is at no "
+        "tie), had its open state solved from the first crossing"
+    ) in item
+    assert (
+        "or, with no such pump, converged closed with the head across it within the closed tie's "
+        f"band about its shutoff head, |EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of "
+        f"s² H₀(0), {CLOSED_TIE_HEAD:g} m), a band that holds the round-off of the inputs and of "
+        "the linear solve, and genuine offsets below 1e-09 m too, the only such pump, and "
+        "re-opened (whether its rule re-opened it may have been decided by that round-off), its "
+        "rule then re-opening it within the band for the rest of the solve"
     ) in item
     assert (
         "had its open state solved from the first crossing at the scanned flows: the curve's "
-        "points and four equal parts of each rising piece (this solve: PU)"
+        "points and four equal parts of each rising piece (this solve: PU (retried alone))"
     ) in item
     assert "as for its system curve" in item
     assert f"at most {SEARCH_HALVINGS} times" in item

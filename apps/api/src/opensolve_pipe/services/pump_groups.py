@@ -140,7 +140,15 @@ from .solver.network import LinkKind, SolverLink
 from .solver.npsh import atmospheric_pressure
 from .solver.pumps import operating_speed
 from .solver.results import CONTROL_STATES, RUNNING, build_solved_state, reported_flows
-from .solver.status import Control, OuterLoopResult, Status, run_outer_loop
+from .solver.status import (
+    Control,
+    OuterLoopResult,
+    SearchAllowance,
+    Status,
+    run_outer_loop,
+    search_allowance,
+    search_allowance_words,
+)
 from .solver.system_curve import (
     DEFAULT_RANGE_FACTOR,
     STATION_WORDS,
@@ -2012,7 +2020,8 @@ def group_curve(
         return _no_duty(case, "group")
     low, high = _head_range(case, duty, head_min, head_max)
     rises, within = _rises(low, high, num_points, duty.head)
-    solved, check = _group_points(project, case, duty, rises, within)
+    with search_allowance(num_points) as allowance:  # status.SearchAllowance
+        solved, check = _group_points(project, case, duty, rises, within)
     points = [_point_model(solved[r], within and r == duty.head) for r in rises]
     duty_check = _duty_check(duty, check)
     head_range = HeadRange(min=low, max=high, unit="m")
@@ -2030,6 +2039,7 @@ def group_curve(
             duty,
             duty_check,
             (head_range, num_points, len(rises) > num_points),
+            allowance=allowance,
         ),
     )
 
@@ -2097,6 +2107,25 @@ def group_system_curve(
     duty = case.duty
     if duty is None:
         return _no_duty(case, "system")
+    with search_allowance(num_points) as allowance:  # status.SearchAllowance
+        return _group_system_curve(
+            project, case, duty, allowance, flow_min, flow_max, head_min, head_max, num_points
+        )
+
+
+def _group_system_curve(
+    project: Project,
+    case: _Case,
+    duty: PumpGroupDuty,
+    allowance: SearchAllowance,
+    flow_min: float | None,
+    flow_max: float | None,
+    head_min: float | None,
+    head_max: float | None,
+    num_points: int,
+) -> GroupCurve:
+    """``group_system_curve`` past the case's own solve, its points' searches sharing
+    ``allowance`` (``status.search_allowance``)."""
     station, tol, iters = case.station, case.tolerance, case.max_iterations
     low = flow_min if flow_min is not None else min(0.0, duty.flow)
     if flow_max is not None:
@@ -2184,6 +2213,7 @@ def group_system_curve(
             None,
             curve="system",
             system=(flow_range, num_points, added, source, check),
+            allowance=allowance,
         ),
         system_duty_check=check,
         system_points=points,
@@ -2313,12 +2343,14 @@ def methods_section(
     *,
     curve: Literal["group", "system"] = "group",
     system: tuple[FlowRange, int, bool, str, PumpGroupSystemDutyCheck] | None = None,
+    allowance: SearchAllowance | None = None,
 ) -> MethodsSection:
     """The "Pump group" methods section of a response (CLAUDE.md D21). ``grid``: the group
     curve's range, its number of evenly spaced rises and whether the duty's rise was added;
     ``system``: the group system curve's range, its number of evenly spaced flows, whether the
     duty's flow was added, what the default flowMax was taken from ('given' when it was given),
-    and its duty check."""
+    and its duty check. ``allowance``: the curve's points' searches for a first crossing
+    (``status.search_allowance``); where it left a search out, an item says so (CLAUDE.md D10)."""
     members = _quoted_list(list(station.members))
     s, d = _port_words(built, station.inlet_port), _port_words(built, station.outlet_port)
     arrangement = {
@@ -2448,6 +2480,9 @@ def methods_section(
         "pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: at S and "
         "D the rest of the network sees only the station's flow."
     )
+    if allowance is not None and allowance.left_out:
+        words = search_allowance_words(allowance, "the curve's points")
+        items.append(f"{words[0].upper()}{words[1:]}.")
     items.append(
         f"Method version {METHOD_VERSION}: every point is a solve by its laws and rules; the "
         f"station and the {'group curve' if curve == 'group' else 'group system curve'} are "

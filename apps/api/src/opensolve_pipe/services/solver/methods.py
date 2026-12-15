@@ -80,7 +80,10 @@ from .status import (
     QTOL,
     SEARCH_HALVINGS,
     SEARCH_XTOL,
+    DroppedRun,
     OuterLoopResult,
+    SearchMiss,
+    SearchTrigger,
 )
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import IDEAL_CONTROL_VALVE
@@ -521,6 +524,110 @@ def relief_section(built: BuiltNetwork) -> MethodsSection | None:
     )
 
 
+TRIGGER_LABELS = {
+    "retry": "retried alone",
+    "zero_flow": "open at zero flow",
+    "closed_tie": "closed at the tie",
+}
+"""Why a pump was searched (``status.SearchTrigger``), as the methods items name it beside the pump
+(CLAUDE.md D10; the review of slice A, TRACEABILITY-3)."""
+
+
+def _searched(pump_id: str, trigger: SearchTrigger | None) -> str:
+    """A searched pump and why it was searched, '<id> (<trigger>)'."""
+    return pump_id if trigger is None else f"{pump_id} ({TRIGGER_LABELS[trigger.kind]})"
+
+
+def _miss_detail(pump_id: str, miss: SearchMiss, trigger: SearchTrigger | None) -> str:
+    """One pump's search that found no crossing, for ``search_record_items``."""
+    why = (
+        "m > 0 at every scanned flow"
+        if miss.reason == "no_crossing"
+        else f"m ≤ 0 down to Q = {miss.flow:.6g} m³/s"
+        if miss.reason == "halvings"
+        else f"no head at Q = {miss.flow:.6g} m³/s"
+    )
+    return (
+        f"{_searched(pump_id, trigger)}: {why}, {miss.solves} solve(s) at fixed flows, "
+        f"{miss.iterations} Newton iterations"
+    )
+
+
+def _replaced_detail(run: DroppedRun) -> str:
+    """A run of the chain that the next one replaced, for ``search_record_items``."""
+    return (
+        f"{run.inner_iterations} Newton iterations in {run.outer_iterations} outer iteration(s) "
+        f"in the run replaced: {run.message}"
+    )
+
+
+def search_record_items(outer: OuterLoopResult) -> list[str]:
+    """Pumps-section items for the Newton iterations a solve spent on a fixed-speed pump on a
+    curve that rises at zero flow without setting where its answer's open state started
+    (CLAUDE.md D10; method 1.6.7; proposal solver-limits.md §4): searches for the first crossing
+    at the scanned flows that found none (``OuterLoopResult.missed``, the answer's run and the
+    runs replaced), runs replaced by the chain (``dropped``), and 1.6.6's solve from a retried
+    pump's curve's highest point's flow (``forwarded``). [] where there is none."""
+    items: list[str] = []
+    records: list[DroppedRun | OuterLoopResult] = [*outer.dropped, outer]
+    missed = {
+        pid: (miss, record.triggers.get(pid))
+        for record in records
+        for pid, miss in sorted(record.missed.items())
+    }
+    if missed:
+        items.append(
+            "A search for the first crossing at the scanned flows (the curve's points and four "
+            "equal parts of each rising piece) of a fixed-speed pump's own head balance, "
+            "m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s) with the network solved at each fixed flow Q as "
+            "for its system curve, made where its curve rises at zero flow and it was retried "
+            "alone with no pump held, or was the only such pump, both its sides reached from a "
+            "reservoir or reference node, with which the solve would end open at zero flow or "
+            "closed with the head across it within the closed tie's band about its shutoff head, "
+            "found none: m > 0 at every scanned "
+            f"flow, m ≤ 0 at the first scanned flow and at each of its {SEARCH_HALVINGS} halvings "
+            "toward zero flow, or a solve at a fixed flow with no head across the pump. The pump "
+            "is then where the solve takes it without the search, as on 1.6.6, and the Newton "
+            "iterations of the search's solves at fixed flows are counted (this solve: "
+            + "; ".join(_miss_detail(pid, miss, why) for pid, (miss, why) in missed.items())
+            + ")."
+        )
+    for run in outer.dropped:
+        if run.without == "search":
+            starts = ", ".join(
+                f"{pid} at Q = {crossing.flow:.6g} m³/s"
+                for pid, crossing in sorted(run.searches.items())
+            )
+            items.append(
+                f"The solve from the first crossing at the scanned flows ({starts}) did not "
+                "converge, so the network was solved again without the search, as on 1.6.6, and "
+                "that answer stands; the Newton iterations of both runs are counted ("
+                + _replaced_detail(run)
+                + ")."
+            )
+        else:
+            items.append(
+                "The solve with a retried pump solved once more from its curve's highest point's "
+                f"flow, s Q₀,peak (method 1.6.6; {', '.join(run.forwarded)}), no search for the "
+                "first crossing at the scanned flows having started it, did not converge, so the "
+                "network was solved again without that step, as on 1.6.5, and that answer "
+                "stands; the Newton iterations of every run are counted ("
+                + _replaced_detail(run)
+                + ")."
+            )
+    if outer.forwarded:
+        items.append(
+            "A fixed-speed pump on a curve that rises at zero flow, retried (its rule closed it "
+            "on reverse flow alone in a cycle, and re-opened it) and left open at zero flow by "
+            "its open state's solve from zero flow through it, a balance it does not keep, was "
+            "solved once more from its curve's highest point's flow, s Q₀,peak (method 1.6.6), "
+            "no search for the first crossing at the scanned flows having started it: two pumps "
+            "retried at once, one retried beside a held pump, a search that found none, or a "
+            "solve run again without the search (this solve: " + ", ".join(outer.forwarded) + ")."
+        )
+    return items
+
+
 def libraries() -> dict[str, str]:
     """Versions of the software that produced the results."""
     return {
@@ -660,12 +767,19 @@ def methods_summary(
             "A fixed-speed pump on a curve that rises at zero flow, retried alone with no pump "
             "held in the same step (its rule closed it on reverse flow, and re-opened it), or "
             "converged open at zero flow, the only such pump, or, with no such pump, converged "
-            "closed with the head across it within round-off of its shutoff head, "
+            "closed with the head across it within the closed tie's band about its shutoff head, "
             f"|EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of s² H₀(0), "
-            f"{CLOSED_TIE_HEAD:g} m), the only such pump, and re-opened (whether its rule "
-            "re-opened it was decided by the linear solve's last bits), had its open state solved "
-            "from the first crossing at the scanned flows: the curve's points and four equal parts "
-            "of each rising piece (this solve: " + ", ".join(sorted(outer.searches)) + "). There "
+            f"{CLOSED_TIE_HEAD:g} m), a band that holds the round-off of the inputs and of the "
+            f"linear solve, and genuine offsets below {CLOSED_TIE_HEAD:g} m too, the only such "
+            "pump, and re-opened (whether its rule re-opened it may have been decided by that "
+            "round-off), its rule then re-opening it within the band for the rest of the solve, "
+            "each of the last two counted only with both its sides reached from a reservoir or "
+            "reference node through open elements (a pump closed off from them has no head across "
+            "it and is at no tie), had its open state solved from the first crossing at the "
+            "scanned flows: the curve's points and four equal parts of each rising piece (this "
+            "solve: "
+            + ", ".join(_searched(pid, outer.triggers.get(pid)) for pid in sorted(outer.searches))
+            + "). There "
             "its own head balance m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s), the right side from the "
             "network solved with the pump's flow fixed at Q as for its system curve, first turns "
             f"from + to − (the first scanned flow already at m ≤ 0 halved toward zero flow, at "
@@ -679,6 +793,8 @@ def methods_summary(
             "is solved again without the search and that answer stands; the Newton iterations of "
             "every solve, those at fixed flows included, are counted.",
         )
+    if outer is not None:
+        held_items += search_record_items(outer)
     reliefs = relief_section(built)
     equipment = equipment_section(built)
     orifices = orifice_section(built)

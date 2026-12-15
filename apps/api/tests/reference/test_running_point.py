@@ -59,6 +59,27 @@ oscillate between states already solved (components: PU)' (default) and 0.031682
 its first root through D9's hold), and 30/31/29/36/20 and late_peak_end on the default kernels.
 On every line the system curve's first + to − pair already holds Q₁; what fails is the solve's
 flow.
+
+**The closed tie** (docs/proposals/solver-limits.md §4, trigger T3; ``rp.TIE_CASES``). Lines on
+a curve rising at zero flow whose static rise equals the shutoff head s²H₀(0) to the bit (R2 at
+the families' level H_R1 + s·s·30 m): six of the slice-A review's random lines (rl_48, rl_49,
+rl_298, rl_110, rl_256 and rl_415, at s = 0.8 and 1) and one built here (dip_higher_peak, s =
+0.9). Neither of EPANET 2.2's states holds there (D9), so the pump runs at Q₁
+(``rp.first_stable_root`` at the line's speed: brentq on the falling piece (s·0.01, s·0.02), the
+sign read on both sides, g shown positive at every flow below it). Each line, and its companion
+10⁻⁶ m above the shutoff head, is posted once per kernel set in a process of its own, as above.
+The tie is asserted as the first-root cases are, solve and system curve. The companion is held
+at no flow with CS-2's flag on both kernel sets (D9: a head across at zero flow above the
+shutoff head keeps the closed state).
+
+Measured on 3e1a94f (1.6.6's solved values; SkylakeX by default, and Haswell): 28 of the 56 tie
+tests fail, the solve and the system-curve test of every tie on both kernel sets. rl_48, rl_49,
+rl_298 and dip_higher_peak are at no flow on both. rl_110 is at no flow on the default kernels
+and at the later stable root 0.02462950 m³/s on Haswell; rl_256 at no flow and 'statuses
+oscillate between states already solved (components: PU)'; rl_415 at the later stable root
+0.02655219 m³/s and at no flow. The 28 that pass are the 14 closed-form self-checks and the 14
+companions, which 1.6.6 already held at no flow. On every converged tie the system curve's first
++ to − pair already holds Q₁. On HEAD bcdc71d (1.6.7, with T3) all 56 pass on both kernel sets.
 """
 
 import itertools
@@ -471,3 +492,226 @@ def test_the_running_point_lies_at_the_first_crossing_of_its_system_curve(
     assert state["converged"], state["convergence"]["message"]
     flow = state["pumpResults"]["PU"]["operatingFlow"]
     assert a["flow"] <= flow <= b["flow"], (a["flow"], flow, b["flow"])
+
+
+# --------------------------------------------------------------------------- the closed tie
+
+TIES = [pytest.param(case, id=case.name) for case in rp.TIE_CASES]
+
+
+def _above_name(case: rp.TieCase) -> str:
+    return f"{case.name}+1e-6"
+
+
+def _probe_lines(kernels: str, lines: dict[str, dm.PumpLine]) -> dict[str, Any]:
+    """KERNEL_PROBE on these lines, in a process of its own with the kernel set chosen."""
+    env = {key: value for key, value in os.environ.items() if key != "OPENBLAS_CORETYPE"}
+    if kernels != "default":
+        env["OPENBLAS_CORETYPE"] = kernels
+    projects = {
+        name: pl.project().model_dump(mode="json", by_alias=True, exclude_none=True)
+        for name, pl in lines.items()
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", KERNEL_PROBE, str(CURVE_POINTS)],
+        input=json.dumps(projects),
+        env=env,
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=600,
+    )
+    result: dict[str, Any] = json.loads(done.stdout.strip().splitlines()[-1])
+    return result
+
+
+@pytest.fixture(scope="module")
+def tie_runs() -> Callable[[str], dict[str, Any]]:
+    """Each kernel set's probe of the ties and their companions 10⁻⁶ m above (2 requests a
+    line, 28 in all, below the rate limit), run once for the module (skipped where it cannot
+    run)."""
+    done: dict[str, dict[str, Any]] = {}
+
+    def run(kernels: str) -> dict[str, Any]:
+        if kernels == "Haswell" and not avx2():
+            pytest.skip("no AVX2 here: OpenBLAS's Haswell kernels cannot be forced")
+        if kernels not in done:
+            lines: dict[str, dm.PumpLine] = {}
+            for case in rp.TIE_CASES:
+                lines[case.name] = case.line
+                lines[_above_name(case)] = case.above
+            done[kernels] = _probe_lines(kernels, lines)
+        if kernels == "Haswell" and done[kernels]["core"] != "Haswell":
+            pytest.skip(f"OpenBLAS's Haswell kernels did not run here ({done[kernels]['core']})")
+        return done[kernels]
+
+    return run
+
+
+def _state(run: dict[str, Any], name: str) -> dict[str, Any]:
+    status, body = run["cases"][name]["solve"]
+    assert status == 200, (status, str(body)[:2000])
+    state: dict[str, Any] = body["solvedState"]
+    return state
+
+
+@pytest.mark.parametrize("case", TIES)
+def test_a_closed_tie_is_a_tie_and_its_first_crossing_a_stable_root(case: rp.TieCase) -> None:
+    """The closed form (``rp`` *The closed tie*): R2 at the families' level puts the static rise
+    at s²H₀(0) to the bit, so g(0) = 0, on a curve rising at zero flow; g = H − H_sys has a root
+    on the falling piece (s·0.01, s·0.02), + below and − above it (brentq; the sign read at
+    Q₁(1 ∓ 10⁻⁹)), and is positive at every flow below the piece (``positive_below``), so Q₁ is
+    the smallest flow where g turns from + to −, and stable (g falls through it). The 6,000-flow
+    scan agrees, its roots are the digits written into the derivation, and every later root
+    lies outside D6's tolerance of Q₁, so the solve's flow tells them apart. D9's hold applies:
+    closed, the head across at zero flow is at most s²H₀(0) (equal), so the rule re-opens it;
+    open at Q₁, the head lies above s²H₀(0) + STATE_MARGIN, so the rule closes it; Q₁'s head
+    lies within the curve's highest point, in turbulent flow."""
+    pl = case.line
+    s = case.speed
+    shutoff = dm.shutoff(pl.points, s)
+    assert pl.points[0][1] == rp.TIE_SHUTOFF
+    assert dm.static_rise(pl.h2) == shutoff  # to the bit
+    g = rp.residual(pl)
+    assert g(0.0) == 0.0
+    assert el.head_fit(dm.curve(pl.points)).slope(0.0) > 0.0
+    point = rp.first_stable_root(case)
+    lo, hi = case.bracket
+    assert g(lo) > 0.0 > g(hi)
+    assert lo < point.flow < hi
+    assert g(point.flow * (1.0 - rp.SIGN_STEP)) > 0.0 > g(point.flow * (1.0 + rp.SIGN_STEP))
+    assert point.stable
+    assert point.pump_slope <= 0.0 < point.system_slope  # the falling piece: g falls
+    assert rp.system_head_rises(pl, hi)
+    certificate = rp.positive_below(pl, lo)
+    assert certificate.slope_bound > 100.0 * certificate.laminar_slope
+    assert certificate.cells >= 1
+    roots = rp.forward_roots(pl)
+    assert roots[0].stable
+    assert roots[0].flow == pytest.approx(point.flow, rel=1.0e-12)
+    assert len(roots) == len(case.quoted)
+    for root, quote in zip(roots, case.quoted, strict=True):
+        assert f"{root.flow:.{len(quote.split('.')[1])}f}" == quote, (root.flow, quote)
+    assert not any(flow_ok(root.flow, point.flow) for root in roots[1:])
+    assert point.head - shutoff > el.STATE_MARGIN
+    assert point.head <= rp.highest_head(pl.points, s)
+    assert point.head == pytest.approx(rp.system_head(pl, point.flow), abs=1.0e-9)
+    dv.require_regime(point.flow, dm.D, dm.NU, "turbulent")
+
+
+@pytest.mark.parametrize("case", TIES)
+def test_above_a_tie_the_closed_state_holds(case: rp.TieCase) -> None:
+    """The companion 10⁻⁶ m above (``rp`` *Above the tie*): its static rise exceeds s²H₀(0) by
+    10⁻⁶ m (to 10⁻¹² m), so EPANET 2.2's rule keeps the pump closed (it re-opens only at or
+    below s²H₀(0), D9); every forward root the scan finds has a head above s²H₀(0) +
+    STATE_MARGIN, where the rule closes an open pump; any balance near zero flow lies within Qtol
+    of it; and the static rise lies within the curve's highest point by more than STATE_MARGIN
+    (CS-2's band)."""
+    pl = case.above
+    s = case.speed
+    shutoff = dm.shutoff(pl.points, s)
+    rise = dm.static_rise(pl.h2)
+    assert rise - shutoff == pytest.approx(rp.ABOVE, abs=1.0e-12)
+    assert rp.highest_head(pl.points, s) - rise > el.STATE_MARGIN
+    roots = rp.forward_roots(pl)
+    assert len(roots) == len(case.quoted)
+    assert all(root.head - shutoff > el.STATE_MARGIN for root in roots)
+    assert rp.near_zero_balance_bound(case) < el.QTOL
+
+
+@pytest.mark.parametrize("kernels", KERNELS)
+@pytest.mark.parametrize("case", TIES)
+def test_a_closed_tie_runs_at_its_first_crossing(
+    case: rp.TieCase, kernels: str, tie_runs: Callable[[str], dict[str, Any]]
+) -> None:
+    """Converged, PU running at Q₁ with head H(Q₁) = H_sys(Q₁) (D6), not at zero flow and not
+    at a later root; both lines carry Q₁; the four port EGLs are the closed form's; neither
+    NOT_CONVERGED nor PUMP_FLOW_REVERSAL. With either kernel set."""
+    pl = case.line
+    point = rp.first_stable_root(case)
+    state = _state(tie_runs(kernels), case.name)
+    assert state["converged"], state["convergence"]["message"]
+    pu = state["pumpResults"]["PU"]
+    assert pu["status"] == "running", pu
+    assert flow_ok(pu["operatingFlow"], point.flow), (pu["operatingFlow"], point.flow)
+    assert head_ok(pu["operatingHead"], point.head), (pu["operatingHead"], point.head)
+    for cid in ("L1", "L2"):
+        assert flow_ok(state["linkResults"][cid]["flow"], point.flow), cid
+    for key, want in rp.port_heads(pl, point.flow).items():
+        assert head_ok(state["nodeResults"][key]["egl"], want), (key, want)
+    assert "NOT_CONVERGED" not in codes(state)
+    assert "PUMP_FLOW_REVERSAL" not in codes(state)
+
+
+@pytest.mark.parametrize("kernels", KERNELS)
+@pytest.mark.parametrize("case", TIES)
+def test_a_closed_tie_lies_at_the_first_crossing_of_its_system_curve(
+    case: rp.TieCase, kernels: str, tie_runs: Callable[[str], dict[str, Any]]
+) -> None:
+    """POST /api/v1/system-curve for PU, 201 flows from 0: every point up to the crossing has a
+    head, the first pair at which s²H₀(Q/s) − head turns from + to − holds the closed-form Q₁,
+    its heads are the line's H_sys within D6, and the solve's flow lies within the pair."""
+    pl = case.line
+    point = rp.first_stable_root(case)
+    run = tie_runs(kernels)
+    status, response = run["cases"][case.name]["curve"]
+    assert status == 200, (status, str(response)[:2000])
+    points = response["points"]
+    assert len(points) == CURVE_POINTS
+    assert points[0]["flow"] == 0.0
+    law = dm.curve(pl.points)
+    crossing = None
+    for a, b in pairwise(points):
+        assert a["head"] is not None, a
+        assert b["head"] is not None, b
+        if (
+            el.pump_head(law, case.speed, a["flow"]) - a["head"] > 0.0
+            and el.pump_head(law, case.speed, b["flow"]) - b["head"] <= 0.0
+        ):
+            crossing = (a, b)
+            break
+    assert crossing is not None
+    a, b = crossing
+    assert a["flow"] < point.flow < b["flow"], (a["flow"], point.flow, b["flow"])
+    for p in (a, b):
+        assert head_ok(p["head"], rp.system_head(pl, p["flow"])), p
+    state = _state(run, case.name)
+    assert state["converged"], state["convergence"]["message"]
+    flow = state["pumpResults"]["PU"]["operatingFlow"]
+    assert a["flow"] <= flow <= b["flow"], (a["flow"], flow, b["flow"])
+
+
+@pytest.mark.parametrize("kernels", KERNELS)
+@pytest.mark.parametrize("case", TIES)
+def test_a_micrometre_above_a_tie_stays_closed_at_no_flow(
+    case: rp.TieCase, kernels: str, tie_runs: Callable[[str], dict[str, Any]]
+) -> None:
+    """CS-2 (D9: a pump whose head across it at zero flow is above its shutoff head is still
+    held at no flow): converged, PU at no flow with operatingFlow 0 and every link at 0,
+    operatingHead the static rise, each pump port at its reservoir's head, and one
+    PUMP_FLOW_REVERSAL on PU, invalid, with CS-2's words "but not its curve's peak", headRise the
+    static rise, shutoffHead s²H₀(0), and peakHead and peakFlow s² × and s × the highest data
+    point's head and flow. With either kernel set."""
+    pl = case.above
+    s = case.speed
+    rise = dm.static_rise(pl.h2)
+    peak_flow, peak_head = dm.curve_peak(pl.points, s)
+    state = _state(tie_runs(kernels), _above_name(case))
+    assert state["converged"], state["convergence"]["message"]
+    pu = state["pumpResults"]["PU"]
+    assert pu["status"] == "no_flow", pu
+    assert pu["operatingFlow"] == 0.0
+    assert head_ok(pu["operatingHead"], rise), (pu["operatingHead"], rise)
+    assert all(link["flow"] == 0.0 for link in state["linkResults"].values())
+    assert head_ok(state["nodeResults"]["PU:suction"]["egl"], dm.H_R1)
+    assert head_ok(state["nodeResults"]["PU:discharge"]["egl"], pl.h2)
+    [flag] = [f for f in state["flags"] if f["code"] == "PUMP_FLOW_REVERSAL"]
+    assert flag["componentId"] == "PU"
+    assert flag["severity"] == "invalid"
+    assert PEAK_MARKER in flag["message"], flag["message"]
+    details = flag["details"]
+    assert head_ok(details["headRise"], rise)
+    assert head_ok(details["shutoffHead"], dm.shutoff(pl.points, s))
+    assert head_ok(details["peakHead"], peak_head)
+    assert flow_ok(details["peakFlow"], peak_flow)

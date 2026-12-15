@@ -122,6 +122,64 @@ cases (liquid A, 0.1 m pipes of roughness 4.5·10⁻⁵ m, R1 at 2 m, s = 1; ``F
 
 Each case's roots are also compared with the figures the proposal and D9 quote (the designer's
 own brentq on these laws, docs/proposals/solver-limits.md §4 and CLAUDE.md D9), to their digits.
+
+The closed tie
+--------------
+
+docs/proposals/solver-limits.md §4, trigger T3: a fixed-speed pump on a curve rising at zero
+flow (the PCHIP's slope at Q = 0 is positive), on a line whose static rise equals its shutoff
+head to the bit, h2 − H_R1 = s²H₀(0) in double precision (asserted on the suite's laws). By
+EPANET 2.2's rule (CLAUDE.md D9, *A fixed-speed pump held running above its shutoff head*)
+neither state holds there: closed, the head across it at zero flow is the static rise, at most
+s²H₀(0), so the rule re-opens it; open, the head at its first running point lies above s²H₀(0)
++ Htol (by more than STATE_MARGIN, asserted), so the rule closes it. D9's hold applies, and by
+*The first stable root* the pump runs at Q₁. In the solve's arithmetic the closed pump's head
+across can come out a few units in the last place above s²H₀(0) (proposal §4: T3 fires on a
+gain "within a round-off band of its shutoff head"), where the closed state seems to hold:
+1.6.6 left each line below at no flow on one kernel set or both (the test module records it).
+
+Q₁ is ``first_stable_root`` on each line at its speed (``TieCase`` adds s to a
+``FirstRootCase``; its bracket is the falling data piece (s·0.01, s·0.02) m³/s): brentq there,
+the residual's sign on both sides, and g > 0 at every flow below the piece. At the tie g(0) = 0
+exactly, and ``positive_below``'s laminar slope bound (387 to 616 m/(m³/s) against k_lam 0.167
+to 1.25) gives g > 0 on (0, ε]. Here the first crossing at every flow is also the first + to −
+crossing at the scanned flows (proposal §4, *The search*: the curve's points and four equal parts
+of each rising piece): g is positive at every flow of (0, s·0.01] and falls through Q₁ alone on
+(s·0.01, s·0.02).
+
+The lines (liquid A, 0.1 m pipes of roughness 4.5·10⁻⁵ m, R1 at 2 m, R2 at the families' level
+H_R1 + s·s·30 m, rounded as double precision rounds it: 32 m at s = 1, 21.200000000000003 m at
+s = 0.8, 26.3 m at s = 0.9; heads at 0/0.01/0.02/0.03/0.04 m³/s at rated speed; ``TIE_CASES``):
+six of the slice-A review's random lines (``random.Random(166)``'s draws; each was at no flow on
+1.6.6 with one kernel set or both), and one built here:
+
+- rl_48: 30/31.87/24.78/33.83/11.36 m, s = 0.8, 10 m + 20 m: one forward root, 0.01000562 m³/s;
+- rl_49: 30/32.91/29.27/30.09/18.46 m, s = 1, 10 m + 20 m: one, 0.01507311 m³/s;
+- rl_298: 30/31.76/25.54/33.97/22.5 m, s = 1, 2 m + 2 m: stable 0.01337634, unstable
+  0.02549833, stable 0.03516543 m³/s;
+- rl_110: 30/32.43/29.99/30.71/13.88 m, s = 0.8, 2 m + 2 m: stable 0.01453945, unstable
+  0.02025631, stable 0.02462950 m³/s;
+- rl_256: 30/31.76/26.18/28.11/24.34 m, s = 0.8, 2 m + 2 m: one, 0.01087298 m³/s;
+- rl_415: 30/32.47/29.63/32.62/17.4 m, s = 0.8, 2 m + 2 m: stable 0.01373647, unstable
+  0.01849953, stable 0.02655219 m³/s;
+- dip_higher_peak (built here): 30/33.2/29.4/34.1/18 m, s = 0.9, 2 m + 2 m: stable 0.01537817,
+  unstable 0.02054049, stable 0.03077794 m³/s. s = 0.9 is a speed the family does not draw, and
+  2 + 0.9·0.9·30 − 2 is 0.9·0.9·30 to the bit (at s = 0.7 the static rise would come out
+  1.8·10⁻¹⁵ m below the shutoff head, not a tie).
+
+The flows are this derivation's brentq values, written when the cases were added and compared
+to their digits.
+
+**Above the tie** (``TieCase.above``; the families' offset +10⁻⁶ m, R2 at (H_R1 + s·s·30) +
+10⁻⁶): the static rise exceeds s²H₀(0) by 10⁻⁶ m (to 10⁻¹² m), so EPANET 2.2's rule keeps the
+closed state (the head across at zero flow is not at or below s²H₀(0)), and every forward root
+the scan finds has a head above s²H₀(0) + STATE_MARGIN, where the rule closes an open pump. D9
+keeps that state: "a pump whose head across it at zero flow is above its shutoff head is still
+held at no flow (``PUMP_FLOW_REVERSAL`` with CS-2's words and ``peakHead``, ``peakFlow``)"
+(docs/proposals/loose-ends.md §3 CS-2), the static rise lying within the curve's highest point.
+Near zero flow g climbs from −10⁻⁶ m and is positive beyond 10⁻⁶/(slope bound − k_lam), 1.6 to
+2.6·10⁻⁹ m³/s (``positive_below``'s bound shifted by 10⁻⁶ m), so any balance there lies inside
+Qtol (10⁻⁸ m³/s) of zero flow, with g rising through it.
 """
 
 import math
@@ -499,3 +557,100 @@ def system_head_rises(pl: dm.PumpLine, top: float, n: int = 20001) -> bool:
     the bracket's uniqueness rest on), and rises from each sample to the next."""
     heads = [system_head(pl, float(q)) for q in np.linspace(0.0, top, n)]
     return all(b > a for a, b in pairwise(heads))
+
+
+# --------------------------------------------------------------------------- the closed tie
+
+TIE_SHUTOFF = 30.0
+"""m: H₀(0), the first head of every tie curve (a test input), and the families' 30 in R2's
+level H_R1 + s·s·30."""
+ABOVE = 1.0e-6
+"""m: the static rise above the shutoff head of each tie's companion line (module docstring,
+*Above the tie*)."""
+
+
+@dataclass(frozen=True)
+class TieCase(FirstRootCase):
+    """A ``FirstRootCase`` at speed s whose R2 is at the families' level H_R1 + s·s·30 m, the
+    static rise the shutoff head to the bit (module docstring, *The closed tie*). ``quoted``
+    holds this derivation's own forward roots, to 8 decimals."""
+
+    speed: float
+
+    @property
+    def line(self) -> dm.PumpLine:
+        return dm.PumpLine(self.points, self.h2, speed=self.speed, l1=self.l1, l2=self.l2)
+
+    @property
+    def above(self) -> dm.PumpLine:
+        """The same line with R2 at (H_R1 + s·s·30) + ABOVE, as the families add an offset."""
+        return dm.PumpLine(self.points, self.h2 + ABOVE, speed=self.speed, l1=self.l1, l2=self.l2)
+
+
+def tie_case(
+    name: str, heads: Sequence[float], speed: float, l1: float, l2: float, quoted: tuple[str, ...]
+) -> TieCase:
+    """R2 at H_R1 + s·s·30 (the families' expression, offset 0); the bracket the falling data
+    piece (s·0.01, s·0.02)."""
+    return TieCase(
+        name,
+        _points(heads),
+        dm.H_R1 + speed * speed * TIE_SHUTOFF,
+        l1,
+        l2,
+        (speed * _F5[1], speed * _F5[2]),
+        quoted,
+        speed,
+    )
+
+
+TIE_CASES: tuple[TieCase, ...] = (
+    tie_case(
+        "rl_48-s0.8-10+20", (30.0, 31.87, 24.78, 33.83, 11.36), 0.8, 10.0, 20.0, ("0.01000562",)
+    ),
+    tie_case(
+        "rl_49-s1.0-10+20", (30.0, 32.91, 29.27, 30.09, 18.46), 1.0, 10.0, 20.0, ("0.01507311",)
+    ),
+    tie_case(
+        "rl_298-s1.0-2+2",
+        (30.0, 31.76, 25.54, 33.97, 22.5),
+        1.0,
+        2.0,
+        2.0,
+        ("0.01337634", "0.02549833", "0.03516543"),
+    ),
+    tie_case(
+        "rl_110-s0.8-2+2",
+        (30.0, 32.43, 29.99, 30.71, 13.88),
+        0.8,
+        2.0,
+        2.0,
+        ("0.01453945", "0.02025631", "0.02462950"),
+    ),
+    tie_case("rl_256-s0.8-2+2", (30.0, 31.76, 26.18, 28.11, 24.34), 0.8, 2.0, 2.0, ("0.01087298",)),
+    tie_case(
+        "rl_415-s0.8-2+2",
+        (30.0, 32.47, 29.63, 32.62, 17.4),
+        0.8,
+        2.0,
+        2.0,
+        ("0.01373647", "0.01849953", "0.02655219"),
+    ),
+    tie_case(
+        "dip_higher_peak-s0.9-2+2",
+        (30.0, 33.2, 29.4, 34.1, 18.0),
+        0.9,
+        2.0,
+        2.0,
+        ("0.01537817", "0.02054049", "0.03077794"),
+    ),
+)
+"""The closed ties (module docstring; test inputs)."""
+
+
+def near_zero_balance_bound(case: TieCase) -> float:
+    """m³/s: above the tie, g(Q) ≥ Q (slope bound − k_lam) − ABOVE on (0, ε] (``positive_below``
+    on the tie line, whose g is the companion's + ABOVE), so the companion's g is positive from
+    ABOVE/(slope bound − k_lam) to ε: any balance near zero flow lies below that flow."""
+    certificate = positive_below(case.line, case.bracket[0])
+    return ABOVE / (certificate.slope_bound - certificate.laminar_slope)

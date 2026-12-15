@@ -149,7 +149,7 @@ from .project_library import (
     provenance,
     resistance_label,
 )
-from .pumps import speed_derivative_factor
+from .pumps import CurvePeak, speed_derivative_factor
 from .relief import (
     AFT,
     API_520,
@@ -176,9 +176,13 @@ from .status import (
     HTOL,
     MAX_OUTER_ITERATIONS,
     QTOL,
+    SEARCH_HALVINGS,
+    DroppedRun,
     FirstRunningPoint,
     HeldPump,
     OuterLoopResult,
+    SearchMiss,
+    SearchTrigger,
     Status,
     active_state,
     closed_tie_band,
@@ -1325,7 +1329,9 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
         if result.status == "running":
             held_running = ctx.outer.held_pumps.get(comp.id)
             if held_running is not None:
-                _held_running_note(t, data, result, s, held_running)
+                _held_running_note(
+                    t, data, result, s, held_running, comp.id in ctx.outer.closed_ties
+                )
             elif control is None:  # a speed-controlled pump's state note says why it runs
                 within = _ineq(
                     "EGL_d − EGL_s", result.operating_head, "≤", "s² H₀(0) + Htol", shutoff + HTOL
@@ -1376,10 +1382,13 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
             _first_crossing_note(
                 t,
                 crossing,
+                ctx.outer.triggers.get(comp.id),
                 ctx.outer.closed_ties.get(comp.id),
                 shutoff,
                 running=result.status == "running",
+                final_head=result.operating_head,
             )
+        _search_record_notes(t, comp.id, ctx.outer, data.curve.highest_point(s))
         if control is not None:
             _speed_control_state_note(t, data, result)
         if result.npsh_available is None:
@@ -1418,12 +1427,14 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
 
 
 def _held_running_note(
-    t: _Trace, data: PumpData, result: PumpResult, s: float, held: HeldPump
+    t: _Trace, data: PumpData, result: PumpResult, s: float, held: HeldPump, tied: bool
 ) -> None:
     """Values and state note of a fixed-speed pump held running above its shutoff head
     (``status._no_fixed_point``; CLAUDE.md D9, a deliberate departure from EPANET 2.2): the
     inequalities that hold at the solved state, in place of the running note's, which would be
-    false there (CLAUDE.md D10)."""
+    false there (CLAUDE.md D10). ``tied``: re-opened at the closed tie, whose rule re-opens it
+    within the closed tie's band (``status._update_controls``' ``tied``): its closed state's head
+    may lie above its shutoff head, within that band (the review of slice A, CORRECTNESS-1)."""
     shutoff = data.curve.shutoff_head(s)
     peak = data.curve.highest_point(s)
     assert peak is not None  # a pump is held only on a curve that rises above its shutoff head
@@ -1461,6 +1472,21 @@ def _held_running_note(
             f"{keeps}, but the rules of {', '.join(others)} change their statuses there, so "
             "that closed state does not hold"
         )
+    elif held.closed_head is not None and tied and held.closed_head > shutoff:
+        runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
+        band = _ineq(
+            "|EGL_d − EGL_s − s² H₀(0)|",
+            held.closed_head - shutoff,
+            "≤",
+            f"max({CLOSED_TIE_ULPS} ulp of s² H₀(0), {CLOSED_TIE_HEAD:g} m)",
+            closed_tie_band(shutoff),
+        )
+        closed = (
+            "closed, with every other element's status as solved, the head across it at zero "
+            f"flow is within the closed tie's band about its shutoff head, {band} (EGL_d − EGL_s "
+            f"= {_num(held.closed_head)} m, s² H₀(0) = {_num(shutoff)} m), within which its rule "
+            "re-opens it, re-opened at the closed tie (method 1.6.7)"
+        )
     elif held.closed_head is not None:
         runs = "Its rule has no state it can keep, and it runs at the one of the two that holds"
         within = _ineq("EGL_d − EGL_s", held.closed_head, "≤", "s² H₀(0)", shutoff)
@@ -1486,26 +1512,54 @@ def _held_running_note(
     )
 
 
+def _trigger_words(trigger: SearchTrigger | None) -> str:
+    """Why a pump was searched (``status.SearchTrigger``), the opening of its note (CLAUDE.md D10;
+    the review of slice A, TRACEABILITY-3); '' for the closed tie, whose own words come first
+    where the search found a crossing (``_first_crossing_note``)."""
+    if trigger is None:
+        return ""
+    if trigger.kind == "retry":
+        return (
+            "Retried alone, no pump held in that step: its rule closed it on reverse flow alone in "
+            "a cycle and re-opened it (status._no_fixed_point). "
+        )
+    if trigger.kind == "zero_flow":
+        return (
+            f"Converged open at zero flow, |Q| = {_num(abs(trigger.flow))} {M3S} ≤ Qtol = "
+            f"{QTOL:g} {M3S}, on a curve that rises there, so that zero flow may be a balance it "
+            "does not keep (CLAUDE.md D9). "
+        )
+    return ""
+
+
 def _first_crossing_note(
     t: _Trace,
     crossing: FirstRunningPoint,
+    trigger: SearchTrigger | None,
     closed_gain: float | None,
     shutoff: float,
     *,
     running: bool,
+    final_head: float | None = None,
 ) -> None:
     """Where a fixed-speed pump's open state was started from the first crossing of its own head
-    balance (``status._first_running_point``; method 1.6.7): the bracket, the crossing and the
-    solves it took. Worded to the scan, whose claim is the first crossing at its flows, not the
-    first root (proposal solver-limits.md §4, *Words, and their limit*; CLAUDE.md D10). Where it
-    was re-opened at the closed tie (``closed_gain``: EGL_d − EGL_s as its rule saw it closed,
-    ``OuterLoopResult.closed_ties``), the inequality that made it a tie comes first, with the head
-    across it and its shutoff head s²H₀(0) (``shutoff``). Where the solve from the crossing ended
-    with the pump not running (``running`` False: a station at the tie, whose state the status
-    rules chose, proposal solver-limits.md §8 A-3), the last sentence says so, so that the crossing
-    does not read as its running point; its state's own note comes before this one."""
+    balance (``status._first_running_point``; method 1.6.7): why it was searched (``trigger``,
+    ``_trigger_words``), the bracket, the crossing and the solves it took. Worded to the scan,
+    whose claim is the first crossing at its flows, not the first root (proposal solver-limits.md
+    §4, *Words, and their limit*; CLAUDE.md D10). Where it was re-opened at the closed tie
+    (``closed_gain``: EGL_d − EGL_s as its rule saw it closed, ``OuterLoopResult.closed_ties``),
+    the inequality that made it a tie comes first, with the head across it and its shutoff head
+    s²H₀(0) (``shutoff``): the band holds the round-off of the inputs as well as of the linear
+    solve, and genuine offsets below 1e-9 m too, so the words say that round-off may have decided
+    it (the review of slice A, CORRECTNESS-1 and ADVERSARIAL-4), and that its rule re-opens it
+    within the band for the rest of the solve. Where the solve from the crossing ended with the
+    pump not running (``running`` False: a station at the tie, whose state the status rules chose,
+    proposal solver-limits.md §8 A-3), the last sentence says so, so that the crossing does not
+    read as its running point; its state's own note comes before this one. A pump re-opened at the
+    closed tie that so ends gets what kept it closed (``_closed_again``, ``final_head``: EGL_d −
+    EGL_s across it there)."""
     low, high = crossing.bracket
-    tie = ""
+    tie = _trigger_words(trigger)
     if closed_gain is not None:
         band = f"max({CLOSED_TIE_ULPS} ulp of s² H₀(0), {CLOSED_TIE_HEAD:g} m)"  # closed_tie_band
         within = _ineq(
@@ -1517,10 +1571,12 @@ def _first_crossing_note(
         )
         heads = f"EGL_d − EGL_s = {_num(closed_gain)} m, s² H₀(0) = {_num(shutoff)} m"
         tie = (
-            "Closed at the tie: the head across it closed was within round-off of its shutoff "
-            f"head, {within} ({heads}), so whether its rule re-opened it, EGL_d − EGL_s ≤ "
-            "s² H₀(0), was decided by the linear solve's last bits; it was re-opened (method "
-            "1.6.7). "
+            "Closed at the tie: the head across it closed was within the closed tie's band about "
+            f"its shutoff head, {within} ({heads}), a band that holds the round-off of the inputs "
+            f"and of the linear solve, and genuine offsets below {CLOSED_TIE_HEAD:g} m too, so "
+            "whether its rule re-opened it, EGL_d − EGL_s ≤ s² H₀(0), may have been decided by "
+            "that round-off. It was re-opened, and for the rest of the solve its rule re-opens it "
+            "at a head within the band (method 1.6.7). "
         )
     t.note(
         f"{tie}Its open state was solved from the first crossing at the scanned flows: the curve's "
@@ -1537,7 +1593,130 @@ def _first_crossing_note(
             if running
             else " From there the solve ended with the pump not running, in the state above."
         )
+        + (
+            ""
+            if running or closed_gain is None or final_head is None
+            else _closed_again(final_head, shutoff)
+        )
     )
+
+
+def _closed_again(head: float, shutoff: float) -> str:
+    """Where a pump re-opened at the closed tie ended not running in the same run, what kept it
+    closed (the review of slice A, TRACEABILITY-10): its rule re-opens it within the band for the
+    rest of the run (``status._update_controls``' ``tied``), so with the head across it outside
+    the band its rule kept it closed (CS-2), and within it its rule was not applied there."""
+    off = abs(head - shutoff)
+    band = closed_tie_band(shutoff)
+    if off > band:
+        return (
+            f" There |EGL_d − EGL_s − s² H₀(0)| = {_num(off)} m, outside the closed tie's band "
+            f"({_num(band)} m), where its rule keeps it closed (CS-2)."
+        )
+    return (
+        f" There |EGL_d − EGL_s − s² H₀(0)| = {_num(off)} m, within the closed tie's band "
+        f"({_num(band)} m), but its rule was not applied there: a side of it lies in, or beside, a "
+        "section closed off or disconnected from every fixed head (status._update_controls)."
+    )
+
+
+SEARCHED_FOR = (
+    "It was searched for the first crossing at the scanned flows of its own head balance (the "
+    "curve's points and four equal parts of each rising piece), m(Q) = s² H₀(Q/s) − "
+    "(EGL_d − EGL_s) with the network solved at each fixed flow Q as for its system curve"
+)
+"""The opening of the note on a search that found no crossing (``_search_record_notes``)."""
+
+
+def _miss_words(miss: SearchMiss) -> str:
+    """Why a search found no crossing (``status.SearchMiss``), with the flow it ended at."""
+    q = f"Q = {_num(miss.flow)} {M3S}"
+    if miss.reason == "no_crossing":
+        return f"m > 0 at every scanned flow, up to the curve's last point, {q}"
+    if miss.reason == "halvings":
+        return (
+            f"m ≤ 0 at the first scanned flow and at each of its {SEARCH_HALVINGS} halvings "
+            f"toward zero flow, down to {q}"
+        )
+    return (
+        f"the solve at {q} gave no head across it (it did not converge, the pump's link was "
+        "starved, or its sides lay on different free levels)"
+    )
+
+
+def _dropped_words(run: DroppedRun) -> str:
+    """How a run of the chain that the next one replaced ended (``status.DroppedRun``)."""
+    return (
+        f"that run did not converge ({run.message}); the network was solved again without "
+        + (
+            "the search, as on 1.6.6, and that answer stands"
+            if run.without == "search"
+            else "that step, as on 1.6.5, and that answer stands"
+        )
+        + f" ({run.inner_iterations} Newton iterations in {run.outer_iterations} outer "
+        "iteration(s) in the run replaced, counted in the solve's)"
+    )
+
+
+def _search_record_notes(
+    t: _Trace, pump_id: str, outer: OuterLoopResult, peak: CurvePeak | None
+) -> None:
+    """CLAUDE.md D10: the searches and runs that spent Newton iterations on a fixed-speed pump
+    without setting where its answer's open state started (method 1.6.7; proposal
+    solver-limits.md §4): a search for the first crossing at the scanned flows that found none
+    (``OuterLoopResult.missed``, in the answer's run or a run replaced), a run started from a
+    crossing that did not converge and that the chain replaced (``OuterLoopResult.dropped``), and
+    1.6.6's solve from its curve's highest point's flow s Q₀,peak (``peak``; ``forwarded``), kept or
+    replaced. Each says what it spent and that the answer is the one without it, and a search's
+    note opens with why the pump was searched (``OuterLoopResult.triggers``; the review of slice A,
+    TRACEABILITY-3)."""
+    runs = [*outer.dropped, None]
+    for run in runs:
+        record = outer if run is None else run
+        missed = record.missed.get(pump_id)
+        if missed is not None:
+            trigger = record.triggers.get(pump_id)
+            why = (
+                "Converged closed with the head across it within the closed tie's band of its "
+                "shutoff head (status._closed_at_tie). "
+                if trigger is not None and trigger.kind == "closed_tie"
+                else _trigger_words(trigger)
+            )
+            t.note(
+                f"{why}{SEARCHED_FOR}: none was found, {_miss_words(missed)}, in {missed.solves} "
+                f"solve(s) at fixed flows ({missed.iterations} Newton iterations, counted in the "
+                "solve's). Its state is the one the solve reached without the search, as on 1.6.6 "
+                "(method 1.6.7; status._first_running_point)."
+            )
+    for run in outer.dropped:
+        crossing = run.searches.get(pump_id)
+        if crossing is not None:
+            low, high = crossing.bracket
+            trigger = run.triggers.get(pump_id)
+            why = (
+                "Closed at the tie, the head across it closed within the closed tie's band of its "
+                "shutoff head, it was re-opened (method 1.6.7; status._closed_at_tie). "
+                if trigger is not None and trigger.kind == "closed_tie"
+                else _trigger_words(trigger)
+            )
+            t.note(
+                f"{why}Its open state was solved from the first crossing at the scanned flows of "
+                f"its own head balance, Q = {_num(crossing.flow)} {M3S} (between Q = {_num(low)} "
+                f"{M3S} and "
+                f"Q = {_num(high)} {M3S}, in {crossing.solves} solves at fixed flows), but "
+                f"{_dropped_words(run)} (method 1.6.7; status.run_outer_loop)."
+            )
+    forward = (
+        "Its retry, its open state solved again from zero flow through it, left it open at zero "
+        "flow, so its open state was solved once more from its curve's highest point's flow, "
+        + (f"s Q₀,peak = {_num(peak.flow)} {M3S}" if peak is not None else "s Q₀,peak")
+        + ", no search for the first crossing at the scanned flows having started it"
+    )
+    for run in outer.dropped:
+        if pump_id in run.forwarded:
+            t.note(f"{forward}, but {_dropped_words(run)} (method 1.6.6; status.run_outer_loop).")
+    if pump_id in outer.forwarded:
+        t.note(f"{forward} (method 1.6.6; status._forward_flow).")
 
 
 SPEED_CONTROL_STATES = {

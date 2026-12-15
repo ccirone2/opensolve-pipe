@@ -1,6 +1,6 @@
 # Solver limits (2026-12-15)
 
-**Status: decided by the designers (2026-12-15) under the owner's request below; building on `claude/kind-wozniak-oui7h9`, one `METHOD_VERSION` 1.6.6 → 1.6.7 for the whole branch (§2). Slice D built (§10); its proofs pending.** Six slices, built and proven one at a time in the order of §2. Review record §9, as built §10. Follows [`loose-ends.md`](loose-ends.md) (§2 SC-1…SC-4, §3 A2, §7 SB-1…SB-5 and OP-1…OP-4, §10 C) and the 1.6.6 record (D9 *Zero flow at the shutoff head*).
+**Status: decided by the designers (2026-12-15) under the owner's request below; building on `claude/kind-wozniak-oui7h9`, one `METHOD_VERSION` 1.6.6 → 1.6.7 for the whole branch (§2). Slices D and A built (§10); their proofs pending.** Six slices, built and proven one at a time in the order of §2. Review record §9, as built §10. Follows [`loose-ends.md`](loose-ends.md) (§2 SC-1…SC-4, §3 A2, §7 SB-1…SB-5 and OP-1…OP-4, §10 C) and the 1.6.6 record (D9 *Zero flow at the shutoff head*).
 
 ## 1. Scope
 
@@ -75,7 +75,7 @@ The order puts the outer-loop slices (D, A, C share `status.py` and `gga.py`) be
 **Where it runs (triggers).**
 - **T1, at a retry:** `_no_fixed_point` retries exactly one fixed-speed pump, and no hold is decided in the same step. (Searching there discarded a held pump's start, measured.)
 - **T2, at convergence:** exactly one open fixed-speed pump on a curve rising at zero flow is at |Q| ≤ Qtol with no retry. This was the review's finding: a tie line inside a 2-tee Crane ladder converges straight to 0.0 on one kernel.
-- **T3, at convergence, closed tie:** one closed fixed-speed pump on a rising curve whose gain is within a round-off band of its shutoff head. Built only if, measured with the band in place, no converged answer is lost in any family. Otherwise A-2 stays as recorded.
+- **T3, at convergence, closed tie:** one closed fixed-speed pump on a rising curve whose gain is within a round-off band of its shutoff head. Built only if, measured with the band in place, no converged answer is lost in any family. Otherwise A-2 stays as recorded. (As built: measured lossless and built, with the band max(8 ulp of s²H₀(0), 1e-9 m); since the review, T2 and T3 count only a pump both of whose sides reach a reservoir or reference node; §10.)
 
 Speed-controlled pumps (D11) are never retried or searched.
 
@@ -84,14 +84,14 @@ Speed-controlled pumps (D11) are never retried or searched.
 2. where a search ran and that run did not converge, 1.6.6's loop with the search off;
 3. that loop's own fallback to 1.6.5's loop.
 
-Every run's Newton iterations count, each forced solve's included. A 1.6.6 converged answer cannot be lost. The cost is bounded by the 45 s budget, so a near-budget solve can now end with the budget error (a 503), where a system-curve point would degrade to "not computed".
+Every run's Newton iterations count, each forced solve's included. A 1.6.6 converged answer cannot be lost. The cost is bounded by the 45 s budget, so a near-budget solve can now end with the budget error (a 503), where a system-curve point would degrade to "not computed". (As built, §10: the budget is not the only bound. The halvings start warm, and the searches of one curve share an allowance of solves at fixed flows; a search also runs where zero flow is the balance the pump keeps, so a solve well inside the budget can take several times as long.)
 
 **Measured on the design's prototype (T1 only), both kernels.**
 - **The 715 retry networks of the 1.6.6 families:**
   - splits 114 → 13;
   - converged answers 0 lost, 348 gained;
   - the 1,374 line answers: 1,371 at the first root (each checked with brentq on the families' own PCHIP and Colebrook, within 1e-6) and 3 no_flow (the closed ties, A-2).
-- **All 3,284 family networks:** splits 170 → 69 (lines 16 → 0, rand_lines 88 → 3; stations unchanged at 60 + 6).
+- **All 3,284 family networks:** splits 170 → 69 (lines 16 → 0, the line family alone, rand_lines 88 → 3; stations unchanged at 60 + 6). Ties inside larger networks still split (§10, the review's CORRECTNESS-2).
 - **The k166 sweep:** only hump2a_line changes, 0.033061 → 0.015888, on both kernels. D9's own hump example moves to its first root.
 - **The corpus:** identical apart from c37's P1 system curve at round-off (2.27e-15).
 - **The fuzz:** unchanged by construction (its curves fall).
@@ -101,10 +101,41 @@ The review's prototype adds T2: 8 of 8 ladder lines reach the first root bit-ide
 
 **Words, and their limit.** "First running point" is a scan-grid result. A crossing pair (a stable root, then an unstable one) inside one scanned part is missed. The reviewer's line (0,30),(0.01,30.540683),(0.02,30.240683),(0.03,32.740683),(0.04,20) at the tie returns 0.03361, where the first stable root is 0.020024 and the next, unstable, is 0.020292. So the trace note, the methods item, the changelog and D9 say "the first crossing at the scanned flows: the curve's points and four equal parts of each rising piece". A certified scan is in Later (§7).
 
-**Left.**
-- **A-2, a closed tie** (3 of 3,284), unless T3 is measured lossless.
-- **A-3, stations at a tie.** Which valid state a station reports is the owner's (§8).
-- **A-4, held pumps on a later root.** The design counted 12 of 3,016 line answers. The review found that curves with a dip above the static head commonly reach a later root on the hold path (82 of 119 random dip lines, on every kernel). A search at every hold costs more than twice the Newton work on ordinary held pumps, and the 4-part scan fixes only 12 of those 82. Recorded with these counts.
+**Left** (as built, §10).
+- **A-2, a closed tie: built as T3**, measured lossless. What remains:
+  - T3 is tried only where T2 has no candidate. Where T2's search finds nothing, the closed tie is not tried: ser_droop_then_rise_rising_s1.0_off0 with the Haswell kernels, PB 28 ulp from its shutoff head. Its answer is unchanged.
+  - A genuine offset below 1e-9 m (about 1e-5 Pa of water) counts as a tie, by design. The lines 1 to 256 ulp above the tie were not re-measured once T3's re-open held for the rest of the run; they are expected to run as the line 1e-10 m above does.
+- **A-3, stations at a tie: the owner's, open** (§8). Measured on the 1.6.6 families:
+  - 33 parallel answers end with the searched pump held at no flow and the other running; on 1.6.6 it was open at zero flow and the other closed.
+  - In three default-kernel stations, Brent's tolerance (1e-8 as built, 1e-12 in the prototypes) chooses between valid states: par_ideal_rising_two_maxima_s0.8_off0, par_ideal_rising_dip_higher_s0.8_off0 and par_ideal_droop_then_rise_rising_s0.8_off0.
+  - Two Crane-tee stations whose PA is closed off now run PB at its crossing, where 1.6.6 held it at no flow: par_crane_rising_drooping_s1.0_off0 at 0.00981212 m³/s with both kernels, and par_crane_rising_dip_higher_s1.0_off0 at 0.00981122 m³/s with the default ones (Haswell: not converged, as before). These were treated as A-2, a single pump at a closed tie.
+  - The 13 Crane stations at speed 0.8 where T3 re-opens PB end at 1.6.6's answer through the chain's fallback, at about twice the Newton iterations (for example 435 → 959).
+  - Kernel splits of stations, by the symmetric test: parallels 61 → 59, series 6 → 6.
+- **A-4, held pumps on a later root: recorded.** After T1 and T2, 12 of the 3,016 line answers are at a later root, the same on both kernels (187 on 1.6.6). The design review found that curves with a dip above the static head commonly reach a later root on the hold path: 82 of 119 random dip lines, each the same on both kernels measured. A search at every hold costs more than twice the Newton work on ordinary held pumps, and the 4-part scan fixes only 12 of those 82. Later (§7).
+- **Two or more such pumps at once** (the review, ADVERSARIAL-3). A solve that retries two or more such pumps at once, or leaves two or more open at zero flow, keeps 1.6.6's path and its dependence on the math kernels, even on independent lines:
+  - lines2, two identical two-maxima tie lines on 2 m + 2 m pipes: the statuses oscillate with the default kernels; both pumps are at 0.0 m³/s with Haswell's;
+  - hs_plus_tie: with the default kernels PU is at the later root 0.03168 and PU1 at 0.012352; with Haswell's, both at 0.0;
+  - ladder100_2lines: with the default kernels PU is searched to 0.014562 while the identical PU1 is held at 0.031682; with Haswell's, both at 0.0.
+
+  `test_two_tie_lines_left_open_at_zero_flow_are_not_searched` pins this. Searching each pump in turn is a design change, not built.
+- **Ties inside larger networks** (the review, CORRECTNESS-2). At an exact tie inside a larger network, the kernels' last bits can still choose the answer by two routes no trigger covers:
+  - the open solve after a close and re-open reaches a later stable root, and the hold keeps it (A-4's path);
+  - the inner solve fails with the pump open at zero flow, and the run ends not converged.
+
+  7 of 160 tie lines beside a separate 3-rung Crane-tee ladder split between the kernels (44 on 1.6.6):
+  - t_7_45: Haswell 0.009764276 m³/s by T2, default 0.024344368 by a hold;
+  - t_7_90: Haswell 0.033419135 by a hold, default 0.012589014 by T1;
+  - t_7_58: Haswell 0.016047945 by T2, default not converged after 100 iterations at q 0.
+
+  Options for later: a tie-only search at a hold, and a search at an inner-solve failure. Each needs tests that fail first and the family, k166 and corpus measurement.
+- **Dead-headed series pumps** (the guard). T2 still searches a pump that is open at zero flow and dead-headed behind a closed pump. Such a pump has a head from the fixed heads, but only through the pump itself (72 searches over both kernels: 46 PA, 26 PB). Each ends at its first solve with no head, about 6 Newton iterations, and changes no answer. Those answers carry the miss note and item: 44 series answers per kernel, counting the 32 T1 misses. A further guard would remove them: each side reaching a fixed head without passing through the pump. It is not the solver's own notion yet, so it is neither built nor measured.
+- **The /system-curve response** (the review, ADVERSARIAL-2; a decision is needed). It has no notes or methods field, so it cannot name the points its search allowance left without a search (D10). /solve's own curves (the pump's "System curve:" trace note) and the pump group responses (a methods item) do name them. A field would be an API addition, with its own decision and `gen:types`.
+- **A replaced run's forward step** (the guard). Where the search run that was replaced also took 1.6.6's forward step, the replaced-run methods item names only the crossings; the trace note names the forward step too.
+- **Reference cases still wanted** (the review, TRACEABILITY-4). They need a writer who has not read `services/`, with each value pinned by brentq on the scaled PCHIP against Colebrook and bit-identical across kernels:
+  - T2: the two-maxima tie line beside a Crane-tee ladder, PU at 0.0145617898566 m³/s;
+  - the held closed tie of typed levels, t_7_1: R1 5.711 m, R2 25.411 m, the curve 19.7/21.01/15.14/19.86/0.59 m at 0 to 0.04 m³/s, 2 m + 100 m of 0.1 m pipe, first stable root 0.00884987 m³/s.
+
+  T3's own cases are built (`rp.TIE_CASES`, §10).
 
 **Tests first** (each fails on main):
 - three ties on both kernels in subprocesses: two_maxima 2 m + 2 m at R2 32 m → 0.01456179; 30/31/29/36/20 10 m + 20 m → 0.01235223; late_peak_end 10 m + 20 m → 0.01016493;
@@ -271,5 +302,161 @@ Built on `claude/kind-wozniak-oui7h9` as `3e1a94f` by an API implementer, a web 
 **Gates so far.** At `3e1a94f`: API pytest 8,280 passed; the slice's test files 206 passed on OpenBLAS's Haswell kernel too; ruff, ruff format, mypy, both data checks and `gen:types` clean; `pnpm check`, lint and Vitest (2,919 in 157 files) pass; `pumps-layout.e2e.ts` and `export.e2e.ts` on desktop, 62 passed, 2 skipped by viewport. After the fixes: API unit and reference suites 7,563 passed and 1 failed, `test_generated_files.py`'s merge-driver test on the new fixture, which its `.gitattributes` line then fixed (210 passed in the touched files after it); ruff, ruff format and mypy clean; `pnpm check` (888 files), lint, Vitest (2,930 in 157 files) and `gen:types` clean; `export.e2e.ts` on desktop, 6 passed and 1 skipped by viewport, before the 15-figure cap. On the slice's final tree: API pytest, the whole suite, 8,295 passed; ruff, ruff format, mypy (64 files) and both data checks clean; `gen:types` with no drift, every generated fixture unchanged; `pnpm check` (888 files, 0 errors), lint and Vitest (2,930 in 157 files) pass. The e2e files were not run again.
 
 **Words-only check of the fixes.** The source of `3e1a94f` against the fixed one, on the 36 corpus projects with crane-model branches (with their system curves), at their own settings and at Maximum iterations 10, 11, 12, 13, 15, 20 and 25 (288 dumps): with the timestamp masked only message strings differ, 15 messages in 5 dumps (`unit_crane_backtrack_c37` at 11, `unit_crane_untested_29_5` and `unit_rich37` at 11 and 12), each the statuses words becoming the statuses-and-branch-losses words; none at the projects' own settings or at 25. The fuzz generator builds ideal wyes only, so the fuzz profiles' words cannot change.
+
+**Proofs:** (filled in when the proof run completes).
+
+### Slice A: the first running point (2026-12-15, `METHOD_VERSION` 1.6.7)
+
+Built on `claude/kind-wozniak-oui7h9` as `f596358` (merged with slice D's fixes as `bcdc71d`):
+- T1 and T2 by an implementer;
+- T3 measured in a scratch copy of the design review's extension, then built by a second implementer;
+- an integrator;
+- the reference cases by a writer who did not read `services/`.
+
+Then came an adversarial review of the committed slice, with each finding verified or refuted by another agent. After it: a guard on T2 and T3, T3's own reference cases by a second writer who did not read `services/`, and one round of fixes, committed with these records. The 1.6.7 changelog entry (`services/solver/version.py`) states each change in its slice A item and its closing item.
+
+Solved values change only where a search finds a crossing from which the solve converges, or where the time the searches take runs a request out of its budget. Everywhere else the slice changes words and iteration counts only (the changelog's closing item, to be confirmed by the corpus comparison).
+
+**What was built.**
+- **The search** (`status._first_running_point`, `FirstRunningPoint`, `SearchMiss`; `SEARCH_PARTS` = 4, `SEARCH_HALVINGS` = 12, `SEARCH_XTOL` = 1e-8), as §4 decided:
+  - The balance is m(Q) = s²H₀(Q/s) − (EGL_d − EGL_s). Each value comes from `run_outer_loop(..., forced_flows={…, pump: Q}, search=False)`, which also gets the caller's forced flows, forced links, open valves and held-open valves.
+  - Scan: the curve's points at speed s, plus 3 flows inside each rising piece. Where the first scanned flow already has m ≤ 0, it halves toward zero flow.
+  - Refine: brentq at xtol 1e-8 × s·x_last.
+  - A search that finds none records why: `no_crossing`, m > 0 at every scanned flow; `halvings`, m ≤ 0 down to the last halving; `no_head`, a solve at a fixed flow with no head across the pump. The run then goes on as 1.6.6's.
+  - Speed-controlled pumps (D11) are never searched.
+- **The triggers** (`_outer_loop`; `SearchTrigger`, `OuterLoopResult.triggers`). A pump is searched at most once per run.
+  - T1: at a retry of exactly one pump with no hold in that step. Only controls of kind pump are searched.
+  - T2: where the loop would return converged with exactly one open fixed-speed pump on a curve that rises at zero flow, at |Q| ≤ Qtol. The pump must not be forced or already searched, and no retried pump may be left at zero flow.
+  - T3: with no T2 candidate, exactly one closed such pump whose own rule saw the head across it within the closed tie's band of its shutoff head. The pump is re-opened, and the loop goes on from its crossing.
+  - T3 is built because it was measured lossless (below). Its band is `closed_tie_band(shutoff)` = max(`CLOSED_TIE_ULPS` = 8 ulp of s²H₀(0), `CLOSED_TIE_HEAD` = 1e-9 m), which is 1e-9 m wherever s²H₀(0) is below 2²⁰ m. `at_closed_tie` excludes a gain that is not finite, and `_closed_at_tie` excludes a pump whose rule recorded no test. `OuterLoopResult.closed_ties` records the head across each pump re-opened so.
+- **The chain** (`run_outer_loop`, `DroppedRun`, `OuterLoopResult.dropped`):
+  - the search run;
+  - 1.6.6's loop with the search off, where a search found a crossing and that run did not converge;
+  - that loop's own fallback to 1.6.5's.
+
+  Newton iteration counts include every run and every solve at a fixed flow, and outer iteration counts include every run.
+- **The words** (`trace._first_crossing_note`; `methods`' Pumps item, citing D9 and Brent 1973). They speak of "the first crossing at the scanned flows: the curve's points and four equal parts of each rising piece", and claim nothing beyond the scan. The trace note gives the bracket, the crossing and the solves at fixed flows. Where the searched pump ends not running, its last sentence says "From there the solve ended with the pump not running, in the state above." (the integrator).
+
+**Deviations from §4.**
+- **As first built** (the implementer, the T3 implementer and the integrator):
+  - The search puts the caller's branch-leg laws back after its solves (`_set_laws`), as `_closed_state_holds` does. Its solves had left the network's Crane-tee laws at the last forced solve's, out of step with the caller's trackers. So a search that finds nothing leaves only its counts.
+  - Chain step 2 runs only where a search found a crossing. With the laws put back, re-running after a search that found nothing would repeat 1.6.6's own run. This is what lets a search patched to find nothing match `search=False` bit for bit, counts included.
+  - brentq takes the scan's own values at the bracket's ends. A re-solved end within tolerance of zero could flip its sign and make brentq raise.
+  - A pump's search is memoized per run.
+  - A forced solve also counts as having no head where the pump's sides lie on different free levels, as `system_curve._read` reads a point.
+  - T1 is limited to pumps: `test_convergence_named` fakes a retry of a check valve.
+  - T3's candidate test reads the gain the pump's own rule recorded (`PumpTest.gain`), not the link's head difference. Non-finite gains are excluded explicitly.
+  - The band's docstring corrects the measurement's crossover: it is 2²⁰ m (about 1.05e6 m), not about 2.6e5 m.
+  - The note's sentence for a searched pump that ends not running is new (above).
+  - The changelog qualifies "no solve that converged on 1.6.6 fails to converge" with the time budget.
+- **The guard on T2 and T3** (`status._boundary_head_across`; the review). T2 and T3 count a pump only where both its ports reach a reservoir or reference node through open elements. That excludes a pump with a port in `GgaResult.isolated_nodes`, in a disconnected section or in a floating one.
+  - The guard is applied before the "exactly one" count, so a closed-off pump never blocks one that is at a tie.
+  - As first built, T2 searched a PA closed off between two Crane-tee legs held at zero flow (ISOLATED_SECTION), with no head across it. There the section's zero-flow shifts put exactly s²H₀(0) across an open pump by its own law, which is not a tie.
+  - No band about s²H₀(0) was added. Each of the 106 open rising pumps at zero flow with a head at a convergence check (34 at a tie, 72 dead-headed in series) was within 1.9e-13 m of s²H₀(0), against an energy tolerance of at least 1e-7 m.
+  - T1 is left unguarded: all 1,478 T1 searches had a head across the pump from the fixed heads.
+- **The halvings start warm** (the review, ADVERSARIAL-1, blocking). Each halving starts from the solve at twice its flow, and only the first scanned flow is solved from the network's initial state. A search runs at any rising pump left open at zero flow, also where zero flow is the balance the pump keeps (m < 0 at every flow). From the initial state, each halving cost about a whole solve. Measured below (Cost).
+- **The closed tie's decision holds for the rest of the run** (the review, CORRECTNESS-1). The pumps T3 re-opens are passed to `_update_controls` and `_closed_state_holds` as `tied`, so their rule re-opens them at a head within the band, and from its crossing such a pump is held running as at an exact tie.
+  - As first built, its rule closed it again at its crossing, and its closed state held at the same gain. A line of typed levels, 5.711 m and 25.411 m, lies 3.6e-15 m above its 19.7 m shutoff head as doubles (43 of 600 random typed ties lie so above theirs); it ended at no flow with the default kernels, where the fix's test failed first.
+  - That line, t_7_1, now runs at 0.00884987 m³/s, with the same bits on both kernels. With R2 1e-6 m higher it stays at no flow, with no search.
+  - The two-maxima line 1e-10 m above the tie now runs too: by the band's rule, an offset below 1e-9 m is a tie.
+  - The held note (`trace._held_running_note`) no longer claims "≤ s²H₀(0)" for such a pump; it gives the band's inequality. A pump re-opened at the tie that ends closed gets the head across it against the band (`trace._closed_again`).
+- **A search allowance per curve** (the review, ADVERSARIAL-2; `SearchAllowance`, `search_allowance`, `search_allowance_words`, a context variable). §4 said only the 45 s budget bounds the cost; it does not.
+  - The searches of one curve request run together at most as many solves at fixed flows as the curve has points. Once those are spent, the curve's later runs take no search, 1.6.6's loop; so a curve adds at most about its own solves, plus one search. This is a designers' choice, reversible under D14.
+  - It applies to a /system-curve, to each of /solve's own system curves, to a group curve and to a group system curve. A curve computed inside another (a group system curve's default flowMax from its group curve) shares the outer allowance.
+  - /solve's "System curve:" trace note and a pump group's methods section say how many points' solves were left without a search, and why. /system-curve cannot say so (§4 *Left*).
+- **Every search and run is in the words** (the guard step and the review: TRACEABILITY-3 and -10; CLAUDE.md D10).
+  - The result records the searches that found none (`OuterLoopResult.missed`), the runs replaced (`dropped`), 1.6.6's forward steps (`forwarded`) and why each pump was searched (`triggers`).
+  - Trace notes cover each record (`trace._search_record_notes`, `_miss_words`, `_dropped_words`), with the Newton iterations each spent. Each searched pump's note opens with why it was searched (`trace._trigger_words`): "Retried alone…", "Converged open at zero flow, |Q| = … ≤ Qtol…", or "Closed at the tie:" with the band's inequality and both heads. The band's words say it holds the round-off of the inputs and of the linear solve, and genuine offsets below 1e-9 m; that round-off "may have" decided the tie; and that the rule re-opens the pump within the band for the rest of the solve.
+  - The methods items (`methods.search_record_items`, `TRIGGER_LABELS`) name each pump with its trigger: "(this solve: PU (retried alone))". The item on a search that found none states the third trigger as the other items do, "closed with the head across it within the closed tie's band about its shutoff head"; it had said "within round-off", which the band's genuine offsets below 1e-9 m make false (the integrator).
+  - As first built, a search that found none, a run replaced and 1.6.6's own forward step had added Newton iterations with no words. That 1.6.6 gap is closed in the same words.
+  - `ConvergenceReport`'s two count descriptions now say what they count (TRACEABILITY-8). `pnpm gen:types` changed only those two description lines in `openapi.json` and `schema.d.ts`; every fixture came out byte-identical.
+- **The changelog** (the review: TRACEABILITY-1, -2 and -9, ADVERSARIAL-3, CORRECTNESS-2). It gains:
+  - the static-head example as the solver computes it, 0.8 × 0.8 × 30 m = 19.200000000000003 m;
+  - outer and Newton counts described separately, and the replaced-run clause: 61 or 68 outer iterations where 1.6.6 quoted 30 or 34;
+  - the station sentence, the t_7_1 example and the Crane closed-off stations;
+  - the budget and allowance clauses and the trigger words;
+  - the two limits of §4 *Left*: two pumps at once, and ties inside larger networks.
+
+**Measured** with both OpenBLAS kernel sets, Haswell forced and the default (SkylakeX on the host), on the 1.6.6 review's five families (3,284 networks) and the k166 sweep (487). Each step is measured against the tree before it. Splits are networks whose answer differs between the kernels.
+- **T1 and T2 against 1.6.6** (`3e1a94f` reproduces the review's 1.6.6 answers bit for bit on all 3,771 networks with both kernels):
+  - Converged answers: 0 lost, 348 gained (lines 61, random lines 287). Every answer gained is at the line's first stable root by brentq on its own PCHIP and Colebrook.
+  - Every answer with no search, or whose searches all found nothing, is bit-identical to 1.6.6's.
+  - Splits 171 → 68 by the symmetric test, 170 → 67 by the review's test, which compares Haswell's pumps only: lines 16 → 0, random lines 88 → 3 (rl_110, rl_256 and rl_415, the closed ties), parallels 61 → 59 (60 → 58), series 6 → 6, lines with check valves 0 → 0. No new split.
+  - Root census of the 3,016 line answers, 1.6.6 → build: first stable root 1,669 → 2,211, later 187 → 12 (A-4, the same on both kernels), not converged 396 → 48, zero 13 → 0, other 6 → 0, no flow 727 → 727. Every searched line answer (1,371) is at the first stable root: the reported flow within 8.3e-10 relative, the crossing within 1.9e-8.
+  - k166: only D9's hump line changes, 0.0330610671804367 → 0.01588765404769884 m³/s on both kernels, its first stable root.
+  - 33 parallel answers change by T2 (A-3).
+  - Against the prototypes, three station states differ, and Brent's tolerance decides them (A-3): re-run at xtol 1e-8, the prototypes give the build's answers. SEARCH_PARTS = 4 with xtol 1e-8 was measured here as a pair for the first time.
+- **T3 on the review's extension, then on the build:**
+  - On the extension (whole families): 0 lost on both kernels, against T2 alone and against 1.6.6. Random lines' splits 3 → 0, with 9 answers (4 Haswell, 5 default) moving from no flow to the first stable root, bit-identical across kernels. Two default-kernel parallel stations changed there too; on the build T2 had already changed them, so T3 as first built changed no parallel answer (A-3).
+  - At +1e-6 m, T3 never fired: 96 lines and lines with check valves keep CS-2's no flow. With HTOL as its band, it fired on 86 networks per kernel.
+  - The round-off ties sat 1 to 8 ulp from the shutoff head (random lines, two at exactly 8), 1 to 3 (parallels), and 2 to 4 (series), with one series pump at 28 ulp, 9.95e-14 m beside heads near 62 m. The smallest genuine offset was 1e-6 m. The 8-ulp band alone gave the same answers, but two ties sit on its edge and one beyond it, so the band takes the larger of the two.
+  - On the build, over the 609 tie networks and the 96 at +1e-6 m: the same 9 answers moved, random lines' splits 3 → 0, 0 lost, nothing else changed. The whole families were measured with T3 in place by the guard step (below).
+- **The guard, against `bcdc71d`:** it removes exactly the 39 T2 searches on a closed-off PA and keeps all 33 genuine T2 answers.
+  - Every answer is unchanged except 23 parallels, each now 1.6.6's bit for bit where `bcdc71d`'s had drifted: 14 at round-off in PB's flow, at most 1.34e-10 relative; 9 dropping an extra PUMP_FLOW_REVERSAL flag on PA, which has no result.
+  - Newton iterations 698,359 → 683,072. Over the 39 closed-off networks they fell 31,374 → 16,087, and their wall time 22.8 s → 11.4 s; the 10 whose search found nothing returned to 1.6.6's own count, 4,329.
+  - The 40-rung ladder line is bit-identical: 0.0145617898566406 m³/s with both kernels.
+- **The review's fixes, against the guard's tree:**
+  - 0 lost, 0 gained. Three answers changed, all in Crane-tee stations whose PA is closed off: PB now runs at its closed-tie crossing (A-3). The other differences are 8 at the bit level; measured alone, the warm halvings gave 5, in ideal-tee parallels, 1e-12 relative or less.
+  - Splits 65 → 65 by the symmetric test: parallels 59, series 6, and none in the line families or in k166.
+  - Newton iterations 683,072 → 687,448 (+0.64 %), all in the parallels. The warm halvings took 813 and 703 iterations off (Haswell, default), and the held tie added 2,817 and 3,075: the 13 Crane stations at speed 0.8 now reach 1.6.6's answer through the chain's fallback. Every other family and k166 is unchanged bit for bit.
+- **Cost:**
+  - A search that found a crossing took a median of 11 solves at fixed flows (mean 10.59, range 6 to 21, over 1,509 searches; the design's 4 parts at xtol 1e-12 took 15).
+  - The 1,023 line answers searched and converged both before and after took 54,929 → 64,062 Newton iterations (+16.6 %), and 32.3 → 45.5 s; k166's searched answers took 30,102 → 69,202 (×2.30).
+  - Over whole families, against 1.6.6: lines ×1.041, random lines ×1.014, series ×1.018, parallels ×1.067, k166 ×1.271.
+  - A single search in a Crane-tee network can cost several times the 1.6.6 solve, with no answer changed: in k166, sweep_crane_99, tie_crane_13 and tie_crane_33 took 1,061 to 1,416 Newton iterations per search against about 200 to 236 for the whole 1.6.6 solve, and sweep_crane_50 took 21 solves and 2,056 iterations. k166's 16 tie_crane answers that do not converge now pay two full runs, so their messages' outer count doubles (34 → 68). Since the guard step, 20 tie_crane answers per kernel carry the replaced-run words: those whose search run did not converge.
+  - The two_maxima tie line beside a 40-rung Crane ladder: 1.6.6 gave 0.0 m³/s with Haswell's kernels (737 Newton iterations) and −4.0e-12 with the default ones (920). The build gives 0.0145617898566406 with both (1,478 and 1,661), its one T2 search taking 11 solves and 735 iterations.
+  - The tie line HALVE, where zero flow is the balance the pump keeps, on 100 m + 200 m pipes:
+    - beside a 40-rung ladder: the search took 9,295 Newton iterations before the warm halvings and 739 after; the whole solve takes 1,481 against 742 without the search (1.7 s against 0.8 s);
+    - beside 100 rungs: 3,243 against 1,623 (6.4 s against 3.1 s), where it had taken 22,371, at or past the 45 s budget.
+  - The review's manyup_ladder40_2lines /system-curve: it had lost 23 to 24 of its 41 points to the budget; it now computes all 41 in 8.8 s with one search of 196 solves at fixed flows (1,105 Newton iterations). BESIDE_HALVE's /system-curve went from 41 searches to 4.
+  - Searching costs time, so a solve well inside the budget can take several times as long, and one near it can run out (the budget error, a 503; a point of a curve, "not computed").
+
+**Left:** §4 *Left*, and the proofs below.
+
+**Tests.** Each new test fails before its change, except the guards named. Where a premise changed by design, the assertion was replaced by one as strong.
+- **Reference, by writers who did not read `services/`:** `tests/reference/test_running_point.py`, 122 collected; its 36 earlier tests unchanged. Expected values are from `derivations_running_point.py`: brentq on the line's PCHIP against Colebrook, the root's sign read on both sides, and positive below it at every flow (a laminar slope bound and interval bounds), not only on a scan.
+  - Slice A's six lines (30 tests): two_maxima 2 m + 2 m at R2 32 m, 0.01456179 m³/s; the hump at 31.95 m, 0.01588765; 30/31/29/36/20 on 10 m + 20 m, 0.01235223; late_peak_end 10 m + 20 m, 0.01016493; droop_then_rise at 31.5 and 32 m, 0.01311815 and 0.01201567.
+    - Each kernel set runs in its own subprocess, with /solve at the first stable root and the root inside the first + to − pair of the line's own /system-curve.
+    - On `3e1a94f`, 12 of the 30 failed, and passed once the slice was built.
+  - T3's seven ties (`rp.TIE_CASES`, 56 tests): six of the review's random lines at s = 0.8 and 1 (rl_48 and rl_49 on 10 m + 20 m; rl_298, rl_110, rl_256 and rl_415 on 2 m + 2 m), and dip_higher_peak at s = 0.9, whose static rise equals s²H₀(0) to the bit.
+    - Closed-form self-checks (14 tests): the tie to the bit, the first stable root with every later root outside D6 of it, and the companion line's closed state. They test the derivation, so they pass before and after.
+    - Each is solved and its system curve computed with both kernels; on `3e1a94f`, 14 of 14 of each failed.
+    - A companion line 1e-6 m above each stays closed at no flow, with CS-2's words: 14 guards, passing before and after.
+- **Unit:** `tests/unit/test_first_running_point.py`, 46 collected.
+  - The ties with both kernels in subprocesses: §4's three lines; the closed ties rl_110, rl_256 and rl_415; t_7_1; and the tie line beside a 2-tee Crane ladder (T2).
+  - The hump line; the solve at the first crossing of its own /system-curve; the scan-miss line, recording that the crossing found is not its first root.
+  - With the search patched to find nothing, 1.6.6's answer bit for bit, counts and message included (four networks, one a closed tie). Also: the counts include every forced solve; a search run that does not converge leaves 1.6.6's answer; no nesting; no search for two retried pumps or beside a hold; the caller's forced flows, links and valves reach the forced solves; a speed-controlled pump is never searched.
+  - A closed-off pump is not searched. Its off0 case's assertion was replaced, since PB now runs at its crossing; the other statuses and flags still equal 1.6.6's.
+  - The band's contract; a genuine offset of 1e-10 m is a tie; a pump re-opened at the tie is held at its crossing.
+  - The guards at +1e-6 m, a line and typed levels.
+  - The warm halvings; a search near zero flow costing about one solve (739 against 742 Newton iterations); a curve's searches stopping at its allowance, said so by /solve's trace and a group curve's methods; two tie lines left open at zero flow not searched (a pin of ADVERSARIAL-3); the iteration counts' descriptions.
+  - The words in full: a search that started the pump, a pump ending not running, a closed tie re-opened, one re-opened and closed again (`_closed_again`), a search that found none, and runs replaced from a crossing and from the highest point.
+  - `test_a_pump_groups_curve_says_where_its_searches_stopped` failed first at `assert 546 < 41`; its final form, which reads `status._allowance`, errors on the old code.
+- **Methods:** `tests/unit/test_methods.py` checks the 1.6.7 item's and the closing item's words and the Pumps item's, every slice D assertion kept, and negatives for the old phrasings.
+- **The two 1.6.6 mechanism tests:** in `tests/unit/test_pump_above_shutoff.py`, rewritten with the search patched to find nothing, each assertion kept.
+
+**Gates so far.**
+- **At `f596358`:**
+  - API pytest, the whole suite: 8,339 passed.
+  - The reference module: 66 passed with both kernels.
+  - The slice's unit modules: 100 passed in process with Haswell's kernels.
+  - Ruff, ruff format, mypy and both data checks: clean.
+  - `gen:types`: no diff, every regenerated fixture byte-identical.
+  - Vitest: 2,919 passed in 157 files.
+- **After the guard:**
+  - Unit and reference suites: 7,801 passed; the touched modules 182 passed after its last edits.
+  - Ruff, ruff format and mypy: clean.
+- **After the review's fixes:**
+  - Unit and reference suites: 7,814 passed.
+  - The slice's modules: 251 passed with each kernel set.
+  - Ruff, ruff format (259 files) and mypy (64 files): clean.
+  - `gen:types`: as above.
+- **On the final tree** (the integrator):
+  - The whole API suite: 8,428 passed (run before the miss item's words fix, which changes one string emitted only where a search finds none; no other test or fixture holds it).
+  - The slice's modules (`test_first_running_point`, `test_pump_above_shutoff`, `test_methods`, `test_convergence_named` and the reference `test_running_point`): 240 passed with each kernel set, Haswell forced and the default, none skipped.
+  - Ruff, ruff format (259 files), mypy (64 files) and both data checks: clean.
+  - `gen:types`: no drift from the working tree; against `bcdc71d` only the two description lines, every fixture byte-identical.
+  - The web: `svelte-check` 0 errors and 0 warnings, Prettier and ESLint clean, Vitest 2,930 passed in 157 files.
+- **Not run on the final tree:** Playwright (no UI change).
 
 **Proofs:** (filled in when the proof run completes).

@@ -133,6 +133,34 @@ describe('a solve that did not converge (item 4)', () => {
 		);
 	});
 
+	it("names the convergence report's components as named in its message, not as oscillating", async () => {
+		// The report's list is what the message names as the cause, at every exit (over-control,
+		// assigned flows it cannot pass, fallbacks returned from, a status cycle), so About gives
+		// it under that name (proposals/solver-limits.md §3 D1).
+		const ws = workspace(pumpTransferExample(), () =>
+			response(
+				pumpTransferSolved({
+					converged: false,
+					convergence: {
+						innerIterations: 100,
+						outerIterations: 30,
+						message: 'statuses oscillate between states already solved (components: P1, V1)',
+						oscillatingComponents: ['V1', 'P1'],
+						maxContinuityResidual: { value: 0.001, elementId: 'P1:suction' },
+						maxEnergyResidual: { value: 0.02, elementId: 'L3' }
+					},
+					flags: [flag({ code: 'NOT_CONVERGED', severity: 'invalid', message: 'did not converge' })]
+				})
+			)
+		);
+		await ws.store.solve();
+		const about = readSheet(bundleOf(ws), 'about');
+		expect(
+			about.rows.find((r) => r[1] === 'Components named in the convergence message')?.[2]
+		).toBe('V1; P1');
+		expect(about.rows.some((r) => r[1] === 'Oscillating components')).toBe(false);
+	});
+
 	it('the same when it is out of date too (caseStatus says "stale")', async () => {
 		const ws = workspace(twoScenarios(), (id) => (id === null ? notConverged() : converged()));
 		await ws.store.solveAll();

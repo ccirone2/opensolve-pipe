@@ -714,14 +714,14 @@
 		{ "sheet": "About", "ref": "C63", "type": "n", "value": 0.125 },
 		{ "sheet": "About", "ref": "A64", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B64", "type": "s", "value": "Calculation methods version" },
-		{ "sheet": "About", "ref": "C64", "type": "s", "value": "1.6.6" },
+		{ "sheet": "About", "ref": "C64", "type": "s", "value": "1.6.7" },
 		{ "sheet": "About", "ref": "A65", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B65", "type": "s", "value": "Calculation methods changed" },
 		{
 			"sheet": "About",
 			"ref": "C65",
 			"type": "s",
-			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.6, so some values may differ from the ones it was shared with."
+			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.7, so some values may differ from the ones it was shared with."
 		},
 		{ "sheet": "About", "ref": "A66", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B66", "type": "s", "value": "Server library: CoolProp" },
@@ -760,7 +760,12 @@
 		{ "sheet": "About", "ref": "B77", "type": "s", "value": "Largest energy residual at" },
 		{ "sheet": "About", "ref": "C77", "type": "s", "value": "L4" },
 		{ "sheet": "About", "ref": "A78", "type": "s", "value": "Case: Base case" },
-		{ "sheet": "About", "ref": "B78", "type": "s", "value": "Oscillating components" },
+		{
+			"sheet": "About",
+			"ref": "B78",
+			"type": "s",
+			"value": "Components named in the convergence message"
+		},
 		{ "sheet": "About", "ref": "C78", "type": "s", "value": "None" },
 		{ "sheet": "About", "ref": "A79", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B79", "type": "s", "value": "Convergence message" },
@@ -867,14 +872,14 @@
 		{ "sheet": "About", "ref": "C101", "type": "n", "value": 0.125 },
 		{ "sheet": "About", "ref": "A102", "type": "s", "value": "Case: Cv valve (S1)" },
 		{ "sheet": "About", "ref": "B102", "type": "s", "value": "Calculation methods version" },
-		{ "sheet": "About", "ref": "C102", "type": "s", "value": "1.6.6" },
+		{ "sheet": "About", "ref": "C102", "type": "s", "value": "1.6.7" },
 		{ "sheet": "About", "ref": "A103", "type": "s", "value": "Case: Cv valve (S1)" },
 		{ "sheet": "About", "ref": "B103", "type": "s", "value": "Calculation methods changed" },
 		{
 			"sheet": "About",
 			"ref": "C103",
 			"type": "s",
-			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.6, so some values may differ from the ones it was shared with."
+			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.7, so some values may differ from the ones it was shared with."
 		},
 		{ "sheet": "About", "ref": "A104", "type": "s", "value": "Case: Cv valve (S1)" },
 		{ "sheet": "About", "ref": "B104", "type": "s", "value": "Server library: CoolProp" },
@@ -913,7 +918,12 @@
 		{ "sheet": "About", "ref": "B115", "type": "s", "value": "Largest energy residual at" },
 		{ "sheet": "About", "ref": "C115", "type": "s", "value": "RV1" },
 		{ "sheet": "About", "ref": "A116", "type": "s", "value": "Case: Cv valve (S1)" },
-		{ "sheet": "About", "ref": "B116", "type": "s", "value": "Oscillating components" },
+		{
+			"sheet": "About",
+			"ref": "B116",
+			"type": "s",
+			"value": "Components named in the convergence message"
+		},
 		{ "sheet": "About", "ref": "C116", "type": "s", "value": "None" },
 		{ "sheet": "About", "ref": "A117", "type": "s", "value": "Case: Cv valve (S1)" },
 		{ "sheet": "About", "ref": "B117", "type": "s", "value": "Convergence message" },
@@ -1039,14 +1049,14 @@
 		{ "sheet": "About", "ref": "C142", "type": "n", "value": 0.125 },
 		{ "sheet": "About", "ref": "A143", "type": "s", "value": "Case: Supply at AF1 (S2)" },
 		{ "sheet": "About", "ref": "B143", "type": "s", "value": "Calculation methods version" },
-		{ "sheet": "About", "ref": "C143", "type": "s", "value": "1.6.6" },
+		{ "sheet": "About", "ref": "C143", "type": "s", "value": "1.6.7" },
 		{ "sheet": "About", "ref": "A144", "type": "s", "value": "Case: Supply at AF1 (S2)" },
 		{ "sheet": "About", "ref": "B144", "type": "s", "value": "Calculation methods changed" },
 		{
 			"sheet": "About",
 			"ref": "C144",
 			"type": "s",
-			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.6, so some values may differ from the ones it was shared with."
+			"value": "This project was last solved with calculation methods version 1.1.0. These results use version 1.6.7, so some values may differ from the ones it was shared with."
 		},
 		{ "sheet": "About", "ref": "A145", "type": "s", "value": "Case: Supply at AF1 (S2)" },
 		{ "sheet": "About", "ref": "B145", "type": "s", "value": "Server library: CoolProp" },
@@ -1085,7 +1095,12 @@
 		{ "sheet": "About", "ref": "B156", "type": "s", "value": "Largest energy residual at" },
 		{ "sheet": "About", "ref": "C156", "type": "s", "value": "L3" },
 		{ "sheet": "About", "ref": "A157", "type": "s", "value": "Case: Supply at AF1 (S2)" },
-		{ "sheet": "About", "ref": "B157", "type": "s", "value": "Oscillating components" },
+		{
+			"sheet": "About",
+			"ref": "B157",
+			"type": "s",
+			"value": "Components named in the convergence message"
+		},
 		{ "sheet": "About", "ref": "C157", "type": "s", "value": "None" },
 		{ "sheet": "About", "ref": "A158", "type": "s", "value": "Case: Supply at AF1 (S2)" },
 		{ "sheet": "About", "ref": "B158", "type": "s", "value": "Convergence message" },
@@ -5837,7 +5852,7 @@
 			"sheet": "Methods",
 			"ref": "E7",
 			"type": "s",
-			"value": "OpenSolve Pipe calculation methods version 1.6.6"
+			"value": "OpenSolve Pipe calculation methods version 1.6.7"
 		},
 		{ "sheet": "Methods", "ref": "B8", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C8", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -7082,7 +7097,7 @@
 			"sheet": "Methods",
 			"ref": "E171",
 			"type": "s",
-			"value": "OpenSolve Pipe calculation methods version 1.6.6"
+			"value": "OpenSolve Pipe calculation methods version 1.6.7"
 		},
 		{ "sheet": "Methods", "ref": "A172", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B172", "type": "s", "value": "Cv valve" },
@@ -8597,7 +8612,7 @@
 			"sheet": "Methods",
 			"ref": "E347",
 			"type": "s",
-			"value": "OpenSolve Pipe calculation methods version 1.6.6"
+			"value": "OpenSolve Pipe calculation methods version 1.6.7"
 		},
 		{ "sheet": "Methods", "ref": "A348", "type": "s", "value": "S2" },
 		{ "sheet": "Methods", "ref": "B348", "type": "s", "value": "Supply at AF1" },

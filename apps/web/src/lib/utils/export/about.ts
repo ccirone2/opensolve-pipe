@@ -368,7 +368,12 @@ function caseRows(ctx: ExportContext, c: CaseView, links: ProjectLink[]): AboutR
 	add('Largest continuity residual at', conv.maxContinuityResidual.elementId);
 	add('Largest energy residual [m]', conv.maxEnergyResidual.value);
 	add('Largest energy residual at', conv.maxEnergyResidual.elementId);
-	add('Oscillating components', conv.oscillatingComponents.join('; ') || 'None');
+	// What the message names as the cause, at every exit, not only statuses that oscillate
+	// (proposals/solver-limits.md §3 D1).
+	add(
+		'Components named in the convergence message',
+		conv.oscillatingComponents.join('; ') || 'None'
+	);
 	add('Convergence message', conv.message);
 	add(
 		`Atmospheric pressure used [${u.label('pressure', { absolute: true })}]`,

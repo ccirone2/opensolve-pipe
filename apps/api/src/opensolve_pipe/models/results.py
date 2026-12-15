@@ -654,7 +654,15 @@ class ConvergenceReport(OutputModel):
     outer_iterations: int = Field(description="Status / tee-K iterations")
     max_continuity_residual: ResidualLocation = Field(description="m³/s, at a node")
     max_energy_residual: ResidualLocation = Field(description="m, on a link")
-    oscillating_components: list[str]
+    oscillating_components: list[str] = Field(
+        description=(
+            "The controls and branches the message names as the cause: statuses that oscillate "
+            "or still change at the outer limit, active controls whose fallbacks the status "
+            "rules return from (a solve still converging included), controls over-controlled or "
+            "alone feeding assigned flows they cannot pass; each is named in the message, which "
+            "can name more"
+        )
+    )
     message: str
 
 

@@ -837,6 +837,14 @@ class _Mapper:
         head rise (the shutoff head when dead-headed) and shutoff head at speed s, and the side
         closed off when it is dead-headed (``closedOff``, as PUMP_SETPOINT_NOT_MET's).
 
+        Dead-headed, the head across it is its shutoff head by construction and the side closed
+        off holds it at no flow, whatever closed that side: a check valve the system head keeps
+        shut, or a PRV its rule closed (R2 8 m above R1 behind a PRV set below R2's level, far
+        under a 32 m shutoff head). The words say only that, true of every dead-head: they no
+        longer say that flow would reverse and that the pump's check holds it at zero (proposal
+        solver-limits.md §3 D7; the code, severity and details are as before, and whether a
+        dead-head is flagged at all is the owner's question there).
+
         Held by a system head above its shutoff head but not above its curve's highest point
         (``PumpCurveModel.peak_not_exceeded``: s² H₀(0) < head <= s² H₀,max, whatever the
         curve does after that point), the pump may still meet the system where its curve is
@@ -851,11 +859,15 @@ class _Mapper:
         peak = None if cut_off is not None else pump.curve.peak_not_exceeded(head, s)
         if cut_off is not None:
             details["closedOff"] = cut_off  # the side the message names
-            why = (
-                f"its {cut_off} is closed off, so it runs dead-headed at its shutoff head "
-                f"({shutoff:.6g} m at speed {s:g}); flow would reverse"
+            return make_flag(
+                "PUMP_FLOW_REVERSAL",
+                "invalid",
+                f"pump '{comp.id}': its {cut_off} is closed off, so it runs dead-headed at its "
+                f"shutoff head ({shutoff:.6g} m at speed {s:g}) and is held at no flow",
+                component_id=comp.id,
+                details=details,
             )
-        elif peak is not None:
+        if peak is not None:
             details["peakHead"], details["peakFlow"] = peak.head, peak.flow
             why = (
                 f"the system head across it ({head:.6g} m) exceeds its shutoff head "
@@ -896,15 +908,15 @@ class _Mapper:
         if math.isnan(h_s) and math.isnan(h_d):
             if status == "no_flow":
                 # Held at no flow by the status rules, then closed off on both sides (e.g.
-                # between a foot valve and a discharge check valve): no heads to report, but
-                # the pump still cannot deliver against the system.
+                # between a foot valve and a discharge check valve, or a PRV its rule closed):
+                # no heads to report, so the words claim no system head against its shutoff
+                # head (proposal solver-limits.md §3 D7), and the pump delivers nothing.
                 self.flags.append(
                     make_flag(
                         "PUMP_FLOW_REVERSAL",
                         "invalid",
-                        f"pump '{comp.id}': the system head exceeds its shutoff head "
-                        f"({curve.shutoff_head(s):.6g} m at speed {s:g}); it is held at no "
-                        "flow, and both its sides are closed off",
+                        f"pump '{comp.id}': both its sides are closed off, so it is held at no "
+                        f"flow (its shutoff head: {curve.shutoff_head(s):.6g} m at speed {s:g})",
                         component_id=comp.id,
                         details={"shutoffHead": curve.shutoff_head(s), "closedOff": "both"},
                     )

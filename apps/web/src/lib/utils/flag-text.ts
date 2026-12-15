@@ -364,23 +364,27 @@ export function flagText(flag: Flag, context: FlagTextContext): string {
 		case 'PUMP_FLOW_REVERSAL': {
 			// closedOff (the API's details, loose ends CS-1): the side or sides closed off, as in
 			// PUMP_SETPOINT_NOT_MET. Without it (an API before it), a pump whose head rise is not
-			// above its shutoff head is dead-headed, its side not named. peakHead and peakFlow (CS-2):
-			// the curve's highest point, where the system head lies above the shutoff head but not
-			// above that point's head; no reverse flow is claimed there.
+			// above its shutoff head is dead-headed, its side not named. Dead-headed, the side closed
+			// off holds it at zero flow, whatever closed that side (a check valve the system head
+			// keeps shut, or a PRV its rule closed, where flow would go forward), so the words claim
+			// no reversal and no check; with both sides closed off no head is known on either, so
+			// they set no system head against its shutoff head (proposals/solver-limits.md §3 D7).
+			// peakHead and peakFlow (CS-2): the curve's highest point, where the system head lies
+			// above the shutoff head but not above that point's head; no reverse flow is claimed there.
 			const shutoff = number(flag, 'shutoffHead');
 			const closedOff = flag.details.closedOff;
 			if (shutoff === null) return fallback();
 			const at = f.value(shutoff, 'head');
 			if (closedOff === 'both') {
-				return `Both its sides are closed off: the system head exceeds its shutoff head (${at}), and it is held at zero flow.`;
+				return `Both its sides are closed off, so it is held at zero flow (its shutoff head: ${at}).`;
 			}
 			if (closedOff === 'suction' || closedOff === 'discharge') {
-				return `Its ${closedOff} is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow by its check.`;
+				return `Its ${closedOff} is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow.`;
 			}
 			const rise = number(flag, 'headRise');
 			if (rise === null || closedOff !== undefined) return fallback();
 			if (rise <= shutoff) {
-				return `One of its sides is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow by its check.`;
+				return `One of its sides is closed off, so it runs dead-headed at its shutoff head (${at}), held at zero flow.`;
 			}
 			const across = `The system head across it (${f.value(rise, 'head')}) exceeds its shutoff head (${at})`;
 			const peak = number(flag, 'peakHead');

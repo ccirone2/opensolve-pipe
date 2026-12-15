@@ -286,8 +286,8 @@ class PumpGroupCurvePoint(OutputModel):
     message: str = Field(description="Why the point has no flow ('' when it has one)")
     component_ids: list[str] = Field(
         description=(
-            "not_converged: the controls and branches the outer loop names as oscillating "
-            "(convergence.oscillatingComponents); empty otherwise"
+            "not_converged: the controls and branches the message names as the cause "
+            "(convergence.oscillatingComponents), each named in it; empty otherwise"
         )
     )
 

@@ -119,14 +119,24 @@ describe('flag text from code and details', () => {
 				componentId: 'P1',
 				details: { headRise, shutoffHead: 30, ...extra }
 			});
+		// Dead-headed, the side closed off holds it at zero flow, whatever closed it (a check valve
+		// the system head keeps shut, or a PRV its rule closed, where flow would go forward): no
+		// reversal and no check are claimed (proposals/solver-limits.md §3 D7).
 		const dead = (side: string) =>
-			`${side} is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow by its check.`;
+			`${side} is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow.`;
 		// The side closed off, from details.closedOff (loose ends CS-1).
 		expect(flagText(reversal(30, { closedOff: 'suction' }), us())).toBe(dead('Its suction'));
 		expect(flagText(reversal(30, { closedOff: 'discharge' }), us())).toBe(dead('Its discharge'));
 		// Without closedOff (an API before it), a head rise not above the shutoff head is a dead-head
 		// on a side the words do not name. This replaced 'Its discharge is closed off' for that case.
 		expect(flagText(reversal(30), us())).toBe(dead('One of its sides'));
+		for (const deadHead of [
+			reversal(30, { closedOff: 'suction' }),
+			reversal(30, { closedOff: 'discharge' }),
+			reversal(30)
+		]) {
+			expect(flagText(deadHead, us())).not.toMatch(/revers|check|exceeds/);
+		}
 		// Both sides closed off: the API gives the shutoff head alone (the pump has no result).
 		const both = flag({
 			code: 'PUMP_FLOW_REVERSAL',
@@ -135,9 +145,11 @@ describe('flag text from code and details', () => {
 			componentId: 'P1',
 			details: { shutoffHead: 30, closedOff: 'both' }
 		});
+		// No head is known on either side, so no system head is set against its shutoff head (D7).
 		expect(flagText(both, us())).toBe(
-			`Both its sides are closed off: the system head exceeds its shutoff head (${ft2(30)} ft), and it is held at zero flow.`
+			`Both its sides are closed off, so it is held at zero flow (its shutoff head: ${ft2(30)} ft).`
 		);
+		expect(flagText(both, us())).not.toMatch(/revers|check|exceeds/);
 		// A side this app does not know: the API's message (names for ids).
 		expect(flagText(reversal(30, { closedOff: 'sideways' }), us())).toBe('Made-up');
 		const above = `The system head across it (${ft2(35)} ft) exceeds its shutoff head (${ft2(30)} ft)`;

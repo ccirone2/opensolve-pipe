@@ -11,6 +11,11 @@ estimate (saying so where the estimate goes past the schema's largest value), or
 Maximum iterations is that value already; they never say that the updates "keep returning to
 this state". Where the same message says that no steady state exists or that controls are
 over-controlled, the words are as before. Values and convergence do not change: only the words.
+Method 1.6.7 (proposal solver-limits.md §3): far from where it converges, a slow, steady decline
+holds too (D2); no estimate rests on a link other than the one farthest outside its tolerance
+(D3); with no control active and status rules in the network, the words name the statuses
+reached (D4b); a window's first and last values print as a fall (D6a), and a value's last-resort
+print never ends in a 5 just past its third digit but at an exact tie (D6b).
 
 Every expected decline is derived in the test: from a closed form of Newton's iteration on a law
 whose slope is scaled (the flow error contracts by 1 − 1/α per step), or from a sequence written
@@ -57,6 +62,8 @@ from opensolve_pipe.services.solver.network import (
     SolverNode,
 )
 from opensolve_pipe.services.solver.status import MAX_ITERATIONS_ALLOWED
+from tests.differential.corpus import with_solver_options
+from tests.differential.generator import ASSIGNED_FLOW, generate
 
 from .helpers import (
     assigned_flow,
@@ -130,7 +137,8 @@ def not_converged_message(result: SolvedState) -> str:
 NEW_WORDS = re.compile(
     r"^not converged after (?P<limit>\d+) iterations \(largest flow change (?P<dq>\S+) m³/s, "
     r"continuity residual \S+ m³/s, energy residual (?P<de>\S+) m\); the solve "
-    r"(?P<state>of this state )?was still converging when it reached Maximum iterations "
+    r"(?P<state>of this state |in the statuses reached )?was still converging when it reached "
+    r"Maximum iterations "
     r"\((?P=limit)\): its largest flow change fell in each of its last "
     rf"{STEADY_DECLINE_ITERATIONS} iterations, from (?P<first>\S+) m³/s to (?P<last>\S+) m³/s, "
     r"each time to (?P<ratio>\S+) or less of the one before"
@@ -184,6 +192,14 @@ PAST = (
     "though the estimate goes past it"
 )
 AT_THE_LARGEST = f"Maximum iterations is already the largest allowed ({MAX_ITERATIONS_ALLOWED})"
+AFTER = "after which the status rules may change those statuses"
+"""The words on a solve with no control active in a network with status rules (proposal
+solver-limits.md §3 D4b): only the solve in the statuses reached is known to be converging."""
+RAISE_RULED = f"{RAISE}, {AFTER}"
+PAST_RULED = (
+    f"raising Maximum iterations to its largest ({MAX_ITERATIONS_ALLOWED}) may let it converge "
+    f"(though the estimate goes past it), {AFTER}"
+)
 
 
 # ------------------------------------------------------------------ the PRV on a short spool
@@ -201,7 +217,7 @@ def test_a_prv_on_a_short_spool_is_reported_still_converging(spool: float, kind:
     assert "keep returning to this state" not in message
     found = still_words(message)
     assert found["limit"] == "100"
-    assert found["state"] is not None  # "the solve of this state"
+    assert found["state"] == "of this state "  # "the solve of this state"
     # The window's last change is the change the inner message reports (both at 3 digits).
     assert found["last"] == found["dq"]
     assert float(found["last"]) < float(found["first"])
@@ -231,6 +247,7 @@ def test_the_short_spools_printed_ratio_bounds_its_largest_ratio() -> None:
     assert decline is not None
     assert 0.9513 < decline.ratio < 0.9514
     found = still_words(outer.message)
+    assert found["state"] == "of this state "
     assert found["ratio"] == "0.952"
     assert Fraction(decline.ratio) <= Fraction(found["ratio"]) < 1
 
@@ -241,6 +258,53 @@ def test_the_short_spool_converges_with_more_iterations() -> None:
     result = solve_project(prv_spool(0.3, max_iterations=MAX_ITERATIONS_ALLOWED))
     assert result.converged
     assert result.valve_results["V"].state == "active"
+
+
+def two_prvs_in_series(max_iterations: int) -> Project:
+    """R1 (80 m) -> L1 (100 m of 0.1 m) -> PRV V1 (300,000 Pa(g)) -> L2 (0.3 m of 0.1 m) -> PRV
+    V2 (CS-3's setting) -> L3 (0.3 m of 0.1 m, exit) -> R2 (5 m) (test inputs: the review of
+    A2's round 2, measured again for proposal solver-limits.md §3 D2)."""
+    comps = [
+        reservoir("R1", level=80.0),
+        valve("V1", "prv", setpoint=300_000.0),
+        valve("V2", "prv", setpoint=SETPOINT),
+        reservoir("R2", level=5.0),
+    ]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("V1", "inlet"), length=100.0, diameter=0.1),
+        connection("L2", ("V1", "outlet"), ("V2", "inlet"), length=0.3, diameter=0.1),
+        connection(
+            "L3",
+            ("V2", "outlet"),
+            ("R2", "port_1"),
+            length=0.3,
+            diameter=0.1,
+            fittings=[{"type": "exit"}],
+        ),
+    ]
+    return make_project(comps, conns, fluid=custom_fluid(RHO, MU), max_iterations=max_iterations)
+
+
+def test_two_prvs_in_series_are_still_converging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Proposal solver-limits.md §3 D2: at 100 iterations the solve of V1's active state falls in
+    each of its last ten iterations by about 0.955, slowly and steadily, far from where it
+    converges (its remaining change, estimated from its decline, about the whole flow, more than
+    STEADY_DECLINE_REMAINING; measured). Before, the words said that the updates keep returning
+    to this state; now they say that the solve of this state was still converging, and suggest
+    a raise. The same inner solve from the same start converges, and with the schema's largest
+    Maximum iterations the project converges with both PRVs active (measured: 340 iterations)."""
+    message, found = still_converging_solves(two_prvs_in_series(100), monkeypatch)
+    assert "keep returning" not in message
+    words = still_words(message)
+    assert words["limit"] == "100"
+    assert words["state"] == "of this state "
+    back = "the status and branch-loss updates lead back to this state (control valves: V1)"
+    assert words["tail"] == f"{back}, and {RAISE}"
+    assert found
+    assert all(again.converged for _, again in found)
+    done = solve_project(two_prvs_in_series(MAX_ITERATIONS_ALLOWED))
+    assert done.converged
+    assert {k: v.state for k, v in done.valve_results.items()} == {"V1": "active", "V2": "active"}
 
 
 def test_the_largest_maximum_iterations_is_the_schemas() -> None:
@@ -280,15 +344,104 @@ def test_an_estimate_past_the_largest_maximum_iterations_still_suggests_a_raise(
     assert "already the largest" not in message
 
 
-def test_where_the_rule_does_not_hold_the_words_are_as_before() -> None:
-    """A 0.03 m spool with V at 49,000 Pa(g) (test inputs) at the default 100 iterations falls
-    in every iteration too, by about 0.991, but too slowly for the rule: its remaining change,
-    estimated from its decline, is about 0.42 of its flow, more than STEADY_DECLINE_REMAINING.
-    The message is today's, word for word."""
-    message = not_converged_message(solve_project(prv_spool(0.03, setpoint=49_000.0)))
-    assert message.startswith("not converged after 100 iterations (largest flow change ")
+@dataclass(frozen=True)
+class RuleCall:
+    """One call of ``gga.steady_decline``: its last WINDOW flow changes, the iterate's largest
+    flow and what the rule returned."""
+
+    window: list[float]
+    flow_scale: float
+    held: SteadyDecline | None
+
+
+def rule_calls(monkeypatch: pytest.MonkeyPatch) -> list[RuleCall]:
+    """Every call of ``gga.steady_decline`` from now on, recorded (the rule itself unchanged)."""
+    calls: list[RuleCall] = []
+    real = gga.steady_decline
+
+    def spy(changes: Any, flow_scale: float, *args: Any, **kwargs: Any) -> SteadyDecline | None:
+        held = real(changes, flow_scale, *args, **kwargs)
+        calls.append(RuleCall(list(changes)[-WINDOW:], flow_scale, held))
+        return held
+
+    monkeypatch.setattr(gga, "steady_decline", spy)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("limit", "slow"),
+    [(11, False), (12, True)],
+    ids=["a-ratio-below-the-floor", "unsteady"],
+)
+def test_where_the_rule_does_not_hold_the_words_are_as_before(
+    limit: int, slow: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0.03 m spool with V at 49,000 Pa(g) (test inputs) at Maximum iterations 11 and 12 falls
+    in each of the last ten iterations too, but far from where it converges, and neither slowly
+    nor steadily: its remaining change, estimated from its decline, is about 0.77 of its flow,
+    more than STEADY_DECLINE_REMAINING, and its ratios run from 0.587 (at 11, below
+    STEADY_DECLINE_SLOW) or from 0.801 (at 12, at or above it but below the square of its largest,
+    0.954², STEADY_DECLINE_SPREAD) to 0.95 (measured). The rule does not hold, and the message is
+    today's, word for word. (At 100 the same spool falls slowly and steadily, and the rule holds:
+    ``test_a_thin_spool_far_from_the_root_is_still_converging``; proposal solver-limits.md §3
+    D2.)"""
+    calls = rule_calls(monkeypatch)
+    project = prv_spool(0.03, setpoint=49_000.0, max_iterations=limit)
+    message = not_converged_message(solve_project(project))
+    assert message.startswith(f"not converged after {limit} iterations (largest flow change ")
     assert message.endswith(OLD_TAIL)
     assert "still converging" not in message
+    [call] = calls  # the active state's solve, which the message reports
+    assert f"(largest flow change {call.window[-1]:.3g} m³/s," in message
+    ratios = [b / a for a, b in itertools.pairwise(call.window)]
+    assert len(call.window) == WINDOW
+    assert max(ratios) < 1.0  # a fall in each iteration
+    remaining = call.window[-1] * max(ratios) / (1.0 - max(ratios))
+    assert remaining > STEADY_DECLINE_REMAINING * call.flow_scale
+    assert (min(ratios) >= gga.STEADY_DECLINE_SLOW) is slow
+    assert min(ratios) < max(ratios) ** STEADY_DECLINE_SPREAD
+    assert call.held is None
+
+
+def test_a_thin_spool_far_from_the_root_is_still_converging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same 0.03 m spool at the default 100 iterations falls by about 0.991 in each of its last
+    ten iterations, far from where it converges (its remaining change, estimated from its decline,
+    about 0.42 of its flow, more than STEADY_DECLINE_REMAINING), slowly and steadily (every ratio
+    at least STEADY_DECLINE_SLOW, the smallest at least the square of the largest): the rule
+    holds (proposal solver-limits.md §3 D2; before, the words said that the updates keep
+    returning to this state). The words estimate the further iterations at those rates, and that
+    estimate goes past the schema's largest Maximum iterations; they still suggest the raise. The
+    estimate is short here: the same inner solve from the same start needs more further
+    iterations than it says (measured: 2,049 estimated, 2,814 needed, 1.37 times; the review of
+    D2), and the words stay true, since they say only what the declines would need at those
+    rates and that more iterations may let it converge."""
+    calls = rule_calls(monkeypatch)
+    project = prv_spool(0.03, setpoint=49_000.0)
+    message, found = still_converging_solves(project, monkeypatch, again_limit=5_000)
+    assert "keep returning" not in message
+    [call] = calls  # the active state's solve (its solve again from the same start converges)
+    ratios = [b / a for a, b in itertools.pairwise(call.window)]
+    remaining = call.window[-1] * max(ratios) / (1.0 - max(ratios))
+    assert remaining > STEADY_DECLINE_REMAINING * call.flow_scale
+    assert min(ratios) >= gga.STEADY_DECLINE_SLOW
+    assert min(ratios) >= max(ratios) ** STEADY_DECLINE_SPREAD
+    [(decline, again)] = found
+    assert call.held == decline
+    words = still_words(message)
+    assert words["limit"] == "100"
+    assert words["state"] == "of this state "
+    assert words["within"] is None
+    assert decline.further is not None
+    assert words["further"] == str(decline.further)
+    assert 100 + decline.further > MAX_ITERATIONS_ALLOWED
+    assert words["tail"] == f"{BACK}, and {PAST}"
+    # From the same start it converges, beyond the schema's largest Maximum iterations, and
+    # later than the estimate: the estimate is short.
+    assert again.converged
+    assert again.iterations > MAX_ITERATIONS_ALLOWED
+    assert again.iterations > 100 + decline.further
 
 
 def test_only_the_words_change(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -447,6 +600,75 @@ def test_halving_far_from_the_root_is_not_still_converging() -> None:
     done = solve_gga(net, [NORMAL], tolerance=1e-9, max_iterations=100)
     assert done.converged
     assert float(done.flows[0]) == pytest.approx(q_star, rel=1e-9)
+
+
+def test_a_slow_steady_decline_far_from_the_root_is_still_converging() -> None:
+    """Proposal solver-limits.md §3 D2: α = 20 from Q₀ = 1000·Q* (Q* = Δ/c): the flow error is
+    999·Q*·ρᵏ (ρ = 1 − 1/α = 0.95), so every ratio of the window is ρ, and at 100 iterations the
+    change still to make, ρ/(1 − ρ) × the last change = 999·Q*·ρ¹⁰⁰, is that error, 0.855 of the
+    flow Q₁₀₀ = Q* + 999·Q*·ρ¹⁰⁰ (derived here), far above STEADY_DECLINE_REMAINING: the slow
+    contraction of a term lagged far from the root, which Newton's halving (ratios about 0.5) is
+    not. Every ratio is at least STEADY_DECLINE_SLOW and the smallest at least the square of the
+    largest: the rule holds. The solve converges within 1,000 iterations, once its energy
+    residual c·999·Q*·ρᵏ is within its tolerance (k = 494 at ENERGY_TOL, the loss's share of the
+    tolerance aside)."""
+    alpha = 20.0
+    rho, q_star = 1.0 - 1.0 / alpha, DELTA / C
+    net = one_link(SlopeScaledLaw(C, alpha), initial_flow=1000.0 * q_star)
+    res = solve_gga(net, [NORMAL], tolerance=1e-9, max_iterations=100)
+    assert not res.converged
+    error = 999.0 * q_star * rho**100
+    assert error / (q_star + error) == pytest.approx(0.855, abs=1e-3)
+    assert error / (q_star + error) > STEADY_DECLINE_REMAINING
+    assert rho >= gga.STEADY_DECLINE_SLOW
+    assert rho >= rho**STEADY_DECLINE_SPREAD
+    decline = res.still_converging
+    assert decline is not None
+    assert decline.ratio == pytest.approx(rho, rel=1e-9)
+    expected = [999.0 * q_star * rho ** (k - 1) / alpha for k in range(100 - WINDOW + 1, 101)]
+    assert list(decline.changes) == pytest.approx(expected, rel=1e-9)
+    done = solve_gga(net, [NORMAL], tolerance=1e-9, max_iterations=1000)
+    assert done.converged
+    energy_k = math.ceil(math.log(ENERGY_TOL / (C * 999.0 * q_star)) / math.log(rho))
+    assert energy_k == 494
+    # By then the flow change, 999·Q*·ρ^(k−1)/α, is within its stop, tolerance × Q* + ATOL.
+    assert 999.0 * q_star * rho ** (energy_k - 1) / alpha <= 1e-9 * q_star + CONTINUITY_ATOL
+    assert done.iterations == energy_k
+    assert decline.further is not None
+    assert abs(done.iterations - 100 - decline.further) <= 1
+
+
+@pytest.mark.parametrize(
+    ("ratios", "held"),
+    [
+        ([0.8125] * (WINDOW - 2) + [0.75], True),  # every ratio at the floor or above it
+        ([0.8125] * (WINDOW - 2) + [0.7499], False),  # one below the floor (though ≥ 0.8125²)
+        ([0.875] * (WINDOW - 2) + [0.765625], True),  # the smallest is the largest's square
+        ([0.875] * (WINDOW - 2) + [0.7656], False),  # unsteady: below 0.875² (though ≥ the floor)
+        ([0.5] * (WINDOW - 1), False),  # Newton's halving far from the root
+    ],
+    ids=["at-the-floor", "below-the-floor", "at-the-square", "below-the-square", "halving"],
+)
+def test_far_from_the_root_only_a_slow_steady_decline_holds(
+    ratios: list[float], held: bool
+) -> None:
+    """Proposal solver-limits.md §3 D2: a window whose remaining change, estimated from its
+    decline (r/(1 − r) × the last change), is far more than STEADY_DECLINE_REMAINING of the flow
+    (its largest flow 1e-3 of its first change; test inputs) holds only where it falls slowly and
+    steadily: every ratio at least STEADY_DECLINE_SLOW (0.75) and the smallest at least the
+    square of the largest (STEADY_DECLINE_SPREAD). Each boundary from both sides, at ratios whose
+    products and quotients are exact in binary (13/16, 3/4, 7/8 and 49/64); a halving window
+    (ratios 0.5, the solves that diverged, STEADY_DECLINE_REMAINING) never holds there."""
+    assert gga.STEADY_DECLINE_SLOW == 0.75
+    changes = [1.0]
+    for r in ratios:
+        changes.append(changes[-1] * r)
+    assert [b / a for a, b in itertools.pairwise(changes)] == ratios
+    flow_scale = 1.0e-3
+    largest = max(b / a for a, b in itertools.pairwise(changes))
+    assert changes[-1] * largest / (1.0 - largest) > STEADY_DECLINE_REMAINING * flow_scale
+    decline = steady_decline(changes, flow_scale=flow_scale, limit=100, stop=1e-15, **MET)
+    assert (decline is not None) is held
 
 
 # ---------------------------------------------------------- the rule on written-out sequences
@@ -771,6 +993,68 @@ def test_a_largest_residual_within_its_own_tolerance_says_nothing(last: float) -
     assert within.further == 1
 
 
+def two_links() -> SolverNetwork:
+    """Two independent links, each between two fixed heads (test inputs): A from 1e9 + 10 m to
+    1e9 m, h = c·Q reporting the slope 20·c (its flow error contracting by 0.95 per step,
+    ``SlopeScaledLaw``); B from 1.2 m to 0 m, the slope 25·c (0.96 per step). Their energy
+    tolerances differ by heads (ENERGY_ROUNDOFF): A's is about 9.88e-7 m, B's about 1e-7 m."""
+    nodes = [
+        SolverNode(0, "R1:port_1", "R1", "port_1", 0.0, fixed_head=1e9 + 10.0),
+        SolverNode(1, "R2:port_1", "R2", "port_1", 0.0, fixed_head=1e9),
+        SolverNode(2, "R3:port_1", "R3", "port_1", 0.0, fixed_head=1.2),
+        SolverNode(3, "R4:port_1", "R4", "port_1", 0.0, fixed_head=0.0),
+    ]
+    links = [
+        SolverLink(0, "A", LinkKind.CONNECTION, 0, 1, SlopeScaledLaw(C, 20.0), connection_id="A"),
+        SolverLink(1, "B", LinkKind.CONNECTION, 2, 3, SlopeScaledLaw(C, 25.0), connection_id="B"),
+    ]
+    return SolverNetwork(nodes, links, {node.key: node.index for node in nodes})
+
+
+@pytest.mark.parametrize(
+    ("tolerance", "held"), [(1.0e-5, True), (1.0e-3, False)], ids=["above-its-stop", "within-it"]
+)
+def test_no_estimate_where_another_link_is_farther_outside_its_tolerance(
+    tolerance: float, held: bool
+) -> None:
+    """Proposal solver-limits.md §3 D3, ``two_links`` stopped at 100 iterations: A's energy
+    residual, 10·0.95¹⁰⁰ m, is the largest, about 6.0e4 times its tolerance (1e-7 + 4ε(1e9 + 10)
+    m); B's, 1.2·0.96¹⁰⁰ m, about 2.0e5 times its own (1e-7 + 4ε·1.2 m), is farther outside its
+    tolerance, and at 0.96 per iteration needs 300 more (derived here), where A's window would
+    say 215: an estimate from the largest residual's window would rest on the wrong link, and
+    none is given. The solve converges at exactly 100 + 300. At Tolerance 1e-5 the flow change
+    (A's, 5e-4·0.95⁹⁹ m³/s) is above its stop (1e-5 × 0.01 m³/s + CONTINUITY_ATOL): the rule
+    holds on it, with the largest residual's decline and no estimate. At Tolerance 1e-3 it is
+    within its stop, and the energy residual alone carried the fourth test, which now has no
+    estimate to rest on: the rule does not hold (the price, as G2 of loose-ends.md §3: such a
+    solve gets the older words)."""
+    net = two_links()
+    res = solve_gga(net, [NORMAL, NORMAL], tolerance=tolerance, max_iterations=100)
+    assert not res.converged
+    residual_a, residual_b = 10.0 * 0.95**100, 1.2 * 0.96**100
+    tol_a = ENERGY_TOL + ENERGY_ROUNDOFF * (1e9 + 10.0)
+    tol_b = ENERGY_TOL + ENERGY_ROUNDOFF * 1.2
+    assert residual_a > residual_b  # A's is the largest ...
+    assert residual_b / tol_b > residual_a / tol_a  # ... B farther outside its own tolerance
+    assert res.max_energy == pytest.approx(residual_a, rel=1e-6)
+    need_a = math.ceil(math.log(tol_a / residual_a) / math.log(0.95))
+    need_b = math.ceil(math.log(tol_b / residual_b) / math.log(0.96))
+    assert (need_a, need_b) == (215, 300)
+    flow_change = 0.01 / 20.0 * 0.95**99  # A's, the largest
+    assert (flow_change > tolerance * 0.01 + CONTINUITY_ATOL) is held
+    decline = res.still_converging
+    if held:
+        assert decline is not None
+        assert decline.further is None
+        assert decline.energies is not None  # the largest residual's decline, as it fell
+        assert decline.energies[-1] == pytest.approx(residual_a, rel=1e-6)
+    else:
+        assert decline is None
+    done = solve_gga(net, [NORMAL, NORMAL], tolerance=tolerance, max_iterations=1000)
+    assert done.converged
+    assert done.iterations == 100 + need_b
+
+
 def one_ulp_apart() -> tuple[float, float]:
     """A target and a value one unit in the last place above it whose logarithms are equal
     (``math.log`` rounds both to one double): found from 1e-7 upwards."""
@@ -808,24 +1092,27 @@ the solve stops."""
 
 
 def still_converging_solves(
-    project: Project, monkeypatch: pytest.MonkeyPatch
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    again_limit: int = MAX_ITERATIONS_ALLOWED,
 ) -> tuple[str, list[tuple[SteadyDecline, gga.GgaResult]]]:
     """The message of ``project``, and each of its inner solves that stopped at its limit still
-    converging, with the same inner solve from the same start at the schema's largest Maximum
-    iterations (the ground truth of its estimate)."""
+    converging, with the same inner solve from the same start at ``again_limit`` iterations (the
+    schema's largest Maximum iterations unless given: the ground truth of its estimate)."""
     found: list[tuple[SteadyDecline, gga.GgaResult]] = []
     real = status.solve_gga
 
     def spy(network: Any, states: Any, **kwargs: Any) -> gga.GgaResult:
         def run(limit: int) -> gga.GgaResult:
-            start = kwargs["initial_flows"]
+            start = kwargs.get("initial_flows")
             again = {**kwargs, "max_iterations": limit}
             again["initial_flows"] = None if start is None else start.copy()
             return real(network, states, **again)
 
         result = run(kwargs["max_iterations"])
         if result.still_converging is not None:
-            found.append((result.still_converging, run(MAX_ITERATIONS_ALLOWED)))
+            found.append((result.still_converging, run(again_limit)))
         return result
 
     monkeypatch.setattr(status, "solve_gga", spy)
@@ -853,6 +1140,7 @@ def test_at_a_loose_tolerance_the_energy_residual_leads_the_estimate(
     [(decline, again)] = found
     words = still_words(message)
     assert words["limit"] == "100"
+    assert words["state"] == "of this state "
     assert words["within"] is None
     assert decline.changes[-1] > decline.stop
     flow = math.ceil(math.log(decline.stop / decline.changes[-1]) / math.log(decline.ratio))
@@ -887,6 +1175,7 @@ def test_at_a_loose_tolerance_a_flow_change_within_its_stop_still_converges(
     [(decline, again)] = found
     words = still_words(message)
     assert words["limit"] == str(limit)
+    assert words["state"] == "of this state "
     assert decline.changes[-1] <= decline.stop
     assert words["within"] == f"{decline.stop:.3g}"
     assert decline.further == energy_estimate(decline)
@@ -930,6 +1219,7 @@ def test_a_last_value_the_words_say_would_reach_its_tolerance_prints_above_it(
     message, found = still_converging_solves(project, monkeypatch)
     [(decline, again)] = found
     words = still_words(message)
+    assert words["state"] == "of this state "
     assert words["kind"] == kind
     assert words["further"] == "1"
     if kind == "energy":
@@ -953,11 +1243,24 @@ def test_a_last_value_the_words_say_would_reach_its_tolerance_prints_above_it(
 # ------------------------------------------------------------- the outer loop's other endings
 
 
-def slow_pipe(max_iterations: int) -> status.OuterLoopResult:
+def slow_pipe(max_iterations: int, check: str | None = None) -> status.OuterLoopResult:
     """R1 (10 m) -> P1 -> R2 (0 m), no control and no branch, with P1's law replaced by the
     slope-scaled h = c·Q (α = 20, from Q₀ = 0): the outer loop's one inner solve contracts by
-    ρ = 0.95 per iteration (``SlopeScaledLaw``)."""
+    ρ = 0.95 per iteration (``SlopeScaledLaw``). With ``check``, a line of its own beside it, R3
+    (1 m) -> C1 (10 m) -> check valve CV with that status -> C2 (10 m) -> R4 (0 m) (test inputs):
+    with CV 'active' the network has an element whose status its rule decides, 'locked_open'
+    none; its Newton steps converge long before P1's, so the inner solve's decline is P1's."""
     comps, conns = two_reservoirs(h1=DELTA, h2=0.0)
+    if check is not None:
+        comps += [
+            reservoir("R3", level=1.0),
+            valve("CV", "check", status=check),
+            reservoir("R4", level=0.0),
+        ]
+        conns += [
+            connection("C1", ("R3", "port_1"), ("CV", "inlet"), length=10.0),
+            connection("C2", ("CV", "outlet"), ("R4", "port_1"), length=10.0),
+        ]
     project = make_project(comps, conns, fluid=custom_fluid(RHO, MU))
     built = build_network(project, fluid_properties(project.fluid))
     [link] = [k for k in built.network.links if k.connection_id == "P1"]
@@ -966,30 +1269,71 @@ def slow_pipe(max_iterations: int) -> status.OuterLoopResult:
     return status.run_outer_loop(built, tolerance=1e-9, max_iterations=max_iterations)
 
 
-def test_with_no_active_control_a_solve_still_converging_says_so() -> None:
+@pytest.mark.parametrize(
+    ("check", "ruled"),
+    [(None, False), ("locked_open", False), ("active", True)],
+    ids=["no-status-element", "a-status-the-user-fixed", "a-status-its-rule-decides"],
+)
+def test_with_no_active_control_a_solve_still_converging_says_so(
+    check: str | None, ruled: bool
+) -> None:
     """The outer loop ends on a failed inner solve with no control to take out of its active
     state: before, its message was the inner solve's alone. Stopped at Maximum iterations 100
     while still converging, it now says so, with the decline, the estimate of further
     iterations and a suggestion to raise Maximum iterations, without words on status updates
-    (there are none). With 1,000 iterations the same network converges."""
-    outer = slow_pipe(100)
+    (there are none). With 1,000 iterations the same network converges. Where the network has an
+    element whose status its rule decides (``slow_pipe``'s check valve, active), only the solve
+    in the statuses reached is known to be converging, and once it converges the status rules
+    may change those statuses (proposal solver-limits.md §3 D4b: assigned-flow fuzz seeds whose
+    every higher limit ends with no steady state): the words say both. With none (no such
+    element, or a status the user fixed) they are as before, word for word."""
+    outer = slow_pipe(100, check)
     assert not outer.converged
     decline = outer.gga.still_converging
     assert decline is not None
     message = outer.message
-    assert message.startswith(outer.gga.message + "; the solve was still converging")
+    solve = "the solve in the statuses reached" if ruled else "the solve"
+    assert message.startswith(f"{outer.gga.message}; {solve} was still converging")
     found = still_words(message)
-    assert found["state"] is None  # "the solve", not "the solve of this state"
+    # "the solve" or "the solve in the statuses reached", not "the solve of this state"
+    assert found["state"] == ("in the statuses reached " if ruled else None)
     assert found["limit"] == "100"
     assert int(found["further"]) == decline.further
     assert 0 < decline.further <= MAX_ITERATIONS_ALLOWED - 100
     assert found["kind"] == "both"  # its energy residual, Δ·ρ¹⁰⁰, is above its tolerance too
-    assert found["tail"] == RAISE
+    assert found["tail"] == (RAISE_RULED if ruled else RAISE)
     assert "keep returning" not in message
     assert "lead back" not in message
-    done = slow_pipe(MAX_ITERATIONS_ALLOWED)
+    done = slow_pipe(MAX_ITERATIONS_ALLOWED, check)
     assert done.converged
     assert done.inner_iterations >= 100 + decline.further
+
+
+def test_with_no_active_control_the_words_name_the_statuses_reached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proposal solver-limits.md §3 D4b: assigned-flow fuzz seed 20297 (tests/differential,
+    a network of pumps, check, control and isolation valves and assigned flows) at Maximum
+    iterations 11 ends with no control active on an inner solve still converging. That inner
+    solve converges from the same start with more iterations; the project does not: once it
+    converges the status rules change those statuses, and at 13 the project ends with no steady
+    state carrying the assigned flows (measured on 1.6.6: so at every limit from 13 to 1,000).
+    The words say that the solve in the statuses reached was still converging, and that the
+    status rules may change those statuses after it converges."""
+    project = generate(20297, ASSIGNED_FLOW)
+    eleven = with_solver_options(project, {"max_iterations": 11})
+    message, found = still_converging_solves(eleven, monkeypatch)
+    words = still_words(message)
+    assert words["limit"] == "11"
+    assert words["state"] == "in the statuses reached "
+    assert words["tail"] == RAISE_RULED
+    assert found
+    decline, again = found[-1]  # the last inner solve, whose decline the words give
+    assert words["first"] == f"{decline.changes[0]:.3g}"
+    assert again.converged
+    later = solve_project(with_solver_options(project, {"max_iterations": 13}))
+    assert not later.converged
+    assert "so no steady state carries their flows" in later.convergence.message
 
 
 def test_with_no_active_control_other_stops_keep_their_words() -> None:
@@ -1197,19 +1541,60 @@ def test_the_advice_follows_the_limit_and_never_waits_on_the_estimate(
     assert found["tail"] == f"{BACK}, and {advice}"
 
 
-@pytest.mark.parametrize(("limit", "advice"), [(100, RAISE), (1000, AT_THE_LARGEST)])
-def test_with_no_estimate_the_words_state_no_number(limit: int, advice: str) -> None:
+@pytest.mark.parametrize(
+    ("limit", "statuses", "solve", "advice"),
+    [
+        (100, False, "the solve", RAISE),
+        (1000, False, "the solve", AT_THE_LARGEST),
+        (100, True, "the solve in the statuses reached", RAISE_RULED),
+        (1000, True, "the solve in the statuses reached", AT_THE_LARGEST),
+    ],
+)
+def test_with_no_estimate_the_words_state_no_number(
+    limit: int, statuses: bool, solve: str, advice: str
+) -> None:
     """Where the decline's rate is not steady (``SteadyDecline.further`` None), the words give
-    the decline and the advice, and no estimate of further iterations."""
-    words = status._converging_words(decline_of(limit, None), "")
+    the decline and the advice, and no estimate of further iterations. With no control active,
+    where the network has elements whose statuses their rules decide (``statuses``), the words
+    name the statuses reached, and the advice to raise Maximum iterations says that the status
+    rules may change them once it converges (proposal solver-limits.md §3 D4b); at the largest
+    Maximum iterations there is no such advice."""
+    words = status._converging_words(decline_of(limit, None), "", statuses=statuses)
     assert words == (
-        f"the solve was still converging when it reached Maximum iterations ({limit}): its "
+        f"{solve} was still converging when it reached Maximum iterations ({limit}): its "
         f"largest flow change fell in each of its last {STEADY_DECLINE_ITERATIONS} iterations, "
         f"from 1e-06 m³/s to 9.77e-10 m³/s, each time to 0.5 or less of the one before; {advice}"
     )
     assert "further" not in words
     assert "about" not in words
     assert "stop tolerance" not in words
+
+
+@pytest.mark.parametrize(
+    ("limit", "further", "advice"),
+    [
+        (100, 900, RAISE_RULED),
+        (100, 901, PAST_RULED),
+        (100, None, RAISE_RULED),
+        (MAX_ITERATIONS_ALLOWED, 1, AT_THE_LARGEST),
+    ],
+)
+def test_with_no_active_control_and_status_rules_the_advice_names_them(
+    limit: int, further: int | None, advice: str
+) -> None:
+    """Proposal solver-limits.md §3 D4b: with no control active and elements whose statuses
+    their rules decide, each advice to raise Maximum iterations says that the status rules may
+    change the statuses reached once the solve converges (where the estimate goes past the
+    schema's largest value, after saying so); at the largest value the words are as without
+    them. With an active control (``back``) the words are as before: ``statuses`` is not read."""
+    words = status._converging_words(decline_of(limit, further), "", statuses=True)
+    found = still_words(words_message(limit, words))
+    assert found["state"] == "in the statuses reached "
+    assert found["further"] == (None if further is None else str(further))
+    assert found["tail"] == advice
+    with_back = status._converging_words(decline_of(limit, further), BACK, statuses=True)
+    assert with_back == status._converging_words(decline_of(limit, further), BACK)
+    assert with_back.startswith("the solve of this state was still converging")
 
 
 FLOW_PART = (
@@ -1351,6 +1736,11 @@ def test_a_ratio_of_zero_prints_zero() -> None:
         (0.3125, math.nextafter(0.3121, 0.0), ("0.3125", "0.31209999999999993")),  # not 0.3121
         (math.nextafter(1.0e-7, 1.0), 1.0e-7, ("1.0000000000000001e-07", "1e-07")),
         (math.nextafter(1.0e-11, 1.0), 1.0e-11, ("1.0000000000000001e-11", "1e-11")),
+        (
+            1.015e-14,
+            math.nextafter(1.015e-14, 0.0),
+            ("1.01499999999999997e-14", "1.0149999999999998e-14"),
+        ),
     ],
     ids=[
         "three",
@@ -1363,6 +1753,7 @@ def test_a_ratio_of_zero_prints_zero() -> None:
         "repr-not-four-digits",
         "one-ulp",
         "not-sixteen",
+        "repr-past-a-five-not-a-tie",
     ],
 )
 def test_a_value_and_its_tolerance_print_apart(
@@ -1372,13 +1763,224 @@ def test_a_value_and_its_tolerance_print_apart(
     significant digits, or to the fewest more that tell them apart, passing over the prints of the
     value below, and one floating-point step apart, as the shortest strings that read back as
     each (``repr``). A print of the value that ends in a 5 just past its third digit takes more
-    digits (round 6's review, N1), trailing zeros aside (12250; round 7's review, R1), and where
-    no print of 15 digits or fewer qualifies the ``repr`` can itself so end (0.3125; R2), the
-    tolerance printed as its ``repr`` too, not as its four-digit print (round 8's review, S3).
+    digits (round 6's review, N1), trailing zeros aside (12250; round 7's review, R1). Where no
+    print of 15 digits or fewer qualifies, the tolerance prints as its ``repr``, not as its
+    four-digit print (round 8's review, S3), and the value as its ``repr`` too, which ends in such
+    a 5 only at an exact tie (0.3125; R2): where the value is the double nearest such a print and
+    not that decimal (1.015e-14, whose ``repr`` is '1.015e-14' and whose exact value is
+    1.01499999999999996…e-14), it takes the fewest more figures of its exact value that show its
+    side of the tie, 18 here, read back as the same double (proposal solver-limits.md §3 D6b).
     16 digits are not tried: 1e-11 and the double above it print apart at 16 and read back alike
-    (round 6's review, N2). Expected strings from Python's own formatting of the test inputs,
-    written out above."""
+    (round 6's review, N2). Expected strings from Python's own formatting of the test inputs
+    (the last, of their exact decimal values, ``Decimal``), written out above."""
     assert status._apart(value, tolerance) == shown
+
+
+def four_ending_in_five(text: str) -> bool:
+    """Whether a print's figures, trailing zeros aside, are four ending in a 5."""
+    figures = Decimal(text).normalize().as_tuple().digits
+    return len(figures) == 4 and figures[3] == 5
+
+
+def test_the_fallback_print_never_ends_in_a_five_past_its_third_digit() -> None:
+    """Proposal solver-limits.md §3 D6b: the double nearest 1.015e-14 against the double below it
+    prints apart at no 15 digits or fewer (each print of it is 1.015e-14), and its ``repr`` is
+    '1.015e-14', which rounds half up to 1.02e-14, while its value, 1.01499999999999996…e-14 in
+    exact decimal, is 1.01e-14 at three digits, as the message's first part prints it. Its print
+    takes the fewest more figures of its exact value that show that side: one fewer still reads
+    as that tie, and the print reads back as the same double. An exact tie (0.3125, the double
+    of that decimal itself) keeps its ``repr``."""
+    value = 1.015e-14
+    below = math.nextafter(value, 0.0)
+    shown, tolerance = status._apart(value, below)
+    assert shown != "1.015e-14"
+    assert not four_ending_in_five(shown)
+    assert float(shown) == value
+    assert tolerance == repr(below)
+    assert float(tolerance) == below
+    figures = len(Decimal(shown).normalize().as_tuple().digits)
+    exact = Decimal(value)
+    assert four_ending_in_five(f"{exact:.{figures - 2}e}")  # one fewer: still the tie
+    assert Decimal(shown) == round(exact, figures - 1 - exact.adjusted())
+    assert three_digits(shown, ROUND_HALF_UP) == f"{value:.3g}" == "1.01e-14"
+    assert three_digits(shown, ROUND_HALF_EVEN) == f"{value:.3g}"
+    tie = status._apart(0.3125, math.nextafter(0.3125, 0.0))
+    assert tie == ("0.3125", repr(math.nextafter(0.3125, 0.0)))
+    assert Decimal(float("0.3125")) == Decimal("0.3125")  # the double is that decimal exactly
+
+
+def falling_window(first: float, last: float) -> tuple[float, ...]:
+    """WINDOW values falling from ``first`` to ``last`` (test inputs), evenly spaced, each at
+    least one floating-point step below the one before (``first`` at least WINDOW − 1 steps
+    above ``last``)."""
+    values = [first]
+    for k in range(1, WINDOW - 1):
+        even = first + (last - first) * k / (WINDOW - 1)
+        values.append(min(even, math.nextafter(values[-1], 0.0)))
+    assert values[-1] > last
+    values.append(last)
+    return tuple(values)
+
+
+def window_decline(
+    first: float,
+    last: float,
+    stop: float,
+    further: int | None,
+    energies: tuple[float, float, float] | None = None,
+) -> SteadyDecline:
+    """A decline stopped at 100 iterations whose flow window falls from ``first`` to ``last``,
+    with that stop and estimate, and with ``energies`` (first, last, tolerance) an energy window
+    falling from the first to the last above that tolerance (test inputs)."""
+    changes = falling_window(first, last)
+    ratio = max(b / a for a, b in itertools.pairwise(changes))
+    if energies is None:
+        return SteadyDecline(100, changes, ratio, stop, further)
+    window = falling_window(energies[0], energies[1])
+    return SteadyDecline(
+        100,
+        changes,
+        ratio,
+        stop,
+        further,
+        energies=window,
+        energy_ratio=max(b / a for a, b in itertools.pairwise(window)),
+        energy_tol=energies[2],
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "stop", "further", "expected"),
+    [
+        (1.23490e-05, 1.23478e-05, 1.23477e-05, 3, ("1.2349e-05", "1.23478e-05", "1.23477e-05")),
+        (1.2252e-05, 1.2251e-05, 1.0e-06, None, ("1.2252e-05", "1.2251e-05", None)),
+        (1.2252e-05, 1.2251e-05, 1.2e-05, 7, ("1.2252e-05", "1.2251e-05", "1.2e-05")),
+        (1.23418e-05, 1.23416e-05, 1.2341e-05, 30, ("1.23418e-05", "1.23416e-05", "1.2341e-05")),
+    ],
+    ids=["the-design", "last-rounds-up-at-three", "beside-its-stop", "last-rounds-up-apart"],
+)
+def test_a_fall_smaller_than_a_three_digit_step_never_prints_as_a_rise(
+    first: float, last: float, stop: float, further: int | None, expected: tuple[str, ...]
+) -> None:
+    """Proposal solver-limits.md §3 D6a: a window that falls by less than one three-digit step
+    printed its first value at three digits, beside its last at three or at the digits that print
+    it apart from its stop (``status._apart``): 'from 1.23e-05 m³/s to 1.23478e-05 m³/s' (the
+    design's window), a rise. The review of D6 found a per-value fix wrong where the last's
+    print rounds up past the first: 1.2251e-05 reads 1.23e-05 at three (no estimate, its stop
+    far below, or beside a stop of 1.2e-05), and 1.23416e-05 reads 1.2342e-05 at five apart from
+    its stop of 1.2341e-05. The two print at one number of significant digits, the fewest from
+    three at which they differ and the last prints as ``_apart`` would have it (apart from its
+    stop where the words give an estimate; not four figures ending in a 5), so rounding, monotone,
+    keeps the first above the last: six, five, five and six digits here (test inputs; expected
+    strings from Python's own formatting at those digits, written out above)."""
+    words = status._converging_words(window_decline(first, last, stop, further), "")
+    found = still_words(words_message(100, words))
+    assert (found["first"], found["last"], found["stop"]) == expected
+    assert float(str(found["first"])) > float(str(found["last"]))
+    if expected[2] is not None:
+        assert float(str(found["last"])) > float(str(found["stop"]))
+
+
+def test_an_energy_fall_smaller_than_a_three_digit_step_never_prints_as_a_rise() -> None:
+    """Proposal solver-limits.md §3 D6a, the energy window: its first and last values print at
+    one number of significant digits as the flow window's do, its last apart from its tolerance
+    where the words give an estimate (the review's third window, in metres; test inputs)."""
+    decline = window_decline(
+        1.0e-3, 1.0e-6, 1.0e-12, 30, energies=(1.23418e-05, 1.23416e-05, 1.2341e-05)
+    )
+    found = still_words(words_message(100, status._converging_words(decline, BACK)))
+    assert found["kind"] == "both"
+    assert (found["efirst"], found["elast"], found["tol"]) == (
+        "1.23418e-05",
+        "1.23416e-05",
+        "1.2341e-05",
+    )
+    assert (found["first"], found["last"]) == ("0.001", "1e-06")
+
+
+def random_window(rng: random.Random) -> tuple[float, float]:
+    """A first and a last value of a falling window, first at least WINDOW − 1 floating-point
+    steps above last (seeded test inputs): a few steps apart, near a four-figure print ending in
+    a 5, or any fall up to about two thirds."""
+    kind = rng.random()
+    if kind < 0.3:
+        last = 10.0 ** rng.uniform(-14.0, 3.0)
+        first = last
+        for _ in range(WINDOW - 1 + rng.randint(0, 30)):
+            first = math.nextafter(first, math.inf)
+        return first, last
+    if kind < 0.6:
+        middle = (rng.randrange(100, 1000) * 10 + 5) * 10.0 ** rng.randint(-17, 0)
+        last = middle * (1.0 + rng.choice((-1.0, 1.0)) * 10.0 ** rng.uniform(-16.0, -5.0))
+    else:
+        last = 10.0 ** rng.uniform(-14.0, 3.0)
+    first = last * (1.0 + 10.0 ** rng.uniform(-14.0, -0.2))
+    floor = last
+    for _ in range(WINDOW - 1):
+        floor = math.nextafter(floor, math.inf)
+    return max(first, floor), last
+
+
+def random_beside(rng: random.Random, value: float, *, above: bool) -> float:
+    """A tolerance below ``value`` (or at or above it, with ``above``): a few floating-point
+    steps away, a little or far (seeded test inputs)."""
+    toward = math.inf if above else 0.0
+    kind = rng.random()
+    if kind < 0.3:
+        beside = value if above and rng.random() < 0.3 else math.nextafter(value, toward)
+        for _ in range(rng.randint(0, 3)):
+            beside = math.nextafter(beside, toward)
+        return beside
+    factor = 10.0 ** rng.uniform(-15.0, -0.5) if kind < 0.8 else rng.uniform(0.5, 0.99)
+    return value * (1.0 + factor) if above else value * (1.0 - factor)
+
+
+def test_a_falling_window_prints_falling_on_its_side_of_its_tolerance() -> None:
+    """Proposal solver-limits.md §3 D6a: for windows falling from a first to a last value (seeded
+    test inputs: a few floating-point steps apart, beside four-figure prints ending in a 5, or
+    any fall), with stop tolerances below the last change (the words estimating where the change
+    would reach it, or giving no estimate) or at or above it (within its stop), and energy
+    windows above their tolerances, the words print each first value strictly above its last as
+    read back; a last value the words say would reach its tolerance strictly above that tolerance,
+    a flow change within its stop at or below it; and each last value so that its print rounds,
+    half up and half even alike, to its three-digit print in the message's first part, unless the
+    print is that value exactly, four figures ending in a 5 (``status._apart``)."""
+    rng = random.Random(20261215)
+    for _ in range(3000):
+        first, last = random_window(rng)
+        within = rng.random() < 0.3
+        stop = random_beside(rng, last, above=within)
+        further = None if rng.random() < 0.3 else rng.randint(1, 900)
+        energies = None
+        if within or rng.random() < 0.5:  # within its stop the energy residual counts
+            efirst, elast = random_window(rng)
+            energies = (efirst, elast, random_beside(rng, elast, above=False))
+        decline = window_decline(first, last, stop, further, energies)
+        words = status._converging_words(decline, BACK)
+        found = still_words(words_message(100, words))
+        case = (first, last, stop, further, energies, words)
+        pairs = [(found["first"], found["last"], last)]
+        if energies is not None:
+            pairs.append((found["efirst"], found["elast"], energies[1]))
+        for shown_first, shown_last, value in pairs:
+            assert shown_first is not None, case
+            assert shown_last is not None, case
+            assert float(shown_first) > float(shown_last), case
+            if four_ending_in_five(shown_last):
+                assert Decimal(shown_last) == Decimal(value), case  # an exact tie
+            else:
+                three = f"{value:.3g}"
+                assert three_digits(shown_last, ROUND_HALF_UP) == three, case
+                assert three_digits(shown_last, ROUND_HALF_EVEN) == three, case
+        if within:
+            assert found["within"] is not None, case
+            assert float(str(found["last"])) <= float(found["within"]), case
+        elif further is not None:
+            assert found["stop"] is not None, case
+            assert float(str(found["last"])) > float(found["stop"]), case
+        if energies is not None and further is not None:
+            assert found["tol"] is not None, case
+            assert float(str(found["elast"])) > float(found["tol"]), case
 
 
 def test_a_value_prints_above_its_tolerance_at_the_fewest_digits() -> None:
@@ -1386,8 +1988,14 @@ def test_a_value_prints_above_its_tolerance_at_the_fewest_digits() -> None:
     print ending in a 5 (seeded test inputs, down to a few floating-point steps apart), the two
     print apart, the value above its tolerance as read back, each to the fewest digits from three
     that tell them apart with the value's print rounding to its three-digit print, half up and
-    half even alike (in exact decimal), or as ``repr`` where no print of 15 digits or fewer does
-    (round 7's review of CS-3, R1: values of 1e4 or more beside such a print)."""
+    half even alike (in exact decimal). Where no print of 15 digits or fewer does (round 7's
+    review of CS-3, R1: values of 1e4 or more beside such a print), the tolerance prints as its
+    ``repr``, and the value as a string that reads back as it: its ``repr``, unless that is four
+    figures ending in a 5 and the value is not that decimal exactly, where it takes more figures
+    of its exact value (1.425e-14 among these inputs; proposal solver-limits.md §3 D6b), so that
+    it never ends in such a 5 but at an exact tie and rounds to its three-digit print as above
+    (before, ``repr`` throughout, which can so end: '1.425e-14' rounds half up to 1.43e-14 beside
+    the first part's 1.42e-14)."""
     rng = random.Random(20261129)
     pairs = []
     for _ in range(4000):
@@ -1423,7 +2031,19 @@ def test_a_value_prints_above_its_tolerance_at_the_fewest_digits() -> None:
             None,
         )
         if digits is None:
-            assert shown == (repr(value), repr(tolerance))
+            assert shown[1] == repr(tolerance), (value, tolerance)
+            assert float(shown[0]) == value, (value, tolerance)
+            if four_ending_in_five(repr(value)) and Decimal(repr(value)) != Decimal(value):
+                assert not four_ending_in_five(shown[0]), (value, tolerance)
+                exact = Decimal(value)
+                figures = len(Decimal(shown[0]).normalize().as_tuple().digits)
+                assert four_ending_in_five(f"{exact:.{figures - 2}e}"), (value, tolerance)
+                assert Decimal(shown[0]) == round(exact, figures - 1 - exact.adjusted())
+            else:
+                assert shown[0] == repr(value), (value, tolerance)
+            if not four_ending_in_five(shown[0]):
+                assert three_digits(shown[0], ROUND_HALF_UP) == three, (value, tolerance)
+                assert three_digits(shown[0], ROUND_HALF_EVEN) == three, (value, tolerance)
         else:
             assert shown == (f"{value:.{digits}g}", f"{tolerance:.{digits}g}")
 

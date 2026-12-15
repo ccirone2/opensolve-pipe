@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.6"
+METHOD_VERSION = "1.6.7"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -512,6 +512,55 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "of every system curve and every value of every pump group's curves are as before "
             "(corpus comparison), and no solve that converged on 1.6.5 fails to converge (3,747 "
             "networks with such pumps, solved with both kernels).",
+        ],
+    },
+    {
+        "version": "1.6.7",
+        "date": "2026-12-15",
+        "changes": [
+            "A solve that did not converge because an inner solve stopped at Maximum iterations "
+            "is now said to be still converging also where its largest flow change fell in each "
+            "of its last 10 iterations slowly and steadily but far from where it converges (each "
+            "change at least 0.75 of the one before, the smallest of those ratios at least the "
+            "square of the largest), as a value taken from the previous iterate falls (an active "
+            "PRV's velocity head); on 1.6.6 the words said that the status and branch-loss updates "
+            "keep returning to this state. Two PRVs in series on 0.3 m spools at the default 100 "
+            "iterations, which converge in 340 iterations, are such a solve. Its estimate of "
+            "further iterations can be short (up to 1.37 times, measured); the words say only "
+            "what the declines would need at those rates and that more iterations may let it "
+            "converge.",
+            "Where another link's energy residual is farther outside its own tolerance than the "
+            "largest residual is outside its link's (the tolerances grow with a link's heads and "
+            "its loss), the words give no estimate of further iterations: one from the largest "
+            "residual's decline follows the wrong link and can be short (215 where 300 were "
+            "needed). Where the flow change is already within its stop tolerance, such a solve "
+            "is no longer said to be still converging (its words are those before 1.6.3, as where "
+            "the largest residual is within its own tolerance while another link's is not).",
+            "With no control active, in a network with elements whose statuses their rules decide "
+            "(pumps, check valves, relief or control valves whose status the user did not fix), "
+            "the words now say that the solve in the statuses reached was still converging, and "
+            "that raising Maximum iterations may let it converge, after which the status rules may "
+            "change those statuses: on four assigned-flow test networks that solve converged with "
+            "a few more iterations, while the project ended with no steady state at every higher "
+            "limit. A network with no such element keeps the words of 1.6.6.",
+            "A decline's first and last values now print at one number of significant digits, so "
+            "that a fall of less than one three-digit step reads as a fall ('from 1.2349e-05 m³/s "
+            "to 1.23478e-05 m³/s', where 1.6.6 printed 'from 1.23e-05 m³/s', a rise); and a last "
+            "value whose shortest print is four figures ending in a 5, the value itself on one "
+            "side of that tie, prints more figures of its exact value (1.01499999999999997e-14, "
+            "not 1.015e-14, which rounds up to 1.02e-14 beside the 1.01e-14 printed before it).",
+            "PUMP_FLOW_REVERSAL's message for a pump held at no flow with a side closed off now "
+            "reads 'its discharge (or suction) is closed off, so it runs dead-headed at its "
+            "shutoff head (… m at speed …) and is held at no flow', no longer adding that flow "
+            "would reverse and that the pump's check holds it at zero, and with both sides closed "
+            "off 'both its sides are closed off, so it is held at no flow (its shutoff head: …)', "
+            "no longer that the system head exceeds its shutoff head: both were false behind a "
+            "PRV that its rule closed, where flow would go forward with it open (358 such flags "
+            "in 326 corpus projects). The flag's code, severity and details are unchanged.",
+            "Words only: no flow, head, pressure, status, iteration count, flag code or flag "
+            "detail of a solve changes, nor any value, reason code or component list of a point "
+            "of a system curve or a pump group's curves, whose messages change only as the items "
+            "above say (to be confirmed by the corpus comparison).",
         ],
     },
 ]

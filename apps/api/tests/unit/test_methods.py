@@ -549,10 +549,25 @@ def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward(
     converge the loop is run again as on 1.6.5, and the splits that remain are said. That changes a
     solved value where 1.6.5 reported such a pump at zero flow, so it is method 1.6.6, after 1.6.5,
     with one entry saying what changes, what it did before and its limits, and one saying what is
-    unchanged. The 1.6.5 entry keeps its words."""
-    assert METHOD_VERSION == "1.6.6"
-    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.5", "1.6.6"]
-    entry = METHOD_CHANGELOG[-1]
+    unchanged. The 1.6.5 entry keeps its words. (Since 1.6.7 the current version is a later one,
+    ``test_method_1_6_7_says_what_the_solver_limits_words_change``, and 1.6.6 directly follows
+    1.6.5.)"""
+    assert [e["version"] for e in METHOD_CHANGELOG][:13] == [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0",
+        "1.4.0",
+        "1.5.0",
+        "1.6.0",
+        "1.6.1",
+        "1.6.2",
+        "1.6.3",
+        "1.6.4",
+        "1.6.5",
+        "1.6.6",
+    ]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.6"]
     assert entry["date"] == "2026-12-14"
     start, unchanged = entry["changes"]
     assert start.startswith("A fixed-speed pump on a curve that rises at zero flow, whose status")
@@ -566,3 +581,55 @@ def test_method_1_6_6_says_a_pump_at_zero_flow_on_a_rising_curve_starts_forward(
     assert "1.6.5's answer can still differ between processors" in start
     assert unchanged.startswith("Every other result is unchanged: where no such pump is left at")
     assert "no solve that converged on 1.6.5 fails to converge" in unchanged
+
+
+def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
+    """GOALS §4.3, proposal solver-limits.md §2: the solver-limits branch takes one method version,
+    1.6.7, after 1.6.6, its entry amended slice by slice. Slice D changes the words of solves that
+    do not converge and of PUMP_FLOW_REVERSAL for a dead-headed pump (messages are solved state),
+    no value: its items open the entry (D2, D3, D4b, D6, D7), each saying what it said before,
+    and a closing item says that nothing else changes, as the corpus comparison is to confirm.
+    The 1.6.6 entry keeps its words."""
+    assert METHOD_VERSION == "1.6.7"
+    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-12-15"
+    slow, farthest, statuses, prints, dead_head, unchanged = entry["changes"]
+    # D2: a slow, steady decline far from the root
+    assert slow.startswith("A solve that did not converge because an inner solve stopped at")
+    assert "slowly and steadily but far from where it converges" in slow
+    assert "at least 0.75 of the one before" in slow
+    assert "at least the square of the largest" in slow
+    assert "on 1.6.6 the words said that the status and branch-loss updates keep returning" in slow
+    assert "can be short (up to 1.37 times, measured)" in slow
+    assert "which converge in 340 iterations" in slow  # with Maximum iterations 1000
+    # D3: no estimate from a link other than the one farthest outside its tolerance
+    assert "farther outside its own tolerance than the largest residual" in farthest
+    assert "the words give no estimate of further iterations" in farthest
+    assert "(215 where 300 were needed)" in farthest
+    assert "is no longer said to be still converging" in farthest  # the price
+    # D4b: the statuses reached
+    assert "the solve in the statuses reached was still converging" in statuses
+    assert "after which the status rules may change those statuses" in statuses
+    assert "A network with no such element keeps the words of 1.6.6." in statuses
+    # D6: the prints
+    assert "print at one number of significant digits" in prints
+    assert "where 1.6.6 printed 'from 1.23e-05 m³/s', a rise" in prints
+    assert "(1.01499999999999997e-14, not 1.015e-14" in prints
+    # D7: a dead-headed pump
+    assert "so it runs dead-headed at its shutoff head (… m at speed …) and is held at no flow" in (
+        dead_head
+    )
+    assert "no longer adding that flow would reverse and that the pump's check holds it" in (
+        dead_head
+    )
+    assert "'both its sides are closed off, so it is held at no flow (its shutoff head: …)'" in (
+        dead_head
+    )
+    assert "The flag's code, severity and details are unchanged." in dead_head
+    assert unchanged.startswith("Words only: no flow, head, pressure, status, iteration count,")
+    # A system-curve or group-curve point's words follow the items above (D4b, measured on one
+    # /system-curve point); its values, reason code and component list do not change.
+    assert "nor any value, reason code or component list of a point" in unchanged
+    assert "whose messages change only as the items above say" in unchanged
+    assert unchanged.endswith("(to be confirmed by the corpus comparison).")

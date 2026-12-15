@@ -1303,7 +1303,8 @@ export type CurveNoteKind = 'loading' | 'error' | 'cancelled' | 'missing';
 
 /** The sentences the figure shows under the chart (export.md §3.4): the screen's and the image's. */
 export interface ChartNotes {
-	/** The pump off, or held at zero flow by its check. */
+	/** The pump off, or held at zero flow (its flag says what holds it: proposals/solver-limits.md
+	 * §3 D7). */
 	pump: string | null;
 	/**
 	 * The system curve's state: being computed, failed, not computed (cancelled, or never asked
@@ -1360,13 +1361,15 @@ export function chartNotes({
 }: ChartNotesInput): ChartNotes {
 	const fmt = (v: number) => formatNumber(v, 4);
 	const controlled = !!result.control;
+	// Held at zero flow by its check, or by a side closed off: its flag says which, so the note
+	// names no cause (proposals/solver-limits.md §3 D7).
 	const pump =
 		result.status === 'off'
 			? `This pump is off: it carries no flow. Its curve is shown at its ${
 					controlled ? 'maximum' : 'set'
 				} speed, for reference${controlled ? '; its flow control is not applied' : ''}.`
 			: data.held
-				? 'This pump is held at zero flow by its check (see its flag). The diamond marks zero flow ' +
+				? 'This pump is held at zero flow (see its flag). The diamond marks zero flow ' +
 					'at the head across the pump.'
 				: null;
 	const why = `${reasonsIn} why for each ${NO_HEAD_REASONS}`;

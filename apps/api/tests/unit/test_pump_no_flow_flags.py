@@ -3,7 +3,11 @@ docs/proposals/loose-ends.md §3).
 
 CS-1: where a side of the pump is closed off, the flag's details name it (``closedOff``:
 'suction', 'discharge' or 'both', as PUMP_SETPOINT_NOT_MET's do); where the system head across
-the pump exceeds its shutoff head with both sides' heads known, there is no ``closedOff``.
+the pump exceeds its shutoff head with both sides' heads known, there is no ``closedOff``. Such a
+dead-headed pump's words say only what holds for every dead-head, whatever closed its side (a check
+valve, or a PRV its rule closed): the side, its shutoff head, and that it is held at no flow, not
+that flow would reverse or that a system head exceeds its shutoff head (proposal solver-limits.md
+§3 D7).
 
 CS-2: a pump held at no flow by a head across it above its shutoff head but not above its
 curve's highest point (s² × the highest point's head, at s × its flow, whatever the curve does
@@ -29,6 +33,7 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from fluids.constants import g
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
@@ -38,11 +43,14 @@ from opensolve_pipe.services.solver import solve_project
 from opensolve_pipe.services.solver.pumps import PumpCurveModel
 from opensolve_pipe.services.solver.results import _Mapper
 
-from .helpers import connection, make_project, reservoir
+from .helpers import connection, custom_fluid, make_project, reservoir
 from .test_m3_solve import (
     FLOWS,
     HEADS,
     L1,
+    MU,
+    P_VAP,
+    RHO,
     D,
     curve_head,
     foot_valve_line,
@@ -153,7 +161,7 @@ def test_a_closed_foot_valve_names_the_suction() -> None:
     assert flag.details == {"headRise": HEADS[0], "shutoffHead": HEADS[0], "closedOff": "suction"}
     assert flag.message == (
         "pump 'PU': its suction is closed off, so it runs dead-headed at its shutoff head "
-        f"(32 m at speed 1); {OLD_WORDS}"
+        "(32 m at speed 1) and is held at no flow"
     )
 
 
@@ -190,22 +198,94 @@ def test_a_discharge_check_valve_held_shut_names_the_discharge() -> None:
     }
     assert flag.message == (
         "pump 'PU': its discharge is closed off, so it runs dead-headed at its shutoff head "
-        f"(32 m at speed 1); {OLD_WORDS}"
+        "(32 m at speed 1) and is held at no flow"
     )
 
 
 def test_both_sides_closed_off_say_both() -> None:
     """A foot valve and a discharge check valve: both shut, the pump has no result, and its flag
-    says both sides are closed off, in words (unchanged) and in its details."""
+    says both sides are closed off, in words and in its details. The words claim no system head
+    above its shutoff head, which no head on either side shows (proposal solver-limits.md §3
+    D7)."""
     result = discharge_check_line(foot_valve=True)
     assert result.converged
     assert "PU" not in result.pump_results
     flag = reversal(result)
     assert flag.details == {"shutoffHead": HEADS[0], "closedOff": "both"}
     assert flag.message == (
-        "pump 'PU': the system head exceeds its shutoff head (32 m at speed 1); it is held at "
-        "no flow, and both its sides are closed off"
+        "pump 'PU': both its sides are closed off, so it is held at no flow (its shutoff head: "
+        "32 m at speed 1)"
     )
+
+
+def closed_prv_line(*, foot_valve: bool) -> SolvedState:
+    """R1 (2 m) [-> S1 (5 m) -> CV (foot valve) -> S2 (5 m)] or [-> L1 (5 m)] -> PU -> L2 (5 m)
+    -> PRV V set at 5 m of water -> L3 (200 m) -> R2 (10 m) (test inputs; layout D of proposal
+    solver-limits.md §3 D7): R2's 10 m beyond V's outlet is above its setting, so its rule closes
+    it, and the pump runs dead-headed behind it, though the static rise, 8 m, is far below its
+    32 m shutoff head HEADS[0]: no flow would reverse through the pump with V open, and no system
+    head exceeds its shutoff head."""
+    comps = [
+        reservoir("R1", level=R1),
+        pump(),
+        valve("V", "prv", setpoint=5.0 * RHO * g),
+        reservoir("R2", level=10.0),
+    ]
+    conns = [
+        connection("L2", ("PU", "discharge"), ("V", "inlet"), length=5.0),
+        connection("L3", ("V", "outlet"), ("R2", "port_1"), length=200.0),
+    ]
+    if foot_valve:
+        comps.append(valve("CV", "check"))
+        conns += [
+            connection("S1", ("R1", "port_1"), ("CV", "inlet"), length=5.0),
+            connection("S2", ("CV", "outlet"), ("PU", "suction"), length=5.0),
+        ]
+    else:
+        conns.append(connection("L1", ("R1", "port_1"), ("PU", "suction"), length=5.0))
+    project = make_project(
+        comps, conns, pump_library=[pump_curve()], fluid=custom_fluid(RHO, MU, P_VAP)
+    )
+    return solve_project(project)
+
+
+@pytest.mark.parametrize(
+    ("foot_valve", "details", "message"),
+    [
+        (
+            False,
+            {"headRise": HEADS[0], "shutoffHead": HEADS[0], "closedOff": "discharge"},
+            "pump 'PU': its discharge is closed off, so it runs dead-headed at its shutoff head "
+            "(32 m at speed 1) and is held at no flow",
+        ),
+        (
+            True,
+            {"shutoffHead": HEADS[0], "closedOff": "both"},
+            "pump 'PU': both its sides are closed off, so it is held at no flow (its shutoff "
+            "head: 32 m at speed 1)",
+        ),
+    ],
+    ids=["discharge", "both"],
+)
+def test_a_pump_behind_a_closed_prv_is_not_said_to_reverse(
+    foot_valve: bool, details: dict[str, Any], message: str
+) -> None:
+    """Proposal solver-limits.md §3 D7: behind a PRV its rule closes (``closed_prv_line``), the
+    pump is held at no flow, dead-headed, and its flag (PUMP_FLOW_REVERSAL, invalid, details as
+    before) said that flow would reverse and that the pump's check holds it at zero, or with a
+    foot valve too, that the system head exceeds its shutoff head; neither is true here. The
+    words say only what holds for every dead-head: the side closed off, the shutoff head, and
+    that it is held at no flow."""
+    result = closed_prv_line(foot_valve=foot_valve)
+    assert result.converged
+    [closed] = [f for f in result.flags if f.code == "CONTROL_VALVE_SETPOINT_NOT_MET"]
+    assert (closed.component_id, closed.details["state"]) == ("V", "closed")
+    flag = reversal(result)
+    assert flag.details == details
+    assert flag.message == message
+    assert "would reverse" not in flag.message
+    assert "exceeds its shutoff head" not in flag.message
+    assert "check holds" not in flag.message
 
 
 def test_a_system_head_above_the_shutoff_head_names_no_side() -> None:

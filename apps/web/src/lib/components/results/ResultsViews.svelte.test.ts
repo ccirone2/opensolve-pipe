@@ -399,14 +399,16 @@ describe('tables', () => {
 });
 
 describe('solve status', () => {
-	it('reports a solve that did not converge: where, and what kept switching', async () => {
+	it('reports a solve that did not converge: where, and what its message names', async () => {
 		const { ws } = await solveWith(
 			pumpTransferSolved({
 				converged: false,
 				convergence: {
 					innerIterations: 100,
 					outerIterations: 30,
-					message: 'Status iterations did not settle',
+					// The API's words at the outer limit (status.py), the id in a list it does not quote.
+					message:
+						'statuses or branch losses still changing after 30 outer iterations (last changed: V1)',
 					oscillatingComponents: ['V1'],
 					maxContinuityResidual: { value: 0.001, elementId: 'P1:suction' },
 					maxEnergyResidual: { value: 0.02, elementId: 'L3' }
@@ -415,7 +417,20 @@ describe('solve status', () => {
 		);
 		ws.pane = 'results';
 		expect(results().getByRole('heading', { name: 'Did not converge' })).toBeInTheDocument();
-		expect(results().getByText('Status iterations did not settle')).toBeInTheDocument();
+		expect(
+			results().getByText(
+				'Statuses or branch losses still changing after 30 outer iterations (last changed: V1)'
+			)
+		).toBeInTheDocument();
+		// The report's component, under the message's names (proposals/solver-limits.md §3 D1).
+		const named = results()
+			.getByText(/^Named in the message:$/)
+			.closest('li')!;
+		expect(
+			within(named)
+				.getAllByRole('button')
+				.map((b) => b.textContent?.trim())
+		).toEqual(['Discharge isolation valve']);
 		expect(results().getByText(/not a solution of the network/)).toBeInTheDocument();
 		expect(results().getByText(/Largest continuity error: 1 L\/s/)).toBeInTheDocument();
 		expect(results().getByRole('button', { name: 'Suction of Transfer pump' })).toBeInTheDocument();

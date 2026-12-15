@@ -422,7 +422,9 @@ describe('chart notes', () => {
 		expect(
 			chartNotes({ data: pumpChartData(held, SI_UNITS), result: held, system: undefined }).pump
 		).toBe(
-			'This pump is held at zero flow by its check (see its flag). The diamond marks zero flow at the head across the pump.'
+			// Its flag says what holds it: a check, or a side closed off (proposals/solver-limits.md
+			// §3 D7), so the note names no cause.
+			'This pump is held at zero flow (see its flag). The diamond marks zero flow at the head across the pump.'
 		);
 	});
 });

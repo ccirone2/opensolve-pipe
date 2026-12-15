@@ -132,10 +132,10 @@ class PointReason:
     code: SystemCurveReason
     component_ids: tuple[str, ...] = ()
     """The pumps and valves the message names, in its order; 'not_converged': the outer loop's
-    ``oscillating_components`` (the controls and branches it names as oscillating, still
-    changing or over-controlled, maybe none), and the message may name other elements and nodes
-    in words only (those closed around a part no fixed head reaches and its assigned-flow
-    nodes, an unsupported wye)."""
+    ``oscillating_components`` (the controls and branches its message names as the cause, maybe
+    none: ``models.results.ConvergenceReport.oscillating_components``), and the message may name
+    other elements and nodes in words only (those closed around a part no fixed head reaches and
+    its assigned-flow nodes, an unsupported wye)."""
     assigned_flow_node_ids: tuple[str, ...] = ()
     """'beyond_limit', 'below_floor': the assigned-flow nodes the bound counts
     (``FlowLimit.assigned``), in id order."""

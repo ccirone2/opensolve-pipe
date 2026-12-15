@@ -1093,6 +1093,37 @@ def _cut_parts(sc: IntArray, ec: IntArray, nf: int, is_cut: NDArray[np.bool_]) -
     return np.array([-1 if find(j) in ground else find(j) for j in range(nf)], dtype=np.int64)
 
 
+def _part_columns(member: IntArray) -> dict[int, IntArray]:
+    """Each part's columns in increasing order (``bridge_step``), the ground's part −1 included:
+    what ``np.flatnonzero(member == part)`` gives, found for every part at once."""
+    order = np.argsort(member, kind="stable")
+    keys, starts = np.unique(member[order], return_index=True)
+    bounds = zip(starts.tolist(), [*starts[1:].tolist(), member.size], strict=True)
+    return {int(k): order[s:e] for k, (s, e) in zip(keys.tolist(), bounds, strict=True)}
+
+
+def _part_sums(
+    m21: sp.csr_matrix, columns: dict[int, IntArray], parts: Sequence[int]
+) -> dict[int, dict[int, float]]:
+    """Each part's rows of ``m21`` summed, its nonzero entries by Newton position in increasing
+    order (``bridge_step``): one product of an indicator matrix with ``m21``, each sum taken over
+    the part's rows in increasing order from 0, as ``m21[rows].sum(axis=0)`` takes it, so the
+    sums are the same to the bit."""
+    if not parts:
+        return {}
+    rows = np.concatenate([columns[part] for part in parts])
+    which = np.repeat(np.arange(len(parts)), [columns[part].size for part in parts])
+    indicator = sp.csr_matrix((np.ones(rows.size), (which, rows)), shape=(len(parts), m21.shape[0]))
+    totals = sp.csr_matrix(indicator @ m21)
+    totals.sort_indices()
+    sums: dict[int, dict[int, float]] = {}
+    for i, part in enumerate(parts):
+        lo, hi = int(totals.indptr[i]), int(totals.indptr[i + 1])
+        entries = zip(totals.indices[lo:hi].tolist(), totals.data[lo:hi].tolist(), strict=True)
+        sums[part] = {int(p): float(x) for p, x in entries if x != 0.0}
+    return sums
+
+
 def bridge_step(
     d_inv: FloatArray,
     sc: IntArray,
@@ -1167,14 +1198,13 @@ def bridge_step(
                     queue.append(v)
         if len(order) != len(parts):
             return None
-        sums: dict[int, dict[int, float]] = {}
-        coupled: list[int] = []
-        for part in parts:
-            total = np.asarray(m21[np.flatnonzero(member == part)].sum(axis=0)).ravel()
-            entries = {int(p): float(total[p]) for p in np.flatnonzero(total != 0.0)}
-            if any(not is_cut[p] or abs(x) != 1.0 for p, x in entries.items()):
-                coupled.append(part)
-            sums[part] = entries
+        columns = _part_columns(member)
+        sums = _part_sums(m21, columns, parts)
+        coupled = [
+            part
+            for part in parts
+            if any(not is_cut[p] or abs(x) != 1.0 for p, x in sums[part].items())
+        ]
         if not coupled:
             break
         cut -= {up[part] for part in coupled}
@@ -1189,12 +1219,12 @@ def bridge_step(
         terms = sums[part]
         if bridge not in terms:
             return None
-        rows = np.flatnonzero(member == part)
+        rows = columns[part]
         others = [sign * float(dq[p]) for p, sign in terms.items() if p != bridge]
         dq[bridge] = -math.fsum([*(float(c) for c in continuity[rows]), *others]) / terms[bridge]
     rhs = continuity - m21 @ (kept_inv * energy) + m21 @ np.where(is_cut, dq, 0.0)
     dh = np.zeros(nf)
-    near = np.flatnonzero(member == -1)
+    near = columns.get(-1, np.zeros(0, dtype=np.int64))
     if near.size:
         solved = _solve_linear(k_matrix[near][:, near].tocsc(), rhs[near])
         if solved is None:
@@ -1218,7 +1248,7 @@ def bridge_step(
         else:
             far = b
             dh[far] = (float(dh[a]) if a >= 0 else 0.0) - float(energy[bridge]) - change
-        rows = np.flatnonzero(member == part)
+        rows = columns[part]
         rest = rows[rows != far]
         if rest.size:
             column = np.asarray(k_matrix[rest][:, [far]].todense()).ravel()

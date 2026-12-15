@@ -626,6 +626,48 @@ def test_dangling_bridges_are_found_from_the_ground() -> None:
     assert dangling_bridges(sc, ec, 1) == [1]
 
 
+@pytest.mark.parametrize("seed", range(20))
+def test_the_parts_rows_and_sums_are_found_at_once_and_equal_to_the_bit(seed: int) -> None:
+    """Guard of new code (``gga._part_columns``, ``gga._part_sums``): each part's columns, and its
+    rows of ``m21`` summed, found for every part at once (one indicator-matrix product) instead
+    of part by part. They must equal, to the bit and in the same order, what the part-by-part
+    formulas give, ``np.flatnonzero(member == part)`` and ``m21[rows].sum(axis=0)``, its nonzero
+    entries in increasing position: the bridge step's flows and heads, and so every answer the
+    run again gives, are then unchanged. The entries are drawn from ±1 (the incidence), values
+    that do not sum exactly (an active PRV's or PSV's coupling, ``m21``) and values near the
+    largest and smallest floating-point numbers, so that a different order of summation would
+    show; the parts are random, the ground's part −1 among them."""
+    from opensolve_pipe.services.solver.gga import _part_columns, _part_sums
+
+    rng = np.random.default_rng(seed)
+    nf, nl = int(rng.integers(1, 60)), int(rng.integers(1, 80))
+    values = np.array([1.0, -1.0, 0.1, -1.0 / 3.0, 0.7, 1.0e-300, -3.0e300, 4.0e300, 2.5])
+    density = float(rng.uniform(0.02, 0.4))
+    mask = rng.random((nf, nl)) < density
+    dense = np.where(mask, rng.choice(values, size=(nf, nl)), 0.0)
+    m21 = sp.csr_matrix(dense)
+    member = rng.integers(-1, max(1, nf // 3), size=nf).astype(np.int64)
+    parts = sorted(set(member.tolist()) - {-1})
+
+    columns = _part_columns(member)
+    assert sorted(columns) == sorted(set(member.tolist()))
+    for part, found in columns.items():
+        expected = np.flatnonzero(member == part)
+        assert found.tolist() == expected.tolist()
+
+    sums = _part_sums(m21, columns, parts)
+    assert list(sums) == parts
+    for part in parts:
+        total = np.asarray(m21[np.flatnonzero(member == part)].sum(axis=0)).ravel()
+        expected_entries = [(int(p), float(total[p])) for p in np.flatnonzero(total != 0.0)]
+        found_entries = list(sums[part].items())
+        assert [p for p, _ in found_entries] == [p for p, _ in expected_entries]
+        # bit patterns, so that -0.0, inf and a last-place difference all show
+        assert [np.float64(x).view(np.int64) for _, x in found_entries] == [
+            np.float64(x).view(np.int64) for _, x in expected_entries
+        ]
+
+
 class QuadraticLaw:
     """h = c Q|Q|, as a valve's law (D9), for the step's exact solve."""
 

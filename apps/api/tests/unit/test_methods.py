@@ -747,9 +747,12 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "two nearly closed valves in parallel into one dead part" in bridges
     assert "c = 1e240 and 1e274 s²/m⁵" in bridges
     assert "some of which converge with one OpenBLAS kernel and not with the other" in bridges
-    # the deadline's price (the design review's change 3; the measurement's 44 s)
+    # the deadline's price (the design review's change 3), as measured once the bridge step's
+    # part sums were one product: 4.7 s at most on the measurement's constructed networks (44 s
+    # before, the same answers to the bit), 0.31 s at most in the fuzz profiles
     assert "where the budget runs out during it, the first run's answer stands" in bridges
-    assert "44 s on a constructed network of 998 components" in bridges
+    assert "it took at most 0.31 s in the fuzz profiles" in bridges
+    assert "at most 4.7 s on constructed networks of up to 998 components" in bridges
     assert "a solve near the request's time budget can now run out of it" in bridges
     assert "6 failing solves run again, fail again and keep their message" in bridges
     # SB-2: the facts of a plain singular step

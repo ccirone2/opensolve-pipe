@@ -1007,8 +1007,10 @@ def singular_message(
 class BridgeSteps:
     """How the inner solves of one run of the outer loop meet a singular Newton step, and what
     they met (proposal solver-limits.md §5 SB-1; method 1.6.7). One record is shared by every
-    inner solve of the run, its search's solves at fixed flows and its closed trials included
-    (``status.run_outer_loop``)."""
+    inner solve of the run, its closed trials included (``status.run_outer_loop``); a search's
+    solves at fixed flows keep one of their own, taking bridge steps as the run does, whose counts
+    (``available``, ``taken``) are added to the run's and whose ``unresolved`` is dropped
+    (``status._first_running_point``; the merge review of slices A and C, finding 2)."""
 
     take: bool
     """Take the bridge step (``bridge_step``) where SuperLU finds the step singular and one is
@@ -1021,7 +1023,16 @@ class BridgeSteps:
     """In a run that takes bridge steps, the status rules whose result would change with the
     heads they read moved within the round-off of the EGLs at their elements' ends
     (``status._update_controls``; the slice's review, F1 and F2), each the first such decision of
-    its element."""
+    its element: the rule that decides the element's status, for a closed pump at the closed tie
+    its rule with the tie decided (``status._closed_tie_rule``; the merge review of slices A and
+    C, finding 1)."""
+    at_tie: set[str] = field(default_factory=set)
+    """Of ``unresolved``, the elements whose record was made as a closed tie's: a closed
+    fixed-speed pump on a curve rising at zero flow whose own rule was decided within the round-off
+    and whose rule with the tie decided was not (``status._note_unresolved``). Its run withdraws
+    such a record where it ends converged with the pump running from the crossing its search
+    found, and keeps it otherwise (``status._settle_ties``; the review of the merge review's
+    fixes, F1 and F2)."""
 
 
 @dataclass(frozen=True)

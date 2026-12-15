@@ -1489,10 +1489,11 @@ def _held_running_note(
             f"max({CLOSED_TIE_ULPS} ulp of s² H₀(0), {CLOSED_TIE_HEAD:g} m)",
             closed_tie_band(shutoff),
         )
+        closed_shown, shutoff_shown = _apart_at_ten(held.closed_head, shutoff)
         closed = (
             "closed, with every other element's status as solved, the head across it at zero "
             f"flow is within the closed tie's band about its shutoff head, {band} (EGL_d − EGL_s "
-            f"= {_num(held.closed_head)} m, s² H₀(0) = {_num(shutoff)} m), within which its rule "
+            f"= {closed_shown} m, s² H₀(0) = {shutoff_shown} m), within which its rule "
             "re-opens it, re-opened at the closed tie (method 1.6.7)"
         )
     elif held.closed_head is not None:
@@ -1577,7 +1578,8 @@ def _first_crossing_note(
             band,
             closed_tie_band(shutoff),
         )
-        heads = f"EGL_d − EGL_s = {_num(closed_gain)} m, s² H₀(0) = {_num(shutoff)} m"
+        gain_shown, shutoff_shown = _apart_at_ten(closed_gain, shutoff)
+        heads = f"EGL_d − EGL_s = {gain_shown} m, s² H₀(0) = {shutoff_shown} m"
         tie = (
             "Closed at the tie: the head across it closed was within the closed tie's band about "
             f"its shutoff head, {within} ({heads}), a band that holds the round-off of the inputs "
@@ -1931,6 +1933,31 @@ def _control_rule(valve_type: str, state: str, setpoint: str) -> str:
 
 def _num(x: float) -> str:
     return f"{x:.10g}"
+
+
+def _apart_at_ten(a: float, b: float) -> tuple[str, str]:
+    """Two values printed side by side (``_num``'s 10 significant digits), or, where those print
+    alike and the doubles differ, both at the fewest more digits at which they print apart (17
+    digits tell any two doubles apart), each in its shortest form that reads back as the same
+    double (``repr``) where that is shorter and the two still print apart. The closed tie's notes
+    give the head across a pump closed beside its shutoff head, which can differ by an ulp or by a
+    genuine offset below 1e-9 m: at 10 digits the two-maxima line 1e-10 m above the tie read
+    'EGL_d − EGL_s = 30 m, s² H₀(0) = 30 m', now '30.0000000001 m' and '30 m', and t_7_1's one ulp
+    '19.700000000000003 m' and '19.7 m' (the merge review of slices A and C; CLAUDE.md D10), not
+    the 17-digit '19.699999999999999 m' of the double 19.7, which read as below the head the curve
+    gives (the review of the merge review's fixes, F3)."""
+    for digits in range(10, 18):
+        shown = f"{a:.{digits}g}", f"{b:.{digits}g}"
+        if shown[0] != shown[1] or a == b:
+            break
+    else:
+        return repr(a), repr(b)  # not reached for numbers: 17 digits tell doubles apart
+    if digits == 10:
+        return shown
+    short_a, short_b = (
+        r if len(r) < len(t) else t for r, t in zip((repr(a), repr(b)), shown, strict=True)
+    )
+    return (short_a, short_b) if short_a != short_b else shown
 
 
 def _ineq(lhs: str, a: float, op: str, rhs: str, b: float, unit: str = M) -> str:

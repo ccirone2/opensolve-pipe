@@ -574,6 +574,25 @@ def _miss_detail(pump_id: str, miss: SearchMiss, trigger: SearchTrigger | None) 
     )
 
 
+def runs_counted(outer: OuterLoopResult) -> str:
+    """The runs of the loop whose iterations the answer's counts include
+    (``OuterLoopResult.runs``), in words, with how many (CLAUDE.md D10): 'both runs' where there
+    are two, one of them a run again with bridge steps or neither; else 'all N runs of the loop',
+    with how many were run again taking bridge steps where any were. A run replaced by slice A's
+    chain (the run from a crossing, 1.6.6's run with its forward step) and a run again with bridge
+    steps can both be counted, up to three runs in each pass, where 'both runs' had been written
+    (the merge review of slices A and C)."""
+    again = outer.rerun_runs
+    first = outer.runs - again
+    if outer.runs == 2 and again in (0, 1):
+        return "both runs"
+    if again == 0:
+        return f"all {outer.runs} runs of the loop"
+    return (
+        f"all {outer.runs} runs of the loop ({first} first, {again} run again taking bridge steps)"
+    )
+
+
 def _replaced_detail(run: DroppedRun) -> str:
     """A run of the chain that the next one replaced, for ``search_record_items``."""
     return (
@@ -622,7 +641,7 @@ def search_record_items(outer: OuterLoopResult) -> list[str]:
             items.append(
                 f"The solve from the first crossing at the scanned flows ({starts}) did not "
                 "converge, so the network was solved again without the search, as on 1.6.6, and "
-                "that answer stands; the Newton iterations of both runs are counted ("
+                f"that answer stands; the Newton iterations of {runs_counted(outer)} are counted ("
                 + _replaced_detail(run)
                 + ")."
             )
@@ -704,14 +723,14 @@ def _bridge_items(outer: OuterLoopResult) -> list[str]:
         "Its first run did not converge and met a singular Newton step on which a bridge step was "
         "available; run again taking bridge steps"
     )
-    both = "the iterations of both runs counted."
+    both = f"the iterations of {runs_counted(outer)} counted."
     unresolved = (
         _unresolved_words(outer.bridge_unresolved) if outer.bridge_rerun == "unresolved" else ""
     )
     stands = {
         "converged": (
             f"{again} ({outer.bridge_steps} taken), it converged, and that answer stands, the "
-            "Newton and outer iterations of both runs counted."
+            f"Newton and outer iterations of {runs_counted(outer)} counted."
         ),
         "its_reason": (
             "Its first run ended on a singular Newton step; run again taking bridge steps, its "

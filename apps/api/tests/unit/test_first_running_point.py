@@ -42,6 +42,7 @@ from opensolve_pipe.services.solver import status as solver_status
 from opensolve_pipe.services.solver.builder import BuiltNetwork, build_network
 from opensolve_pipe.services.solver.gga import ENERGY_ROUNDOFF, BridgeSteps
 from opensolve_pipe.services.solver.status import Status
+from opensolve_pipe.services.solver.trace import _apart_at_ten
 from tests.reference.case_format import (
     connect,
     control_valve,
@@ -511,6 +512,7 @@ def test_a_pump_reopened_at_the_closed_tie_is_held_at_its_crossing_and_the_trace
     closed = outcome.held_pumps["PU"].closed_head
     assert closed is not None
     assert 0.0 < closed - 19.7 <= 1.0e-9
+    assert closed == h2 - h1  # the static head, at zero flow
     state = solve_project(project)
     assert state.converged, state.convergence.message
     assert state.pump_results["PU"].status == "running"
@@ -520,9 +522,9 @@ def test_a_pump_reopened_at_the_closed_tie_is_held_at_its_crossing_and_the_trace
         "closed, with every other element's status as solved, the head across it at zero flow is "
         "within the closed tie's band about its shutoff head, |EGL_d − EGL_s − s² H₀(0)| = "
         f"{closed - 19.7:.10g} m ≤ max(8 ulp of s² H₀(0), 1e-09 m) = 1e-09 m (EGL_d − EGL_s = "
-        f"{closed:.10g} m, s² H₀(0) = 19.7 m), within which its rule re-opens it, re-opened at "
-        "the closed tie (method 1.6.7)"
-    ) in running
+        "19.700000000000003 m, s² H₀(0) = 19.7 m), within which its rule re-opens it, re-opened "
+        "at the closed tie (method 1.6.7)"
+    ) in running  # the two heads printed apart (the merge review's nit; F3 of its fixes' review)
     assert f"EGL_d − EGL_s = {closed:.10g} m ≤ s² H₀(0)" not in running
     [note] = [n for n in notes if n.startswith("Closed at the tie")]
     assert BAND_WORDS in note
@@ -530,24 +532,35 @@ def test_a_pump_reopened_at_the_closed_tie_is_held_at_its_crossing_and_the_trace
     assert AFTER_THE_CROSSING not in note  # it runs
 
 
-def test_a_closed_tie_in_a_run_taking_bridge_steps_is_a_rule_decided_within_round_off() -> None:
-    """Slices A and C together (proposal solver-limits.md §4 T3 and §5 SB-1), as merged: in a run
-    taking bridge steps every status rule is checked against the round-off of the EGLs at its
-    element's ends, 4ε times the larger of them, and the first decision of each element made within
-    it is recorded, so that a run again with bridge steps whose answer rests on one does not stand
-    (``status._note_unresolved``; ``_bridge_rerun``'s 'unresolved'). On t_7_1 the closed pump's
-    own rule sees 25.411 − 5.711 = 19.700000000000003 m across it, one ulp above its 19.7 m shutoff
-    head and within that round-off (about 2.3e-14 m): the decision the closed tie's trigger reads
-    is such a decision, so in a run taking bridge steps the pump is recorded, and a run again whose
-    answer rests on a closed tie leaves the first run's answer standing. The run itself is
-    unchanged: with no singular step it converges with the pump held at its crossing, as without
-    bridge steps, bit for bit. A guard of the merge (it passes on both slices' code as merged,
-    whether the round-off check reads the pump's own rule or its rule with the tie decided)."""
+def test_a_closed_tie_in_a_run_taking_bridge_steps_is_decided_by_the_band_not_round_off() -> None:
+    """Slices A and C together (proposal solver-limits.md §4 T3 and §5 SB-1): in a run taking
+    bridge steps every status rule is checked against the round-off r of the EGLs at its element's
+    ends, 4ε times the larger of them, and the first decision of each element made within it is
+    recorded, so that a run again with bridge steps whose answer rests on one does not stand
+    (``status._note_unresolved``; ``_bridge_rerun``'s 'unresolved'). A closed pump at the closed
+    tie is decided by its rule with the tie decided (``status._closed_tie_rule``), which re-opens
+    it within the closed tie's band about its shutoff head, held in 'tied' for the rest of the run
+    and at the very test the closed tie's trigger reads; the check reads that rule. On t_7_1 the
+    pump's own rule sees 25.411 − 5.711 = 19.700000000000003 m across it, one ulp above its 19.7 m
+    shutoff head, within r (about 2.26e-14 m); with the tie decided it re-opens there, and at
+    every head moved by r, the band's edge lying 1e-9 m above. So nothing is recorded, and the run
+    itself is unchanged: with no singular step it converges with the pump held at its crossing, as
+    without bridge steps, bit for bit.
+
+    This replaces the merge's pinned test, which asserted the opposite contract with the same
+    assertions (the pump recorded as decided within round-off, ±2.26e-14 m, from its own rule), so
+    that a run again resting on a closed tie could never stand (the merge review of slices A and
+    C, finding 1: tie_connected.py's network at Cv 1e-6 ended not converged though its run again
+    converged). Every other assertion is kept; the record is asserted empty, and both rules'
+    premises are asserted at every moved head."""
     h1, h2 = T_7_1_LEVELS
     r = ENERGY_ROUNDOFF * max(abs(h1), abs(h2))
     own = functools.partial(solver_status._fixed_speed_rule, Status.CLOSED, 0.0, 19.7, None)
-    assert own(h2, h1) is Status.CLOSED  # the premise: decided within the heads' round-off
+    tied = functools.partial(solver_status._closed_tie_rule, own, 19.7)
+    moved = ((h2 - r, h1), (h2 + r, h1), (h2, h1 - r), (h2, h1 + r))
+    assert own(h2, h1) is Status.CLOSED  # the premise: its own rule is decided within round-off
     assert own(h2 - r, h1) is Status.OPEN
+    assert all(tied(a, b) is Status.OPEN for a, b in [(h2, h1), *moved])  # the tie's is not
     project = network(T_7_1, h2, 2.0, 100.0, h1=h1)
     plain = outer_loop(project)
     steps = BridgeSteps(take=True)
@@ -557,9 +570,65 @@ def test_a_closed_tie_in_a_run_taking_bridge_steps_is_a_rule_decided_within_roun
     assert set(bridged.held_pumps) == {"PU"}  # its rule closed it at its crossing: the tie held
     same_answer(plain, bridged)
     assert (steps.available, steps.taken) == (0, 0)  # no singular step: the same solves
-    [rule] = steps.unresolved
-    assert (rule.element_id, rule.kind) == ("PU", "pump")
-    assert rule.roundoff == pytest.approx(r, rel=1e-12)
+    assert steps.unresolved == []
+
+
+def test_the_closed_tie_notes_print_the_two_heads_apart() -> None:
+    """The merge review of slices A and C (a nit; CLAUDE.md D10): the closed tie's notes give the
+    head across the pump closed and its shutoff head side by side. At 10 significant digits, the
+    two-maxima line 1e-10 m above the tie read 'EGL_d − EGL_s = 30 m, s² H₀(0) = 30 m', and t_7_1
+    '19.7 m' twice, two heads that differ (the band's own inequality printed their difference).
+    Where the two print alike at 10 digits and are not the same double, both print at the fewest
+    more digits at which they differ (17 tell any two doubles apart), each in its shortest form
+    that reads back as the same double where that is shorter and the two still differ (the review
+    of the merge review's fixes, F3: '19.699999999999999 m', the 17-digit decimal of the double
+    19.7, read as below the 19.7 m the curve gives): '30.0000000001 m' and '30 m'; t_7_1's, one
+    ulp apart, '19.700000000000003 m' and '19.7 m'. Two heads that differ at 10 digits print as
+    before."""
+    h2 = TIE + 1.0e-10
+    project = network(TWO_MAXIMA, h2, 2.0, 2.0)
+    gain = outer_loop(project).closed_ties["PU"]
+    assert f"{gain:.10g}" == "30"  # the premise: alike at 10 digits ...
+    assert gain != 30.0  # ... and not the same double
+    state = solve_project(project)
+    [note] = [n for n in state.trace.elements["PU"].notes if n.startswith("Closed at the tie")]
+    assert "(EGL_d − EGL_s = 30.0000000001 m, s² H₀(0) = 30 m)" in note
+    assert "EGL_d − EGL_s = 30 m" not in note
+
+    lo, hi = T_7_1_LEVELS
+    state = solve_project(network(T_7_1, hi, 2.0, 100.0, h1=lo))
+    heads = "(EGL_d − EGL_s = 19.700000000000003 m, s² H₀(0) = 19.7 m)"
+    notes = state.trace.elements["PU"].notes
+    [note] = [n for n in notes if n.startswith("Closed at the tie")]
+    [running] = [n for n in notes if n.startswith("Running above its shutoff head")]
+    assert heads in note
+    assert heads in running
+    assert "EGL_d − EGL_s = 19.7 m" not in note + running
+
+    words = _apart_at_ten
+    assert words(30.000000000100002, 30.0) == ("30.0000000001", "30")
+    assert words(19.700000000000003, 19.7) == ("19.700000000000003", "19.7")
+    assert words(19.7, 19.700000000000003) == ("19.7", "19.700000000000003")
+    assert words(19.20000000000001, 19.2) == ("19.20000000000001", "19.2")
+    assert words(30.000000000000004, 30.0) == ("30.000000000000004", "30")  # '30' over '30.0'
+    assert "19.699999999999999" not in note + running
+    assert words(19.2, 19.2) == ("19.2", "19.2")  # the same double: as before
+    assert words(21.00800697123, 19.7) == ("21.00800697", "19.7")  # apart at 10 digits
+
+
+def apart(a: float, b: float) -> tuple[str, str]:
+    """Two heads as the closed tie's notes print them (the merge review's nit): at 10 significant
+    digits, or, where those print alike and the doubles differ, at the fewest more that print them
+    apart (17 always do), each in its shortest round-trip form (``repr``) where that is shorter
+    and the two still differ (F3 of the review of its fixes)."""
+    digits = next((d for d in range(10, 18) if f"{a:.{d}g}" != f"{b:.{d}g}"), 10)
+    shown = f"{a:.{digits}g}", f"{b:.{digits}g}"
+    if digits == 10:
+        return shown
+    short = tuple(
+        repr(x) if len(repr(x)) < len(text) else text for x, text in zip((a, b), shown, strict=True)
+    )
+    return (short[0], short[1]) if short[0] != short[1] else shown
 
 
 def test_a_genuine_offset_inside_the_closed_tie_band_counts_as_a_tie() -> None:
@@ -1228,10 +1297,11 @@ def test_the_trace_and_the_methods_say_where_a_closed_tie_was_reopened(
     assert note.startswith(
         "Closed at the tie: the head across it closed was within the closed tie's band about its "
         f"shutoff head, |EGL_d − EGL_s − s² H₀(0)| = {gain - shutoff:.10g} m ≤ max(8 ulp of "
-        f"s² H₀(0), 1e-09 m) = 1e-09 m (EGL_d − EGL_s = {gain:.10g} m, s² H₀(0) = "
-        f"{shutoff:.10g} m), {BAND_WORDS}Its open state was solved from the first crossing at the "
-        "scanned flows"
+        f"s² H₀(0), 1e-09 m) = 1e-09 m (EGL_d − EGL_s = {apart(gain, shutoff)[0]} m, s² H₀(0) = "
+        f"{apart(gain, shutoff)[1]} m), {BAND_WORDS}Its open state was solved from the first "
+        "crossing at the scanned flows"
     )
+    assert apart(gain, shutoff) == ("19.20000000000001", "19.2")  # 10 digits read 19.2 twice
     low, high = found.bracket
     assert f"between Q = {low:.10g} m³/s and Q = {high:.10g} m³/s" in note
     assert f"at Q = {found.flow:.10g} m³/s" in note

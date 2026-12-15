@@ -804,6 +804,17 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         "at zero flow, or closed at the tie."
     ) in first_crossing
     assert "Speed-controlled pumps are never searched." in first_crossing
+    # ... the closed tie's heads printed apart (the merge review of slices A and C, a nit)
+    assert (
+        "Where the head across a pump closed at the tie and its shutoff head print alike at 10 "
+        "significant digits and differ, both print at the fewest more that tell them apart"
+    ) in first_crossing
+    # ... each in its shortest form where that is shorter (F3 of the review of the fixes)
+    assert (
+        "each in its shortest form that reads back as the same number where that is shorter "
+        "('30.0000000001 m' beside '30 m', where both read '30 m'; '19.700000000000003 m' beside "
+        "'19.7 m', not '19.699999999999999 m')"
+    ) in first_crossing
     assert "first running point" not in first_crossing  # worded to the scan (§4)
     # Slice C, SB-1: a run again with bridge steps (proposal §5, with the design review's changes)
     assert bridges.startswith(
@@ -857,12 +868,51 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "converged closed with the other path carrying the whole 0.05 m³/s" in bridges
     assert "nor a converged answer whose pressures are not finite numbers" in bridges
     assert "otherwise the first run's message stands, word for word" in bridges
-    # counts, but for the deadline's (the slice's review, C2-4 and W4)
+    # ... the rule that decides a pump at the closed tie, and none of a search's solves at fixed
+    # flows (the merge review of slices A and C, findings 1 and 2)
     assert (
-        "Iteration counts include both runs, except where the request's time budget runs out "
-        "during the run again, where the first run's answer keeps its own counts."
+        "The rule so checked is the one that decides the element's status: for a pump re-opened "
+        "at the closed tie, its rule with the tie decided, which re-opens it within the tie's "
+        "band"
     ) in bridges
-    assert "Iteration counts include both runs." not in bridges
+    assert (
+        "a pump at the closed tie of levels typed 5.711 m and 25.411 m, whose difference is one "
+        "ulp above its 19.7 m shutoff head, beside a gate at Cv 1e-6 before a plug, which ended "
+        "not converged, now converges with the pump at 0.00885 m³/s, as with the gate open"
+    ) in bridges
+    # ... and a closed rising pump whose own rule at its tie is decided within round-off, where
+    # its run ends with it running from its search's crossing (the review of the merge review's
+    # fixes, F1 and F2; the exact tie the fixes still counted is now so decided)
+    assert (
+        "a closed pump on a curve rising at zero flow whose own rule is decided within the "
+        "round-off, the head across it within the tie's band either way, is not counted where "
+        "the run ends with it running from the crossing its search found, which decides such a "
+        "tie whichever way its own rule went"
+    ) in bridges
+    assert (
+        "and so do levels typed one ulp below, at or above the shutoff head and exact ties, "
+        "where the pump runs from its search's crossing; where it was retried and searched and "
+        "then closed again at its tie, which a pump searched before is not re-opened from, it "
+        "is still counted and the first run's message stands"
+    ) in bridges
+    assert "a pump that its own rule re-opened at an exact tie is still counted" not in bridges
+    assert (
+        "the rules of the search's solves at fixed flows, a hypothetical state's with the pump's "
+        "flow fixed, are not checked, only their counts kept"
+    ) in bridges
+    assert (
+        "whose search's solves put EGLs of -1.1e15 m at the check valve, now converges, the pump "
+        "at zero flow to within the stop test"
+    ) in bridges
+    # counts, but for the deadline's (the slice's review, C2-4 and W4): every run, with how many
+    # (the merge review's nit: a run replaced by the chain and the run again both counted)
+    assert (
+        "Iteration counts include every run of the loop, the first run's and the run again's "
+        "(each one to three: the run from a crossing, as on 1.6.6 and as on 1.6.5), as the methods "
+        "item says with how many, except where the request's time budget runs out during the run "
+        "again, where the first run's answer keeps its own counts."
+    ) in bridges
+    assert "Iteration counts include both runs" not in bridges
     # what still fails, the design's and the measurement's (§5: recorded)
     assert "two nearly closed valves in parallel into one dead part" in bridges
     assert "c = 1e240 and 1e274 s²/m⁵" in bridges

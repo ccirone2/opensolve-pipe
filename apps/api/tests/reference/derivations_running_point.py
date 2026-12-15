@@ -63,20 +63,74 @@ The cases (static rise h2 − 2 m; s²H₀(0) = 30 m on every shape below):
   two_maxima 30/31/29/31/20 (at 0/0.01/0.02/0.03/0.04), each at h2 31.5 m (shutoff − 0.5 m) and
   32.0 m (the shutoff head): one stable forward root within the highest point each (on flat_top
   and rise_level at the highest point itself, 31 m on the flat stretch of the PCHIP);
-- **left out:** droop_then_rise 30/31/28/33 at 31.5 and 32.0 m has two stable forward roots, one
-  on the falling stretch (0.013118 and 0.012016 m³/s, heads 30.31 and 30.68 m) and one far out
-  on the rising end tangent (about 0.189 m³/s, about 176 m, above the 33 m highest point), with an
-  unstable root between: which one a solve reaches depends on its path, so these points have no
-  single expected answer (``test_droop_then_rise_has_two_stable_forward_roots``);
+- **not item II's:** droop_then_rise 30/31/28/33 at 31.5 and 32.0 m has two stable forward roots,
+  one on the falling stretch (0.013118 and 0.012016 m³/s, heads 30.31 and 30.68 m) and one far
+  out on the rising end tangent (about 0.189 m³/s, about 176 m, above the 33 m highest point),
+  with an unstable root between (``test_droop_then_rise_has_two_stable_forward_roots``); its
+  expected answer is the first of them (*The first stable root*, below);
 - negatives: every shape at h2 32.3 m (rise 30.3 m, in the band (30, top]): held at no flow
   (i); and the rising curve on a short line (5 m and 5 m) at h2 31.5 m: one root, 0.076393 m³/s at
   37.64 m, above the 33 m highest point (ii).
+
+The first stable root
+---------------------
+
+CLAUDE.md D9 (*Which root*): a pump started from rest reaches the lowest stable root, since its
+head at zero flow is at or above the system's and the flow grows to the first crossing.
+docs/proposals/solver-limits.md §4 (slice A, METHOD_VERSION 1.6.7) has the solve report it where
+1.6.6 could reach a later root, zero flow or no answer, depending on the processor's math
+kernels. On a line with several stable forward roots the expected answer is therefore
+
+    Q₁ = the smallest Q > 0 at which g turns from + to −
+
+(``first_stable_root``), derived without the 6,000-flow grid's sampling:
+
+- **The bracket** (stated per case, ``FirstRootCase.bracket``): the curve's falling data piece
+  (0.01, 0.02) m³/s at s = 1 on every case here. SciPy's PCHIP does not rise on a piece whose
+  data fall (Fritsch–Carlson, above), and H_sys rises strictly with Q > 0 (Darcy–Weisbach losses
+  grow with the flow in every regime of ``derivations.friction_factor``; the self-check samples
+  it), so g falls strictly on the piece: with g(lo) > 0 > g(hi) it has exactly one root there,
+  which ``brentq`` finds (xtol 10⁻¹⁶, rtol 10⁻¹⁵); the residual's sign is then evaluated at
+  Q₁(1 ∓ 10⁻⁹), + below and − above.
+- **Nothing earlier** (``positive_below``): g > 0 on all of (0, lo]. Near zero, below half the
+  flow at Re = 2000 (``derivations.RE_LAMINAR``: 1.571·10⁻⁴ m³/s on 0.1 m of liquid A), each pipe
+  is laminar and loses exactly 128 ν L Q/(g π D⁴) (``derivations.friction_head_loss``), so
+  H_sys(Q) = rise + k_lam Q; the PCHIP's first piece is the cubic s² p(Q/s), p(x) = c₀x³ + c₁x² +
+  c₂x + c₃ from ``PchipInterpolator.c`` (SciPy's power basis in x − x₀, x₀ = 0), so for 0 < Q ≤
+  ε, H(Q) − H(0) ≥ s Q (c₂ − |c₁| ε/s − |c₀| (ε/s)²), and g(Q) ≥ g(0) + Q (that slope − k_lam) > 0
+  where g(0) = s²H₀(0) − rise ≥ 0 (zero at a tie) and the slope bound exceeds k_lam (here 149
+  to 448 m/(m³/s), c₂ being the PCHIP's slope at zero flow, against k_lam 0.17 m/(m³/s) on 2 m +
+  2 m and 1.25 on 10 m + 20 m). From ε to lo the interval is cut at the data flows and halved
+  until on every cell [u, w] min(H(u), H(w)) − H_sys(w) > 0: H is monotone on the cell (one data
+  piece), so its least value is at an end, and H_sys's largest is at w.
+
+So Q₁ is the first crossing at every flow, not only at sampled ones: the scan-grid limit of the
+solver's search (proposal §4, *Words, and their limit*) does not apply to these values. The
+cases (liquid A, 0.1 m pipes of roughness 4.5·10⁻⁵ m, R1 at 2 m, s = 1; ``FIRST_ROOT_CASES``):
+
+- two_maxima 30/31/29/31/20 m at 0/0.01/0.02/0.03/0.04 m³/s, 2 m + 2 m, R2 32 m (the tie):
+  stable 0.01456179, unstable 0.02640236, stable 0.03168217 m³/s;
+- hump 30/32/29/32/20 m at the same flows, 2 m + 2 m, R2 31.95 m (D9's own example, static rise
+  0.05 m below the shutoff head): stable 0.015888, unstable 0.024569, stable 0.033061 m³/s;
+- high_second_peak 30/31/29/36/20 m at the same flows, 10 m + 20 m, R2 32 m (the tie): stable
+  0.01235223, unstable 0.02531849, stable 0.03265823 m³/s;
+- late_peak_end 30/30.5/29/29.5/34 m at the same flows, 10 m + 20 m, R2 32 m (the tie): stable
+  0.01016493, unstable 0.05055, stable 0.1074 m³/s on the rising end tangent;
+- droop_then_rise 30/31/28/33 m at 0/0.01/0.02/0.03 m³/s, 10 m + 20 m, R2 31.5 m and 32 m: stable
+  0.013118 and 0.012016 m³/s, then an unstable root near the last point (0.03067 and 0.03146
+  m³/s) and a stable one on the rising end tangent (about 0.189 and 0.188 m³/s).
+
+Each case's roots are also compared with the figures the proposal and D9 quote (the designer's
+own brentq on these laws, docs/proposals/solver-limits.md §4 and CLAUDE.md D9), to their digits.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
 from tests.reference import derivations as dv
@@ -252,3 +306,196 @@ def port_heads(pl: dm.PumpLine, q: float) -> dict[str, float]:
         "PU:discharge": pl.h2 + pl.discharge.head_loss(q, dm.NU),
         "R2:port_1": pl.h2,
     }
+
+
+# --------------------------------------------------------------------------- the first stable root
+
+
+@dataclass(frozen=True)
+class FirstRootCase:
+    """A line R1 (2 m) → l1 → PU (s = 1) → l2 → R2 (h2) with two stable forward roots or more
+    (module docstring, *The first stable root*)."""
+
+    name: str
+    points: Points
+    h2: float
+    l1: float
+    l2: float
+    bracket: tuple[float, float]
+    """m³/s: the curve's falling data piece that holds the first stable root, brentq's bracket."""
+    quoted: tuple[str, ...]
+    """m³/s: the forward roots in flow order as the proposal or D9 quotes them ('' for a root
+    they do not quote), compared to their digits."""
+
+    @property
+    def line(self) -> dm.PumpLine:
+        return dm.PumpLine(self.points, self.h2, l1=self.l1, l2=self.l2)
+
+
+_F5 = (0.0, 0.01, 0.02, 0.03, 0.04)
+
+
+def _points(heads: Sequence[float]) -> Points:
+    return tuple(zip(_F5, heads, strict=True))
+
+
+FIRST_ROOT_CASES: tuple[FirstRootCase, ...] = (
+    FirstRootCase(
+        "two_maxima-2+2-32.0",
+        SHAPES["two_maxima"],
+        AT_SHUTOFF,
+        2.0,
+        2.0,
+        (0.01, 0.02),
+        ("0.01456179", "0.02640236", "0.03168217"),
+    ),
+    FirstRootCase(
+        "hump-2+2-31.95",
+        _points((30.0, 32.0, 29.0, 32.0, 20.0)),
+        31.95,
+        2.0,
+        2.0,
+        (0.01, 0.02),
+        ("0.015888", "", "0.033061"),
+    ),
+    FirstRootCase(
+        "high_second_peak-10+20-32.0",
+        _points((30.0, 31.0, 29.0, 36.0, 20.0)),
+        AT_SHUTOFF,
+        10.0,
+        20.0,
+        (0.01, 0.02),
+        ("0.01235223", "0.02531849", "0.03265823"),
+    ),
+    FirstRootCase(
+        "late_peak_end-10+20-32.0",
+        _points((30.0, 30.5, 29.0, 29.5, 34.0)),
+        AT_SHUTOFF,
+        10.0,
+        20.0,
+        (0.01, 0.02),
+        ("0.01016493", "", ""),
+    ),
+    FirstRootCase(
+        "droop_then_rise-10+20-31.5",
+        SHAPES["droop_then_rise"],
+        SHUTOFF_LESS_HALF,
+        10.0,
+        20.0,
+        (0.01, 0.02),
+        ("0.013118", "", "0.189"),
+    ),
+    FirstRootCase(
+        "droop_then_rise-10+20-32.0",
+        SHAPES["droop_then_rise"],
+        AT_SHUTOFF,
+        10.0,
+        20.0,
+        (0.01, 0.02),
+        ("0.012016", "", "0.188"),
+    ),
+)
+"""The lines pinned at their first stable root (module docstring; test inputs)."""
+
+SIGN_STEP = 1.0e-9
+"""Relative: the residual's sign is read at Q₁(1 − SIGN_STEP) and Q₁(1 + SIGN_STEP)."""
+
+
+def residual(pl: dm.PumpLine) -> Callable[[float], float]:
+    """g(Q) = s²H₀(Q/s) − H_sys(Q) on the suite's own laws."""
+    s = pl.speed
+    fit = el.head_fit(dm.curve(pl.points))
+    return lambda q: s * s * fit.value(q / s) - system_head(pl, q)
+
+
+def laminar_slope(pl: dm.PumpLine) -> float:
+    """k_lam = 128 ν (l1 + l2)/(g π D⁴), m/(m³/s): H_sys(Q) = rise + k_lam Q in laminar flow
+    (``derivations.friction_head_loss``'s docstring; ``positive_below`` checks it on the law)."""
+    return 128.0 * dm.NU * (pl.l1 + pl.l2) / (dv.G * math.pi * dm.D**4)
+
+
+def laminar_flow_limit() -> float:
+    """m³/s: the flow at Re = RE_LAMINAR in the 0.1 m pipes (Re = 4Q/(π D ν))."""
+    return dv.RE_LAMINAR * dm.NU * math.pi * dm.D / 4.0
+
+
+@dataclass(frozen=True)
+class Certificate:
+    """How ``positive_below`` showed g > 0 on (0, top]."""
+
+    epsilon: float
+    """m³/s: the end of the laminar stretch where the slope bound holds."""
+    slope_bound: float
+    """m/(m³/s): the lower bound on (H(Q) − H(0))/Q over (0, ε]."""
+    laminar_slope: float
+    cells: int
+    """The cells of [ε, top] whose interval bound came out positive."""
+
+
+def positive_below(pl: dm.PumpLine, top: float) -> Certificate:
+    """g > 0 at every flow of (0, top] (module docstring, *Nothing earlier*), else raises."""
+    s = pl.speed
+    xs = [s * x for x, _ in pl.points]
+    pchip = PchipInterpolator([x for x, _ in pl.points], [h for _, h in pl.points])
+    g = residual(pl)
+    if g(0.0) < 0.0:
+        raise ValueError("the static rise is above the shutoff head")
+    epsilon = 0.5 * min(laminar_flow_limit(), xs[1], top)
+    k_lam = laminar_slope(pl)
+    law = pl.suction.head_loss(epsilon, dm.NU) + pl.discharge.head_loss(epsilon, dm.NU)
+    if abs(law - k_lam * epsilon) > 1.0e-12 * law:
+        raise ValueError(f"the system head is not laminar at {epsilon}: {law} against {k_lam}")
+    c = pchip.c[:, 0]
+    x_eps = epsilon / s
+    slope_bound = s * float(c[2] - abs(c[1]) * x_eps - abs(c[0]) * x_eps * x_eps)
+    if not slope_bound > k_lam:
+        raise ValueError(f"near zero flow the pump may not lead: {slope_bound} <= {k_lam}")
+
+    def pump(q: float) -> float:
+        return s * s * float(pchip(q / s))
+
+    cells = 0
+    stops = sorted({epsilon, top, *(x for x in xs if epsilon < x < top)})
+    for a, b in pairwise(stops):
+        stack = [(a, b)]
+        while stack:
+            u, w = stack.pop()
+            if min(pump(u), pump(w)) - system_head(pl, w) > 0.0:
+                cells += 1
+                continue
+            if w - u < 1.0e-12 * top:
+                raise ValueError(f"g is not shown positive on [{u}, {w}]")
+            mid = 0.5 * (u + w)
+            stack.extend(((u, mid), (mid, w)))
+    return Certificate(epsilon, slope_bound, k_lam, cells)
+
+
+def first_stable_root(case: FirstRootCase) -> RunningPoint:
+    """Q₁, the smallest flow at which g turns from + to − (module docstring), by brentq on the
+    case's bracket, its sign read on both sides, and g shown positive below the bracket."""
+    pl = case.line
+    s = pl.speed
+    lo, hi = case.bracket
+    data = [(s * x, s * s * h) for x, h in pl.points]
+    pieces = list(pairwise(data))
+    if not any((a[0], b[0]) == (lo, hi) and b[1] < a[1] for a, b in pieces):
+        raise ValueError(f"{case.bracket} is not a falling piece of the curve")
+    g = residual(pl)
+    if not g(lo) > 0.0 > g(hi):
+        raise ValueError(f"no sign change on {case.bracket}: {g(lo)}, {g(hi)}")
+    q = float(brentq(g, lo, hi, xtol=1.0e-16, rtol=1.0e-15, maxiter=500))
+    if not g(q * (1.0 - SIGN_STEP)) > 0.0 > g(q * (1.0 + SIGN_STEP)):
+        raise ValueError(f"g does not turn from + to - at {q}")
+    positive_below(pl, lo)
+    fit = el.head_fit(dm.curve(pl.points))
+    sys_slope = (system_head(pl, q + SLOPE_STEP) - system_head(pl, q - SLOPE_STEP)) / (
+        2.0 * SLOPE_STEP
+    )
+    return RunningPoint(q, s * s * fit.value(q / s), s * fit.slope(q / s), sys_slope)
+
+
+def system_head_rises(pl: dm.PumpLine, top: float, n: int = 20001) -> bool:
+    """H_sys sampled at n flows on [0, top] never falls (the monotonicity ``positive_below`` and
+    the bracket's uniqueness rest on), and rises from each sample to the next."""
+    heads = [system_head(pl, float(q)) for q in np.linspace(0.0, top, n)]
+    return all(b > a for a, b in pairwise(heads))

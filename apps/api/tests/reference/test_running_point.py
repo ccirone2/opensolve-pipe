@@ -15,11 +15,11 @@ head across it at zero flow is at or below s²H₀(0)) is reported running at it
 The line R1 (2 m) → 10 m → PU → 20 m → R2 on six curve shapes that rise above their 30 m
 shutoff head: the drooping curve at R2 31.5, 31.0 and 32.0 m, flat_top, rise_level, rising and
 two_maxima at 31.5 m (static rise shutoff − 0.5 m) and 32.0 m (at the shutoff head). Each has
-one stable forward root within its highest point (self-checked); droop_then_rise is left out
-(two stable forward roots, ``derivations_running_point``). Asserted: converged, PU running at
-the root's flow and head, both lines' flows, the four port EGLs, and neither NOT_CONVERGED nor
-PUMP_FLOW_REVERSAL (the pump runs forward). Other flags are not pinned: the contract does not
-fix whether such a point carries one.
+one stable forward root within its highest point (self-checked); droop_then_rise has two stable
+forward roots, so it is pinned at the first below (*The first stable root*). Asserted: converged,
+PU running at the root's flow and head, both lines' flows, the four port EGLs, and neither
+NOT_CONVERGED nor PUMP_FLOW_REVERSAL (the pump runs forward). Other flags are not pinned: the
+contract does not fix whether such a point carries one.
 
 **What must not change.** (i) A static rise above the shutoff head and within the curve's
 highest point (CS-2's band, R2 32.3 m on every shape): held at no flow, operatingHead the static
@@ -29,14 +29,48 @@ point. (ii) A running point above the curve's highest point (the rising curve on
 converged, naming PU. (iii) Speed-controlled pumps keep EPANET 2.2's rule: ``test_messages_a2``
 (the band at maximum speed, status cycling at minimum speed) is unchanged.
 
+**The first stable root** (CLAUDE.md D9 *Which root*: a pump started from rest reaches the
+lowest stable root; docs/proposals/solver-limits.md §4, slice A, METHOD_VERSION 1.6.7). Lines with
+two stable forward roots or more (``rp.FIRST_ROOT_CASES``: two_maxima on 2 m + 2 m at R2 32 m,
+the hump on 2 m + 2 m at 31.95 m, 30/31/29/36/20 and late_peak_end on 10 m + 20 m at 32 m,
+droop_then_rise on 10 m + 20 m at 31.5 and 32 m) run at Q₁, the smallest flow where the PCHIP
+head minus the Colebrook system head turns from + to − (``rp.first_stable_root``: brentq on the
+curve's falling piece, the residual's sign read on both sides, and g shown positive at every flow
+below the piece). Each is posted once per OpenBLAS kernel set, in a process of its own (the
+default, and the AVX2 Haswell kernels where the processor has AVX2: on 1.6.5 and 1.6.6 the two
+gave different roots on the same line, ccirone2/opensolve-pipe#299, D9 *Zero flow at the shutoff
+head*), and asserted as the running cases above are; and Q₁ lies within the first pair of
+``POST /api/v1/system-curve`` points (201, from 0) at which the pump's head minus the curve's
+turns from + to −, the pair that also holds the closed-form Q₁, the curve's heads there the
+line's own H_sys within D6.
+
 Measured on 1.6.4 (``/dev/shm/c-before``, ``git archive d460e06``, these files on PYTHONPATH):
 11 of the 36 tests fail, every API case of the change (each 'statuses oscillate between states
 already solved (components: PU)', not converged); the 25 that pass there are the self-checks of
 the closed forms (19) and the negatives (6: five band cases and the end-tangent case). On the
 working tree of 2026-12-02 (the solver change in progress) all 36 pass.
+
+Measured on 3e1a94f (slice D of 1.6.7, whose solved values are 1.6.6's), the cores SciPy's
+OpenBLAS reported SkylakeX (default) and Haswell: 12 of the 30 first-root tests fail, the solve
+and the system-curve test of each line where 1.6.6 does not run at Q₁: two_maxima 'statuses
+oscillate between states already solved (components: PU)' (default) and 0.03168217 m³/s
+(Haswell); the hump 0.03306107 (both); 30/31/29/36/20 0.03265823 (Haswell); late_peak_end 0.0
+(Haswell). The 18 that pass are the 6 self-checks, droop_then_rise on both kernels (1.6.6 reaches
+its first root through D9's hold), and 30/31/29/36/20 and late_peak_end on the default kernels.
+On every line the system curve's first + to − pair already holds Q₁; what fails is the solve's
+flow.
 """
 
 import itertools
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -45,6 +79,7 @@ from fastapi.testclient import TestClient
 
 from opensolve_pipe.main import app
 from opensolve_pipe.models.project import Project
+from tests.reference import derivations as dv
 from tests.reference import derivations_messages_a2 as dm
 from tests.reference import derivations_running_point as rp
 from tests.reference import element_laws as el
@@ -153,9 +188,10 @@ def test_the_running_point_is_the_only_stable_forward_root(shape: str, h2: float
 
 @pytest.mark.parametrize("h2", [rp.SHUTOFF_LESS_HALF, rp.AT_SHUTOFF])
 def test_droop_then_rise_has_two_stable_forward_roots(h2: float) -> None:
-    """Why droop_then_rise is left out: besides its root on the falling stretch it has an
+    """Why droop_then_rise is not item II's: besides its root on the falling stretch it has an
     unstable root near its last point and a stable one far out on its rising end tangent
-    (about 0.19 m³/s and 176 m), so a solve may reach either; no single answer is expected."""
+    (about 0.19 m³/s and 176 m), so item II's one-root rule refuses it; its expected answer is
+    the first stable root (``test_a_pump_started_from_rest_runs_at_the_first_stable_root``)."""
     roots = rp.forward_roots(rp.line("droop_then_rise", h2))
     assert [r.stable for r in roots] == [True, False, True]
     assert roots[2].flow > 6.0 * 0.03
@@ -229,3 +265,209 @@ def test_a_running_point_above_the_highest_point_is_not_converged(api: Api) -> N
     assert not state["converged"]
     assert "PU" in state["convergence"]["message"]
     assert "NOT_CONVERGED" in codes(state)
+
+
+# --------------------------------------------------------------------------- the first stable root
+
+FIRST_ROOT = [pytest.param(case, id=case.name) for case in rp.FIRST_ROOT_CASES]
+KERNELS = ("default", "Haswell")
+"""OpenBLAS's kernels as SciPy's bundled library picks them (OPENBLAS_CORETYPE unset), and its
+AVX2 Haswell kernels forced (the sparse LU of the inner solve runs on them)."""
+CURVE_POINTS = 201
+"""The system curve's flows, 0 to 1.2 × the curve's last flow (SystemCurveRequest's largest)."""
+
+KERNEL_PROBE = r"""
+import ctypes, glob, json, os, sys
+import scipy
+from fastapi.testclient import TestClient
+from opensolve_pipe.main import app
+
+
+def core():
+    where = os.path.join(os.path.dirname(scipy.__file__), os.pardir, "scipy.libs")
+    for lib in glob.glob(os.path.join(where, "*openblas*")):
+        name = getattr(ctypes.CDLL(lib), "scipy_openblas_get_corename", None)
+        if name is not None:
+            name.restype = ctypes.c_char_p
+            return name().decode()
+    return None
+
+
+client = TestClient(app, client=("10.97.255.254", 50000))
+out = {}
+for name, project in json.load(sys.stdin).items():
+    solve = client.post(
+        "/api/v1/solve", json={"project": project, "options": {"includeSystemCurve": False}}
+    )
+    curve = client.post(
+        "/api/v1/system-curve",
+        json={"project": project, "pumpId": "PU", "numPoints": int(sys.argv[1])},
+    )
+    out[name] = {
+        "solve": [solve.status_code, solve.json()],
+        "curve": [curve.status_code, curve.json()],
+    }
+print(json.dumps({"core": core(), "cases": out}))
+"""
+"""Posts every first-root case to /solve and /system-curve in a process of its own, so that
+OPENBLAS_CORETYPE chooses its kernels, and reports the core SciPy's OpenBLAS ran (or None). Its
+own process has its own app and rate-limit table; it sends 2 requests a case, below the limit."""
+
+
+def avx2() -> bool:
+    """Whether this is Linux on an x86-64 processor with AVX2, where OpenBLAS's Haswell kernels
+    can be forced (OpenBLAS runs a forced core without checking that the processor has it)."""
+    if not sys.platform.startswith("linux") or platform.machine() != "x86_64":
+        return False
+    flags = re.search(r"^flags\s*:(.*)$", Path("/proc/cpuinfo").read_text(), re.MULTILINE)
+    return flags is not None and "avx2" in flags.group(1).split()
+
+
+def _probe(kernels: str) -> dict[str, Any]:
+    env = {key: value for key, value in os.environ.items() if key != "OPENBLAS_CORETYPE"}
+    if kernels != "default":
+        env["OPENBLAS_CORETYPE"] = kernels
+    projects = {
+        case.name: case.line.project().model_dump(mode="json", by_alias=True, exclude_none=True)
+        for case in rp.FIRST_ROOT_CASES
+    }
+    done = subprocess.run(
+        [sys.executable, "-c", KERNEL_PROBE, str(CURVE_POINTS)],
+        input=json.dumps(projects),
+        env=env,
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=600,
+    )
+    result: dict[str, Any] = json.loads(done.stdout.strip().splitlines()[-1])
+    return result
+
+
+@pytest.fixture(scope="module")
+def kernel_runs() -> Callable[[str], dict[str, Any]]:
+    """Each kernel set's probe, run once for the module (skipped where it cannot run)."""
+    done: dict[str, dict[str, Any]] = {}
+
+    def run(kernels: str) -> dict[str, Any]:
+        if kernels == "Haswell" and not avx2():
+            pytest.skip("no AVX2 here: OpenBLAS's Haswell kernels cannot be forced")
+        if kernels not in done:
+            done[kernels] = _probe(kernels)
+        if kernels == "Haswell" and done[kernels]["core"] != "Haswell":
+            pytest.skip(f"OpenBLAS's Haswell kernels did not run here ({done[kernels]['core']})")
+        return done[kernels]
+
+    return run
+
+
+def _solved(run: dict[str, Any], case: rp.FirstRootCase) -> dict[str, Any]:
+    status, body = run["cases"][case.name]["solve"]
+    assert status == 200, (status, str(body)[:2000])
+    state: dict[str, Any] = body["solvedState"]
+    return state
+
+
+@pytest.mark.parametrize("case", FIRST_ROOT)
+def test_the_first_stable_root_is_the_first_crossing_at_every_flow(
+    case: rp.FirstRootCase,
+) -> None:
+    """The closed form: g = H − H_sys has a root on the stated falling piece, + below and −
+    above it (brentq; the sign read at Q₁(1 ∓ 10⁻⁹)), and is positive at every flow below the
+    piece (``positive_below``: the laminar slope bound near zero, the interval bound beyond), so
+    Q₁ is the smallest flow where g turns from + to −. The 6,000-flow scan agrees: its first
+    root is Q₁, and at least one more stable root follows. Q₁'s head lies above the 30 m
+    shutoff head and within the curve's highest point (the pump runs where EPANET 2.2's rule
+    would close it, so D9's hold applies), in turbulent flow. The roots match the figures the
+    proposal and D9 quote, to their digits."""
+    pl = case.line
+    point = rp.first_stable_root(case)
+    g = rp.residual(pl)
+    lo, hi = case.bracket
+    assert g(lo) > 0.0 > g(hi)
+    assert lo < point.flow < hi
+    assert g(point.flow * (1.0 - rp.SIGN_STEP)) > 0.0 > g(point.flow * (1.0 + rp.SIGN_STEP))
+    assert point.stable
+    assert point.pump_slope <= 0.0 < point.system_slope  # the falling piece: g falls
+    assert rp.system_head_rises(pl, hi)
+    certificate = rp.positive_below(pl, lo)
+    assert certificate.slope_bound > 100.0 * certificate.laminar_slope
+    assert certificate.cells >= 1
+    roots = rp.forward_roots(pl)
+    assert roots[0].stable
+    assert roots[0].flow == pytest.approx(point.flow, rel=1.0e-12)
+    assert sum(r.stable for r in roots) >= 2
+    assert len(roots) == len(case.quoted)
+    for root, quote in zip(roots, case.quoted, strict=True):
+        if quote:
+            assert f"{root.flow:.{len(quote.split('.')[1])}f}" == quote, (root.flow, quote)
+    assert dm.shutoff(pl.points, 1.0) + el.STATE_MARGIN < point.head
+    assert point.head <= rp.highest_head(pl.points, 1.0)
+    assert point.head == pytest.approx(rp.system_head(pl, point.flow), abs=1.0e-9)
+    dv.require_regime(point.flow, dm.D, dm.NU, "turbulent")
+
+
+@pytest.mark.parametrize("kernels", KERNELS)
+@pytest.mark.parametrize("case", FIRST_ROOT)
+def test_a_pump_started_from_rest_runs_at_the_first_stable_root(
+    case: rp.FirstRootCase, kernels: str, kernel_runs: Callable[[str], dict[str, Any]]
+) -> None:
+    """Converged, PU running at Q₁ with head H(Q₁) = H_sys(Q₁) (D6), not at a later stable root
+    (each at least 0.0129 m³/s, 100 %, further), not at zero flow; both lines carry Q₁; the four
+    port EGLs are the closed form's; neither NOT_CONVERGED nor PUMP_FLOW_REVERSAL. With either
+    kernel set."""
+    pl = case.line
+    point = rp.first_stable_root(case)
+    state = _solved(kernel_runs(kernels), case)
+    assert state["converged"], state["convergence"]["message"]
+    pu = state["pumpResults"]["PU"]
+    assert pu["status"] == "running"
+    assert flow_ok(pu["operatingFlow"], point.flow), (pu["operatingFlow"], point.flow)
+    assert head_ok(pu["operatingHead"], point.head), (pu["operatingHead"], point.head)
+    for cid in ("L1", "L2"):
+        assert flow_ok(state["linkResults"][cid]["flow"], point.flow), cid
+    for key, want in rp.port_heads(pl, point.flow).items():
+        assert head_ok(state["nodeResults"][key]["egl"], want), (key, want)
+    assert "NOT_CONVERGED" not in codes(state)
+    assert "PUMP_FLOW_REVERSAL" not in codes(state)
+
+
+@pytest.mark.parametrize("kernels", KERNELS)
+@pytest.mark.parametrize("case", FIRST_ROOT)
+def test_the_running_point_lies_at_the_first_crossing_of_its_system_curve(
+    case: rp.FirstRootCase, kernels: str, kernel_runs: Callable[[str], dict[str, Any]]
+) -> None:
+    """POST /api/v1/system-curve for PU, 201 flows from 0 (SDD §5.1): every point up to the
+    crossing has a head, the first pair at which H(Q) − head turns from + to − (H the suite's
+    PCHIP law) holds the closed-form Q₁, its heads are the line's H_sys within D6, and the
+    solve's flow lies within the pair (D9: the first crossing of the pump curve with the system
+    curve the user sees)."""
+    pl = case.line
+    point = rp.first_stable_root(case)
+    run = kernel_runs(kernels)
+    status, response = run["cases"][case.name]["curve"]
+    assert status == 200, (status, str(response)[:2000])
+    points = response["points"]
+    assert len(points) == CURVE_POINTS
+    assert points[0]["flow"] == 0.0
+    law = dm.curve(pl.points)
+    crossing = None
+    for a, b in pairwise(points):
+        assert a["head"] is not None, a
+        assert b["head"] is not None, b
+        if (
+            el.pump_head(law, 1.0, a["flow"]) - a["head"] > 0.0
+            and el.pump_head(law, 1.0, b["flow"]) - b["head"] <= 0.0
+        ):
+            crossing = (a, b)
+            break
+    assert crossing is not None
+    a, b = crossing
+    assert a["flow"] < point.flow < b["flow"], (a["flow"], point.flow, b["flow"])
+    for p in (a, b):
+        assert head_ok(p["head"], rp.system_head(pl, p["flow"])), p
+    state = _solved(run, case)
+    assert state["converged"], state["convergence"]["message"]
+    flow = state["pumpResults"]["PU"]["operatingFlow"]
+    assert a["flow"] <= flow <= b["flow"], (a["flow"], flow, b["flow"])

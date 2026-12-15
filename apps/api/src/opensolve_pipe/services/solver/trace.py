@@ -171,13 +171,17 @@ from .relief import (
 )
 from .relief import LAW as RELIEF_LAW
 from .status import (
+    CLOSED_TIE_HEAD,
+    CLOSED_TIE_ULPS,
     HTOL,
     MAX_OUTER_ITERATIONS,
     QTOL,
+    FirstRunningPoint,
     HeldPump,
     OuterLoopResult,
     Status,
     active_state,
+    closed_tie_band,
     open_loss,
 )
 from .system_curve import DEFAULT_RANGE_FACTOR
@@ -1367,6 +1371,15 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
                     "which this rule does not look for; the pump's integral check holds it at "
                     "zero flow."
                 )
+        crossing = ctx.outer.searches.get(comp.id)
+        if crossing is not None:
+            _first_crossing_note(
+                t,
+                crossing,
+                ctx.outer.closed_ties.get(comp.id),
+                shutoff,
+                running=result.status == "running",
+            )
         if control is not None:
             _speed_control_state_note(t, data, result)
         if result.npsh_available is None:
@@ -1470,6 +1483,60 @@ def _held_running_note(
         f"{within} (at s Q₀,peak = {_num(peak.flow)} {M3S}), and the flow is forward, "
         f"{_forward(result.operating_flow)} (CLAUDE.md D9: a deliberate departure from EPANET "
         "2.2; status._no_fixed_point)."
+    )
+
+
+def _first_crossing_note(
+    t: _Trace,
+    crossing: FirstRunningPoint,
+    closed_gain: float | None,
+    shutoff: float,
+    *,
+    running: bool,
+) -> None:
+    """Where a fixed-speed pump's open state was started from the first crossing of its own head
+    balance (``status._first_running_point``; method 1.6.7): the bracket, the crossing and the
+    solves it took. Worded to the scan, whose claim is the first crossing at its flows, not the
+    first root (proposal solver-limits.md §4, *Words, and their limit*; CLAUDE.md D10). Where it
+    was re-opened at the closed tie (``closed_gain``: EGL_d − EGL_s as its rule saw it closed,
+    ``OuterLoopResult.closed_ties``), the inequality that made it a tie comes first, with the head
+    across it and its shutoff head s²H₀(0) (``shutoff``). Where the solve from the crossing ended
+    with the pump not running (``running`` False: a station at the tie, whose state the status
+    rules chose, proposal solver-limits.md §8 A-3), the last sentence says so, so that the crossing
+    does not read as its running point; its state's own note comes before this one."""
+    low, high = crossing.bracket
+    tie = ""
+    if closed_gain is not None:
+        band = f"max({CLOSED_TIE_ULPS} ulp of s² H₀(0), {CLOSED_TIE_HEAD:g} m)"  # closed_tie_band
+        within = _ineq(
+            "|EGL_d − EGL_s − s² H₀(0)|",
+            abs(closed_gain - shutoff),
+            "≤",
+            band,
+            closed_tie_band(shutoff),
+        )
+        heads = f"EGL_d − EGL_s = {_num(closed_gain)} m, s² H₀(0) = {_num(shutoff)} m"
+        tie = (
+            "Closed at the tie: the head across it closed was within round-off of its shutoff "
+            f"head, {within} ({heads}), so whether its rule re-opened it, EGL_d − EGL_s ≤ "
+            "s² H₀(0), was decided by the linear solve's last bits; it was re-opened (method "
+            "1.6.7). "
+        )
+    t.note(
+        f"{tie}Its open state was solved from the first crossing at the scanned flows: the curve's "
+        "points and four equal parts of each rising piece. Its own head balance, "
+        "m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s), with the network solved at each fixed flow Q as for "
+        f"its system curve, turns from + to − between Q = {_num(low)} {M3S} and Q = "
+        f"{_num(high)} {M3S}, and Brent's method put m = 0 at Q = {_num(crossing.flow)} {M3S}, in "
+        f"{crossing.solves} solves at fixed flows. A pump started from rest reaches its lowest "
+        "stable root (CLAUDE.md D9), which Newton's step from zero flow or from a reverse flow "
+        "does not choose; a stable crossing and the next, unstable, one inside one scanned part "
+        "are not seen by the scan (status._first_running_point)."
+        + (
+            ""
+            if running
+            else " From there the solve ended with the pump not running, in the state above."
+        )
     )
 
 

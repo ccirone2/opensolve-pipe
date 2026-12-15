@@ -70,7 +70,18 @@ from .relief import (
     SIMSCAPE,
     VISCOSITY_LIMIT,
 )
-from .status import HTOL, K_TOL, MAX_OUTER_ITERATIONS, OFFSET_TOL, QTOL, OuterLoopResult
+from .status import (
+    CLOSED_TIE_HEAD,
+    CLOSED_TIE_ULPS,
+    HTOL,
+    K_TOL,
+    MAX_OUTER_ITERATIONS,
+    OFFSET_TOL,
+    QTOL,
+    SEARCH_HALVINGS,
+    SEARCH_XTOL,
+    OuterLoopResult,
+)
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import IDEAL_CONTROL_VALVE
 from .version import METHOD_VERSION
@@ -643,6 +654,31 @@ def methods_summary(
             "flow above s² H₀(0), no other status changing), that closed state holds and "
             "EPANET's rule closes it.",
         ]
+    searched = outer is not None and bool(outer.searches)
+    if outer is not None and outer.searches:
+        held_items.append(
+            "A fixed-speed pump on a curve that rises at zero flow, retried alone with no pump "
+            "held in the same step (its rule closed it on reverse flow, and re-opened it), or "
+            "converged open at zero flow, the only such pump, or, with no such pump, converged "
+            "closed with the head across it within round-off of its shutoff head, "
+            f"|EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of s² H₀(0), "
+            f"{CLOSED_TIE_HEAD:g} m), the only such pump, and re-opened (whether its rule "
+            "re-opened it was decided by the linear solve's last bits), had its open state solved "
+            "from the first crossing at the scanned flows: the curve's points and four equal parts "
+            "of each rising piece (this solve: " + ", ".join(sorted(outer.searches)) + "). There "
+            "its own head balance m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s), the right side from the "
+            "network solved with the pump's flow fixed at Q as for its system curve, first turns "
+            f"from + to − (the first scanned flow already at m ≤ 0 halved toward zero flow, at "
+            f"most {SEARCH_HALVINGS} times), and Brent's method refines it to "
+            f"{SEARCH_XTOL:g} × s x_last. A pump started from rest reaches its lowest stable "
+            "root; Newton's step from zero flow or from a reverse flow, which a running pump's "
+            "slope floor in the Jacobian makes long, does not choose one, and at a static head "
+            "equal to the shutoff head the linear solve's last bits decided it. A stable crossing "
+            "and the next, unstable, one inside one scanned part are not seen, and a later "
+            "crossing is used. Where the solve from the crossing does not converge, the network "
+            "is solved again without the search and that answer stands; the Newton iterations of "
+            "every solve, those at fixed flows included, are counted.",
+        )
     reliefs = relief_section(built)
     equipment = equipment_section(built)
     orifices = orifice_section(built)
@@ -824,6 +860,7 @@ def methods_summary(
                     *([GALE] if assigned else []),
                     *speed_control_references,
                     *([PUMP_STATUS_DECISION] if held_items else []),
+                    *([BRENT] if searched and BRENT not in speed_control_references else []),
                 ],
             ),
             MethodsSection(

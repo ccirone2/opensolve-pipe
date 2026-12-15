@@ -587,14 +587,18 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     """GOALS §4.3, proposal solver-limits.md §2: the solver-limits branch takes one method version,
     1.6.7, after 1.6.6, its entry amended slice by slice. Slice D changes the words of solves that
     do not converge and of PUMP_FLOW_REVERSAL for a dead-headed pump (messages are solved state),
-    no value: its items open the entry (D2, D3, D4b, D6, D7), each saying what it said before,
-    and a closing item says that nothing else changes, as the corpus comparison is to confirm.
-    The 1.6.6 entry keeps its words."""
+    no value: its items open the entry (D2, D3, D4b, D6, D7), each saying what it said before.
+    Slice A (§4) changes solved values: a retried, or zero-flow, fixed-speed pump on a curve that
+    rises at zero flow, or one closed at the tie within round-off, starts at the first crossing of
+    its own head balance at the scanned flows; its item says what it did before, its examples, the
+    closed tie's band and CS-2's offset kept, the scan's limit and the fallback, and the
+    closing item says that nothing else changes, as the corpus comparison is to confirm. The 1.6.6
+    entry keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-12-15"
-    slow, farthest, statuses, prints, dead_head, unchanged = entry["changes"]
+    slow, farthest, statuses, prints, dead_head, first_crossing, unchanged = entry["changes"]
     # D2: a slow, steady decline far from the root
     assert slow.startswith("A solve that did not converge because an inner solve stopped at")
     assert "slowly and steadily but far from where it converges" in slow
@@ -627,9 +631,115 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         dead_head
     )
     assert "The flag's code, severity and details are unchanged." in dead_head
-    assert unchanged.startswith("Words only: no flow, head, pressure, status, iteration count,")
+    # Slice A: the first crossing of a retried, or zero-flow, pump's own head balance
+    assert first_crossing.startswith(
+        "A fixed-speed pump on a curve that rises at zero flow, whose status rule closed it on "
+        "reverse flow alone in a cycle, now has its open state solved again from the first "
+        "crossing of its own head balance found at the scanned flows (the curve's points and "
+        "four equal parts of each rising piece)"
+    )
+    assert "found with solves at fixed flows as for its system curve" in first_crossing
+    assert "the only pump retried in that step and none is held in it" in first_crossing
+    assert "the only such pump with which the solve would end open at zero flow" in first_crossing
+    # the closed tie (§4 T3): re-opened only within round-off of the shutoff head
+    assert (
+        "and, where there is none, the only such pump with which it would end closed with the head "
+        "across it within round-off of its shutoff head (within max(8 ulp of that head, 1e-9 m)), "
+        "where the last bits of the linear solve kept it closed, which is re-opened"
+    ) in first_crossing
+    assert "On 1.6.6 the retry started from zero flow" in first_crossing  # what it did before
+    assert "ran at 0.03168 m³/s with the one and did not converge with the other" in first_crossing
+    assert "now runs at 0.01456 m³/s with either" in first_crossing
+    assert "which ran at 0.03306 m³/s, now runs at 0.01589 m³/s, its first stable root" in (
+        first_crossing
+    )
+    assert (
+        "The curve 30, 32.43, 29.99, 30.71 and 13.88 m at 0 to 0.04 m³/s at speed 0.8 on 2 m and "
+        "2 m pipes at a static head of exactly 19.2 m, which ran at 0.02463 m³/s with the AVX2 "
+        "kernels and stayed closed at no flow with the default ones, now runs at 0.01454 m³/s with "
+        "either"
+    ) in first_crossing
+    assert "a pump closed 1e-6 m above its shutoff head stays closed at no flow, as on 1.6.6" in (
+        first_crossing
+    )
+    assert "inside one scanned part are not seen, and a later crossing is used (a known limit)" in (
+        first_crossing
+    )
+    assert "it is run again as on 1.6.6 and that answer stands" in first_crossing
+    assert "no solve that converged on 1.6.6 fails to converge" in first_crossing
+    # ... below the request's time budget only: the search and the second run take time (the
+    # design review's cost finding; proposal §4, the chain)
+    assert (
+        "fails to converge, though the search and that second run take time, and a solve near "
+        "the request's time budget can now run out of it;"
+    ) in first_crossing
+    assert "iteration counts include every run and every solve at a fixed flow" in first_crossing
+    assert "Speed-controlled pumps are never searched." in first_crossing
+    assert "first running point" not in first_crossing  # worded to the scan (§4)
+    # Nothing else changes: solved values change only for the pumps of slice A's item.
+    assert unchanged.startswith(
+        "Apart from the pumps of the item above, words only: where no search finds a crossing "
+        "from which the solve converges, no flow, head, pressure, status, flag code or flag "
+        "detail of a solve changes,"
+    )
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
-    # /system-curve point); its values, reason code and component list do not change.
+    # /system-curve point); its values, reason code and component list do not change, apart from
+    # the search its solves take as a solve does.
     assert "nor any value, reason code or component list of a point" in unchanged
+    assert "(whose solves at each flow search such a pump as a solve does)" in unchanged
     assert "whose messages change only as the items above say" in unchanged
+    assert "and their iteration counts only by a search's solves" in unchanged
     assert unchanged.endswith("(to be confirmed by the corpus comparison).")
+
+
+def test_the_pumps_section_says_where_a_search_started_a_pump() -> None:
+    """Proposal solver-limits.md §4 (method 1.6.7; CLAUDE.md D10): a solve in which a pump's open
+    state started from the first crossing of its own head balance has a Pumps item naming it,
+    worded to the scan (never an unqualified 'first running point'), with the closed tie's band,
+    the halvings, Brent's tolerance, the scan's known limit and the fallback, citing D9 and Brent;
+    a solve with no such pump has neither. D9's hump line (2 m + 2 m, R2 31.95 m) is searched at
+    its retry; the drooping line at a 28 m rise runs within its shutoff head and is not."""
+    from opensolve_pipe.services.solver.status import (
+        CLOSED_TIE_HEAD,
+        CLOSED_TIE_ULPS,
+        SEARCH_HALVINGS,
+        SEARCH_XTOL,
+    )
+    from tests.reference.derivations_messages_a2 import DROOPING, PumpLine
+
+    hump = ((0.0, 30.0), (0.01, 32.0), (0.02, 29.0), (0.03, 32.0), (0.04, 20.0))
+    state = solve_project(PumpLine(hump, 31.95, l1=2.0, l2=2.0).project())
+    assert state.converged
+    [section] = [s for s in state.trace.methods.sections if s.title == "Pumps"]
+    [item] = [i for i in section.items if "first crossing" in i]
+    assert item.startswith(
+        "A fixed-speed pump on a curve that rises at zero flow, retried alone with no pump held "
+        "in the same step"
+    )
+    assert "converged open at zero flow, the only such pump" in item
+    assert (
+        "or, with no such pump, converged closed with the head across it within round-off of its "
+        f"shutoff head, |EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of s² H₀(0), "
+        f"{CLOSED_TIE_HEAD:g} m), the only such pump, and re-opened (whether its rule re-opened it "
+        "was decided by the linear solve's last bits)"
+    ) in item
+    assert (
+        "had its open state solved from the first crossing at the scanned flows: the curve's "
+        "points and four equal parts of each rising piece (this solve: PU)"
+    ) in item
+    assert "as for its system curve" in item
+    assert f"at most {SEARCH_HALVINGS} times" in item
+    assert f"Brent's method refines it to {SEARCH_XTOL:g} × s x_last" in item
+    assert "A pump started from rest reaches its lowest stable root" in item
+    assert "inside one scanned part are not seen, and a later crossing is used" in item
+    assert "solved again without the search and that answer stands" in item
+    assert "those at fixed flows included, are counted" in item
+    assert "first running point" not in item
+    assert sum("decision D9" in r for r in section.references) == 1
+    assert sum(r.startswith("Brent, R. P.") for r in section.references) == 1
+
+    plain = solve_project(PumpLine(DROOPING, 30.0).project())
+    assert plain.converged
+    [section] = [s for s in plain.trace.methods.sections if s.title == "Pumps"]
+    assert not any("first crossing" in i for i in section.items)
+    assert not any(r.startswith("Brent, R. P.") for r in section.references)

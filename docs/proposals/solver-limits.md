@@ -131,11 +131,11 @@ The review's prototype adds T2: 8 of 8 ladder lines reach the first root bit-ide
 - **Dead-headed series pumps** (the guard). T2 still searches a pump that is open at zero flow and dead-headed behind a closed pump. Such a pump has a head from the fixed heads, but only through the pump itself (72 searches over both kernels: 46 PA, 26 PB). Each ends at its first solve with no head, about 6 Newton iterations, and changes no answer. Those answers carry the miss note and item: 44 series answers per kernel, counting the 32 T1 misses. A further guard would remove them: each side reaching a fixed head without passing through the pump. It is not the solver's own notion yet, so it is neither built nor measured.
 - **The /system-curve response** (the review, ADVERSARIAL-2; a decision is needed). It has no notes or methods field, so it cannot name the points its search allowance left without a search (D10). /solve's own curves (the pump's "System curve:" trace note) and the pump group responses (a methods item) do name them. A field would be an API addition, with its own decision and `gen:types`.
 - **A replaced run's forward step** (the guard). Where the search run that was replaced also took 1.6.6's forward step, the replaced-run methods item names only the crossings; the trace note names the forward step too.
-- **Reference cases still wanted** (the review, TRACEABILITY-4). They need a writer who has not read `services/`, with each value pinned by brentq on the scaled PCHIP against Colebrook and bit-identical across kernels:
-  - T2: the two-maxima tie line beside a Crane-tee ladder, PU at 0.0145617898566 m³/s;
-  - the held closed tie of typed levels, t_7_1: R1 5.711 m, R2 25.411 m, the curve 19.7/21.01/15.14/19.86/0.59 m at 0 to 0.04 m³/s, 2 m + 100 m of 0.1 m pipe, first stable root 0.00884987 m³/s.
+- **Reference cases** (the review, TRACEABILITY-4): built after the review by a writer who had not read `services/` (`rp.SLICE_A_CASES`, §10), each value pinned by brentq on PCHIP against Colebrook:
+  - T2: the two-maxima tie line beside a 40-rung Crane-tee ladder, and the same line alone, PU at 0.014561789856640594 m³/s;
+  - the held closed tie of typed levels, t_7_1: R1 5.711 m, R2 25.411 m (in doubles one ulp, 2⁻⁴⁸ m, above the 19.7 m shutoff head), the curve 19.7/21.01/15.14/19.86/0.59 m at 0 to 0.04 m³/s, 2 m + 100 m of 0.1 m pipe, first stable root 0.008849868734509946 m³/s; with R2 1e-6 m higher it stays at no flow.
 
-  T3's own cases are built (`rp.TIE_CASES`, §10).
+  T3's own cases are built too (`rp.TIE_CASES`, §10). Left: no reference case on the 2-tee ladder D9 names (the 40-rung one fails before slice A as well), and none pins which trigger produced an answer.
 
 **Tests first** (each fails on main):
 - three ties on both kernels in subprocesses: two_maxima 2 m + 2 m at R2 32 m → 0.01456179; 30/31/29/36/20 10 m + 20 m → 0.01235223; late_peak_end 10 m + 20 m → 0.01016493;
@@ -422,6 +422,9 @@ Solved values change only where a search finds a crossing from which the solve c
     - Closed-form self-checks (14 tests): the tie to the bit, the first stable root with every later root outside D6 of it, and the companion line's closed state. They test the derivation, so they pass before and after.
     - Each is solved and its system curve computed with both kernels; on `3e1a94f`, 14 of 14 of each failed.
     - A companion line 1e-6 m above each stays closed at no flow, with CS-2's words: 14 guards, passing before and after.
+  - T2 and the held closed tie (`rp.SLICE_A_CASES`, 20 tests, written after the review by a writer who had not read `services/`, then verified by a second agent's own brentq and a dense sign scan of 410,001 flows): the two-maxima tie line beside a 40-rung Crane-tee ladder and alone, and t_7_1, with its companion 1e-6 m above at no flow.
+    - Closed-form self-checks: the ladder is a part of its own and not claimed; the static rise against the band (t_7_1's 25.411 − 5.711 is 19.700000000000003 in doubles, one ulp above the shutoff head); each first turn of the head difference from + to −; the companion's closed state.
+    - Solve and system curve on both kernels: on `3e1a94f`, 12 of the 20 failed (beside the ladder PU at −4.0e-12 or 0.0 m³/s; alone, statuses oscillating or the later root 0.0317 m³/s; t_7_1 at no flow), and all pass on 1.6.7, with the same bits on both kernels (recorded, not asserted: D13).
 - **Unit:** `tests/unit/test_first_running_point.py`, 46 collected.
   - The ties with both kernels in subprocesses: §4's three lines; the closed ties rl_110, rl_256 and rl_415; t_7_1; and the tie line beside a 2-tee Crane ladder (T2).
   - The hump line; the solve at the first crossing of its own /system-curve; the scan-miss line, recording that the crossing found is not its first root.

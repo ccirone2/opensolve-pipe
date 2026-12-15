@@ -180,20 +180,85 @@ held at no flow (``PUMP_FLOW_REVERSAL`` with CS-2's words and ``peakHead``, ``pe
 Near zero flow g climbs from −10⁻⁶ m and is positive beyond 10⁻⁶/(slope bound − k_lam), 1.6 to
 2.6·10⁻⁹ m³/s (``positive_below``'s bound shifted by 10⁻⁶ m), so any balance there lies inside
 Qtol (10⁻⁸ m³/s) of zero flow, with g rising through it.
+
+Slice A's T2 and the typed tie
+------------------------------
+
+docs/proposals/solver-limits.md §4 *Left* (the slice-A review's TRACEABILITY-4) names two
+outcomes of slice A that change a solved value and had no independent reference case;
+``SLICE_A_CASES`` pins them. Here R1 may lie at a level h1 of its own (``LevelLine``;
+``r1_head``), and the static rise is h2 − h1 as double precision subtracts it. On every other
+line ``r1_head`` is H_R1 = 2 m, and h2 − 2.0 is the expression ``dm.static_rise`` evaluates, so
+every earlier value is unchanged to the bit. As on every ``dm.PumpLine`` the pipes carry no
+fittings, so neither reservoir adds an entrance or exit loss: each reservoir's port EGL is its
+head (``derivations_messages_a2``, *Zero flow*), and H_sys is the static rise plus the two pipes'
+Darcy–Weisbach losses, f by Colebrook.
+
+- **T2, a pump converged open at zero flow** (proposal §4 *Where it runs*: "a tie line inside a
+  2-tee Crane ladder converges straight to 0.0 on one kernel"; §10 *Cost*: the two_maxima tie
+  line beside a 40-rung Crane ladder, 0.0 and −4.0·10⁻¹² m³/s on 1.6.6 by kernel set). The
+  two_maxima curve on R1 (2 m) → 2 m → PU (s = 1) → 2 m → R2 at R1 + 30 m = 32 m, the static
+  rise s²H₀(0) to the bit, and in the same project the review's ladder of 40 Crane-tee rungs
+  between four reservoirs of its own (``ladder``). No connection joins the ladder to the line
+  (``sections``: two connected parts, each with its own reservoirs), and a part exchanges no flow
+  with another, so the line's steady state is the line's alone: Q₁ is the line's own, the law and
+  bracket of ``FIRST_ROOT_CASES``' two_maxima (equal to the bit), and only the line's pump, pipes
+  and ports are claimed, nothing of the ladder. The line alone (no rungs: its project is that
+  case's) is pinned beside it.
+- **The held closed tie of typed levels** (proposal §10, *The closed tie's decision holds for
+  the rest of the run*; CLAUDE.md D9's band): t_7_1, R1 5.711 m → 2 m → PU (s = 1) → 100 m → R2
+  25.411 m, the curve 19.7/21.01/15.14/19.86/0.59 m at 0/0.01/0.02/0.03/0.04 m³/s. The doubles
+  nearest 25.411 and 5.711 differ by exactly 19.7_d + 2⁻⁴⁹, 19.7_d being the double nearest 19.7
+  (0x1.3b33333333333p+4, its last mantissa bit 1): halfway between 19.7_d and the next double,
+  so IEEE 754's round to nearest, ties to even, gives 19.7_d + 2⁻⁴⁸ = 19.700000000000003, one ulp
+  (2⁻⁴⁸ m, 3.55·10⁻¹⁵ m) above the shutoff head s²H₀(0) = 19.7_d. That lies inside D9's closed
+  tie band, max(8 ulp of s²H₀(0), 10⁻⁹ m) = 10⁻⁹ m (``closed_tie_band``), so T3 re-opens the
+  pump and, for the rest of the solve, its rule re-opens it within the band (D9). Open at Q₁ its
+  head lies above s²H₀(0) + STATE_MARGIN, where EPANET 2.2's rule closes it, and within the
+  curve's highest point (21.01 m), so D9's hold keeps it running at its first stable root. Its
+  companion with R2 10⁻⁶ m higher (``T_7_1_ABOVE``) lies 1.000000001·10⁻⁶ m above the shutoff
+  head, outside the band: CS-2's no flow, as at *Above the tie*.
+
+**The first turn** (``first_turn``). As *The first stable root*, except that the bracket need
+not be a falling data piece (t_7_1's Q₁ lies on the rising piece (0, 0.01) m³/s, where the
+pump's slope, 5.2 m/(m³/s), is below the system's, 276) and g(0) may lie below zero by the
+levels' round-off:
+
+    Q₁ = the smallest Q > δ at which g turns from + to −,
+
+by brentq on the case's bracket (g(lo) > 0 > g(hi)), the residual's sign read at Q₁(1 ∓ 10⁻⁹),
+and g shown positive at every flow of (δ, Q₁(1 − 10⁻⁹)] (``positive_after_balance``): on (0, ε]
+g(Q) ≥ g(0) + Q (slope bound − k_lam) (``positive_below``'s laminar bound), positive beyond
+δ = max(0, −g(0))/(slope bound − k_lam); from ε up to Q₁(1 − 10⁻⁹), ``positive_below``'s interval
+cells. So the first turn of g from + to − lies within 10⁻⁹ of Q₁, relative, wherever the bracket
+starts: the bracket only finds it. At the T2 line's exact tie δ = 0. On t_7_1 g(0) = −2⁻⁴⁸ m and
+δ = 9.2·10⁻¹⁸ m³/s: any balance below δ lies within Qtol of zero flow, where g climbs from −2⁻⁴⁸ m
+to positive values, a balance the pump leaves (as at *Above the tie*).
+
+The forward roots (this derivation's brentq, written when the cases were added and compared to
+their digits): two_maxima, 0.01456179 (stable, head 30.131 m), 0.02640236 (unstable) and
+0.03168217 m³/s (stable); t_7_1, one, 0.00884987 m³/s (head 21.008 m). The solve's flows that
+the proposal and D9 quote, 0.0145617898566 m³/s (proposal §4 *Left*) and 0.00884987 m³/s (§10,
+D9), are compared with Q₁ to their digits only after the derivation, and agree.
 """
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
+from opensolve_pipe.models.components import Component
+from opensolve_pipe.models.piping import PipeConnection
+from opensolve_pipe.models.project import Project
 from tests.reference import derivations as dv
 from tests.reference import derivations_messages_a2 as dm
 from tests.reference import element_laws as el
+from tests.reference.case_format import crane_tee, reservoir
+from tests.reference.line import Line
 
 Points = tuple[tuple[float, float], ...]
 
@@ -242,9 +307,17 @@ def line(shape: str, h2: float, l1: float = 10.0, l2: float = 20.0) -> dm.PumpLi
     return dm.PumpLine(SHAPES[shape], h2, l1=l1, l2=l2)
 
 
+def r1_head(pl: dm.PumpLine) -> float:
+    """m: R1's head, H_R1 = 2 m (``dm.H_R1``) on every line but a ``LevelLine``, whose R1 is at
+    its own level h1 (module docstring, *Slice A's T2 and the typed tie*)."""
+    return pl.h1 if isinstance(pl, LevelLine) else dm.H_R1
+
+
 def system_head(pl: dm.PumpLine, q: float) -> float:
-    """H_sys(Q) = (h2 − H_R1) + h_L1(Q) + h_L2(Q)."""
-    return dm.static_rise(pl.h2) + pl.suction.head_loss(q, dm.NU) + pl.discharge.head_loss(q, dm.NU)
+    """H_sys(Q) = (h2 − H_R1) + h_L1(Q) + h_L2(Q). On a ``dm.PumpLine`` h2 − H_R1 is the
+    expression ``dm.static_rise`` evaluates, h2 − 2.0, so its value is the same to the bit."""
+    rise = pl.h2 - r1_head(pl)
+    return rise + pl.suction.head_loss(q, dm.NU) + pl.discharge.head_loss(q, dm.NU)
 
 
 def highest_head(points: Sequence[tuple[float, float]], speed: float) -> float:
@@ -357,10 +430,11 @@ def band_problem(pl: dm.PumpLine) -> str | None:
 
 def port_heads(pl: dm.PumpLine, q: float) -> dict[str, float]:
     """EGL at each port with Q through the line: R1, PU:suction = H_R1 − h_L1(Q), PU:discharge
-    = h2 + h_L2(Q), R2."""
+    = h2 + h_L2(Q), R2 (H_R1 ``r1_head``)."""
+    h1 = r1_head(pl)
     return {
-        "R1:port_1": dm.H_R1,
-        "PU:suction": dm.H_R1 - pl.suction.head_loss(q, dm.NU),
+        "R1:port_1": h1,
+        "PU:suction": h1 - pl.suction.head_loss(q, dm.NU),
         "PU:discharge": pl.h2 + pl.discharge.head_loss(q, dm.NU),
         "R2:port_1": pl.h2,
     }
@@ -654,3 +728,229 @@ def near_zero_balance_bound(case: TieCase) -> float:
     ABOVE/(slope bound − k_lam) to ε: any balance near zero flow lies below that flow."""
     certificate = positive_below(case.line, case.bracket[0])
     return ABOVE / (certificate.slope_bound - certificate.laminar_slope)
+
+
+# --------------------------------------------------------------------------- slice A: T2 and t_7_1
+
+
+@dataclass(frozen=True)
+class LevelLine(dm.PumpLine):
+    """``dm.PumpLine`` with R1 at level h1 (elevation 0) in place of 2 m and, with ``rungs`` > 0,
+    the review's Crane-tee ladder of that many rungs beside it in the same project (``ladder``;
+    module docstring, *Slice A's T2 and the typed tie*). With h1 2 m and no rungs its project is
+    ``dm.PumpLine``'s."""
+
+    h1: float = dm.H_R1
+    rungs: int = 0
+
+    def project(self) -> Project:
+        line = super().project()
+        components: list[Component] = [
+            reservoir("R1", 0.0, self.h1) if c.id == "R1" else c for c in line.components
+        ]
+        connections = list(line.connections)
+        if self.rungs:
+            rung_components, rung_connections = ladder(self.rungs)
+            components += rung_components
+            connections += rung_connections
+        return line.model_copy(update={"components": components, "connections": connections})
+
+
+LADDER_RESERVOIRS: tuple[tuple[str, float], ...] = (
+    ("R3", 10.0),
+    ("R4", 0.0),
+    ("R5", 8.0),
+    ("R6", 1.0),
+)
+"""(id, level m): the ladder's own reservoirs, at elevation 0 (test inputs)."""
+LADDER_RUNGS = 40
+"""The rungs of the ladder beside the T2 line (proposal §10, *Cost*: "the two_maxima tie line
+beside a 40-rung Crane ladder")."""
+
+
+def ladder(rungs: int) -> tuple[list[Component], list[PipeConnection]]:
+    """The slice-A review's ladder (a test input): two rails of ``rungs`` Crane tees each
+    (lossModel 'crane'), A: R3 → TA0 (10 m) → A0 → TA1 → A1 → … → TAE (10 m) → R4, and B: R5 → TB0
+    (10 m) → B0 → … → TBE (10 m) → R6, the rail pipe between tees i and i + 1 3 + (i mod 5) m on
+    A and 4 + (i mod 3) m on B, and rung i, G_i (5 + (i mod 7) m), from A_i's branch to B_i's. Every
+    pipe is ``line.Line``'s: 0.1 m bore, roughness 4.5·10⁻⁵ m, no fittings. The ports' nominal
+    size is the bore (the Port model: "the solver uses the inner diameter of the connected
+    pipe")."""
+    components: list[Component] = [
+        reservoir(cid, 0.0, level, nominal_size=dm.D) for cid, level in LADDER_RESERVOIRS
+    ]
+    connections: list[PipeConnection] = []
+    for i in range(rungs):
+        components += [crane_tee(f"A{i}", 0.0, dm.D), crane_tee(f"B{i}", 0.0, dm.D)]
+        rung = Line(dm.D, 5.0 + i % 7)
+        connections.append(rung.connect(f"G{i}", f"A{i}:branch", f"B{i}:branch"))
+    end = Line(dm.D, 10.0)
+    connections.append(end.connect("TA0", "R3:port_1", "A0:run_inlet"))
+    connections.append(end.connect("TB0", "R5:port_1", "B0:run_inlet"))
+    for i in range(rungs - 1):
+        rail_a, rail_b = Line(dm.D, 3.0 + i % 5), Line(dm.D, 4.0 + i % 3)
+        connections.append(rail_a.connect(f"TA{i + 1}", f"A{i}:run_outlet", f"A{i + 1}:run_inlet"))
+        connections.append(rail_b.connect(f"TB{i + 1}", f"B{i}:run_outlet", f"B{i + 1}:run_inlet"))
+    connections.append(end.connect("TAE", f"A{rungs - 1}:run_outlet", "R4:port_1"))
+    connections.append(end.connect("TBE", f"B{rungs - 1}:run_outlet", "R6:port_1"))
+    return components, connections
+
+
+def sections(project: Project) -> list[frozenset[str]]:
+    """The project's components grouped by the connections between them (each component joins
+    its own ports): the network's connected parts, in order of their first component. A part
+    exchanges no flow with another, so with a fixed head of its own its steady state is its own."""
+    parent = {c.id: c.id for c in project.components}
+
+    def root(cid: str) -> str:
+        while parent[cid] != cid:
+            parent[cid] = parent[parent[cid]]
+            cid = parent[cid]
+        return cid
+
+    for link in project.connections:
+        parent[root(link.from_component_id)] = root(link.to_component_id)
+    parts: dict[str, set[str]] = {}
+    for c in project.components:
+        parts.setdefault(root(c.id), set()).add(c.id)
+    return [frozenset(part) for part in parts.values()]
+
+
+T_7_1: Points = ((0.0, 19.7), (0.01, 21.01), (0.02, 15.14), (0.03, 19.86), (0.04, 0.59))
+"""(m³/s, m) at rated speed: the curve of the review's line t_7_1 (a test input)."""
+T_7_1_R1 = 5.711
+"""m: R1's level on t_7_1, as typed (a test input)."""
+T_7_1_R2 = 25.411
+"""m: R2's level on t_7_1, as typed (a test input)."""
+
+CLOSED_TIE_ULPS = 8
+CLOSED_TIE_HEAD = 1.0e-9
+"""m: CLAUDE.md D9 (*The first crossing at the scanned flows*): T3's closed tie band about the
+shutoff head is max(8 ulp of s²H₀(0), 10⁻⁹ m)."""
+
+
+def closed_tie_band(shutoff: float) -> float:
+    """m: D9's band, max(CLOSED_TIE_ULPS ulp of s²H₀(0), CLOSED_TIE_HEAD)."""
+    return max(CLOSED_TIE_ULPS * math.ulp(shutoff), CLOSED_TIE_HEAD)
+
+
+@dataclass(frozen=True)
+class SliceACase:
+    """A line whose answer slice A changed and that had no reference case (proposal §4 *Left*,
+    TRACEABILITY-4; module docstring, *Slice A's T2 and the typed tie*)."""
+
+    name: str
+    line: LevelLine
+    bracket: tuple[float, float]
+    """m³/s: brentq's bracket, g(lo) > 0 > g(hi) (a test input; ``first_turn`` shows the root it
+    holds is the first turn of g from + to −, wherever the bracket starts)."""
+    quoted: tuple[str, ...]
+    """m³/s: this derivation's forward roots in flow order, to 8 decimals."""
+    published: str
+    """m³/s: the solve's flow as the proposal (§4 *Left*, §10) or D9 quotes it, compared with
+    the derivation's Q₁ to its digits."""
+
+
+TWO_MAXIMA_TIE = LevelLine(SHAPES["two_maxima"], dm.H_R1 + TIE_SHUTOFF, l1=2.0, l2=2.0)
+"""The two_maxima line at the tie, R2 = R1 + 30 m (32 m), 2 m + 2 m of pipe."""
+T_7_1_LINE = LevelLine(T_7_1, T_7_1_R2, l1=2.0, l2=100.0, h1=T_7_1_R1)
+"""t_7_1: R1 5.711 m → 2 m → PU (s = 1) → 100 m → R2 25.411 m."""
+
+SLICE_A_CASES: tuple[SliceACase, ...] = (
+    SliceACase(
+        "two_maxima-2+2-32.0-ladder40",
+        replace(TWO_MAXIMA_TIE, rungs=LADDER_RUNGS),
+        (0.01, 0.02),
+        ("0.01456179", "0.02640236", "0.03168217"),
+        "0.0145617898566",
+    ),
+    SliceACase(
+        "two_maxima-2+2-32.0-alone",
+        TWO_MAXIMA_TIE,
+        (0.01, 0.02),
+        ("0.01456179", "0.02640236", "0.03168217"),
+        "0.0145617898566",
+    ),
+    SliceACase("t_7_1-2+100", T_7_1_LINE, (0.001, 0.01), ("0.00884987",), "0.00884987"),
+)
+"""Slice A's T2 line beside a ladder and alone, and the typed tie t_7_1 (module docstring; test
+inputs)."""
+
+T_7_1_ABOVE = replace(T_7_1_LINE, h2=T_7_1_R2 + ABOVE)
+"""t_7_1 with R2 10⁻⁶ m higher (25.411 + 10⁻⁶ as double precision rounds it)."""
+
+
+@dataclass(frozen=True)
+class TurnCertificate(Certificate):
+    """How ``positive_after_balance`` showed g > 0 on (δ, top]."""
+
+    zero_flow: float
+    """m: g(0) = s²H₀(0) − (h2 − h1); 0 at an exact tie, below 0 where the levels' doubles put
+    the static rise above the shutoff head."""
+    delta: float
+    """m³/s: g > 0 at every flow of (δ, top]; 0 where g(0) ≥ 0."""
+    top: float
+
+
+def positive_after_balance(pl: dm.PumpLine, top: float) -> TurnCertificate:
+    """g > 0 at every flow of (δ, top] (module docstring, *Slice A's T2 and the typed tie*), else
+    raises. ``positive_below``'s bounds, with g(0) allowed below zero: on (0, ε], g(Q) ≥ g(0) +
+    Q (slope bound − k_lam), positive beyond δ = max(0, −g(0))/(slope bound − k_lam); from ε to
+    top, its interval cells."""
+    s = pl.speed
+    xs = [s * x for x, _ in pl.points]
+    pchip = PchipInterpolator([x for x, _ in pl.points], [h for _, h in pl.points])
+    g = residual(pl)
+    zero_flow = g(0.0)
+    epsilon = 0.5 * min(laminar_flow_limit(), xs[1], top)
+    k_lam = laminar_slope(pl)
+    law = pl.suction.head_loss(epsilon, dm.NU) + pl.discharge.head_loss(epsilon, dm.NU)
+    if abs(law - k_lam * epsilon) > 1.0e-12 * law:
+        raise ValueError(f"the system head is not laminar at {epsilon}: {law} against {k_lam}")
+    c = pchip.c[:, 0]
+    x_eps = epsilon / s
+    slope_bound = s * float(c[2] - abs(c[1]) * x_eps - abs(c[0]) * x_eps * x_eps)
+    if not slope_bound > k_lam:
+        raise ValueError(f"near zero flow the pump may not lead: {slope_bound} <= {k_lam}")
+    delta = max(0.0, -zero_flow) / (slope_bound - k_lam)
+    if not delta < epsilon:
+        raise ValueError(f"g is not shown positive near zero flow: {delta} >= {epsilon}")
+
+    def pump(q: float) -> float:
+        return s * s * float(pchip(q / s))
+
+    cells = 0
+    stops = sorted({epsilon, top, *(x for x in xs if epsilon < x < top)})
+    for a, b in pairwise(stops):
+        stack = [(a, b)]
+        while stack:
+            u, w = stack.pop()
+            if min(pump(u), pump(w)) - system_head(pl, w) > 0.0:
+                cells += 1
+                continue
+            if w - u < 1.0e-12 * top:
+                raise ValueError(f"g is not shown positive on [{u}, {w}]")
+            mid = 0.5 * (u + w)
+            stack.extend(((u, mid), (mid, w)))
+    return TurnCertificate(epsilon, slope_bound, k_lam, cells, zero_flow, delta, top)
+
+
+def first_turn(case: SliceACase) -> tuple[RunningPoint, TurnCertificate]:
+    """Q₁, the smallest flow above δ at which g turns from + to − (module docstring): brentq on
+    the case's bracket, the residual's sign read on both sides, and g shown positive at every flow
+    of (δ, Q₁(1 − SIGN_STEP)]."""
+    pl = case.line
+    s = pl.speed
+    lo, hi = case.bracket
+    g = residual(pl)
+    if not g(lo) > 0.0 > g(hi):
+        raise ValueError(f"no sign change on {case.bracket}: {g(lo)}, {g(hi)}")
+    q = float(brentq(g, lo, hi, xtol=1.0e-16, rtol=1.0e-15, maxiter=500))
+    if not g(q * (1.0 - SIGN_STEP)) > 0.0 > g(q * (1.0 + SIGN_STEP)):
+        raise ValueError(f"g does not turn from + to - at {q}")
+    certificate = positive_after_balance(pl, q * (1.0 - SIGN_STEP))
+    fit = el.head_fit(dm.curve(pl.points))
+    sys_slope = (system_head(pl, q + SLOPE_STEP) - system_head(pl, q - SLOPE_STEP)) / (
+        2.0 * SLOPE_STEP
+    )
+    return RunningPoint(q, s * s * fit.value(q / s), s * fit.slope(q / s), sys_slope), certificate

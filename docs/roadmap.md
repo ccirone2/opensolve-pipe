@@ -61,7 +61,6 @@ Each ships as one verified slice with reference cases and traces. Candidates, in
     - pumps dead-headed in series are still searched (72 searches in the families), changing no answer; a stricter guard is neither built nor measured;
     - `/system-curve` cannot say which points its search allowance left without a search, having no notes field: an API addition, with a decision of its own;
     - where a replaced run also took 1.6.6's forward step, the methods item names only its crossings (the trace names the step);
-    - reference cases, by a writer who has not read `services/`, for the tie line beside a Crane-tee ladder (T2) and for the typed-level tie `t_7_1`;
     - the 45 s budget: a search runs also where zero flow is the balance the pump keeps, so a solve well inside the budget can take several times as long, and one near it can now run out of it;
   - older than 1.6.5: `unit_parallel_50647`'s station alone at a fixed rise of 43.8527 m ends "statuses oscillate between states already solved (components: PU1)", on 1.6.4 too, though a consistent state exists there (PU1 at 0.003694204 m³/s and 45.6588 m, PU2 at 0.006995175 m³/s and 46.8365 m, each within its shutoff head), so that group curve has not-converged points there;
   - the group chart's stop note (`stopRise`, `pump-group-chart.ts`) reads statuses, so a member on behind a closed valve, at 0 at every rise, gets none; a flow-based note would need words other than "the solver closes it".

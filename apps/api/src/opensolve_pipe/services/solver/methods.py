@@ -82,7 +82,7 @@ from .status import (
     SEARCH_XTOL,
     OuterLoopResult,
 )
-from .system_curve import DEFAULT_RANGE_FACTOR
+from .system_curve import DEFAULT_RANGE_FACTOR, MOVE_CHECKS
 from .valves import IDEAL_CONTROL_VALVE
 from .version import METHOD_VERSION
 
@@ -846,10 +846,19 @@ def methods_summary(
                     "at that limit, every element across the cut passing no flow, open at zero "
                     "flow or a PRV or PSV at its setting, which could also be closed with any "
                     "higher head where nothing else fixes the pressure between them and the "
-                    "pump and nothing that pressure moves changes its status; where heads below "
-                    "the one solved may hold too, or something bounds that move, the point keeps "
-                    "the head as solved) or where its solve does not converge; its message says "
-                    "which." + system_curve_control + system_curve_assigned,
+                    "pump; the last two only where that pressure can move any distance with no "
+                    "element changing its status: a one-way element passing no flow bounds the "
+                    "move only where its own rule would change, a part beyond it with no fixed "
+                    "level moving with it where it must, and an open PRV or PSV passing flow "
+                    "inside the part that moves holds the side beyond it at its setting where "
+                    "that side holds no port of the pump, each order in which such valves may "
+                    f"reach their settings checked, up to {MOVE_CHECKS} moves; where heads below "
+                    "the one solved may hold too, or something bounds that move, so that only a "
+                    "segment of heads holds, or showing the move would take more checks than "
+                    "that, the point keeps the head as solved) or where its solve does not "
+                    "converge; its message says which."
+                    + system_curve_control
+                    + system_curve_assigned,
                     *speed_control_items,
                 ],
                 references=[

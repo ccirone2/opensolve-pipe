@@ -95,6 +95,7 @@ from tests.differential.pump_group_check import (
 from tests.differential.pump_group_random import check_seed
 from tests.unit import bypass_stations as bs
 from tests.unit import relief_stations as rs
+from tests.unit import test_system_curve_move_engine as engine
 from tests.unit import test_system_curve_reasons as reasons
 from tests.unit.helpers import connection, project_dict, reservoir
 
@@ -1482,6 +1483,39 @@ def test_a_duty_on_a_vertical_part_beyond_the_range_is_checked_at_its_own_point(
     assert counts["duty_outside_range: its point requested again"] == 1, counts
     assert counts["system_agrees_vertical"] == 1, counts
     assert not any(k.startswith("system_disagrees: ") for k in counts), counts
+
+
+@pytest.mark.parametrize(
+    ("name", "valve"), [("psv_loop", "VS"), ("prv_closed_loop", "VR"), ("fcv_drain", "V1")]
+)
+def test_a_duty_above_a_control_kept_at_its_switch_is_explained(name: str, valve: str) -> None:
+    """Where the duty's point keeps its rise with a control valve open at its switch, its
+    vertical refused by the move engine (solver-limits.md §6.1 B2-5), a duty above that rise is
+    evidence of the segment of rises the valve holds throttled: the check words it so ('a control
+    at its switch: heads from the curve's up to at least the duty's hold') and does not agree,
+    and the check counts it as explained once it confirms the valve, a PRV, PSV or FCV outside
+    the station active in the case (``kept_switch``). fuzz_2970's shape (a PSV whose segment a
+    check valve bounds: an over-claim on 1.6.6) and fuzz_2237's (a PRV whose true ray the engine
+    refuses, a closed PRV with a forward head beside it), whose /system-curve duty points the
+    review found changed, and the mirror (an FCV beside the pump whose heads lie below, a duty
+    below them). A case state with the valve open explains nothing: a violation."""
+    net = getattr(engine, name)()
+    case = _case(net.model_dump(by_alias=True, mode="json"))
+    record = check_one(case.project, case.built, case.graph, "PU", lambda: case.state)
+    assert record["violations"] == []
+    counts = record["counts"]
+    assert counts["system_disagrees: a control kept at its switch, a segment to the duty"] == 1
+    assert sum(k.startswith("system_disagrees: ") for k in counts) == 1, counts
+    curve = group_system_curve(case.project, ["PU"])
+    assert curve.duty is not None
+    point = next(p for p in curve.system_points if p.is_duty)
+    state = case.state.model_copy(deep=True)
+    result = state.valve_results[valve]
+    assert result.state == "active"
+    state.valve_results[valve] = result.model_copy(update={"state": "open"})
+    rec = CurveRecord()
+    found = _system_duty_check(curve, curve.duty, point, "(t1)", rec, lambda: state)
+    assert any("the system duty check disagrees" in p for p in found), found
 
 
 def test_a_falsified_verdict_beyond_the_range_is_caught() -> None:

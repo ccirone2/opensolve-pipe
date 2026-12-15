@@ -85,7 +85,11 @@ converged point, with its retries and reasons; the duty's flow is solved first, 
 solve, and the system duty check compares its rise with the duty's. Where a control valve sits
 at its switch at the duty's flow (``valve_at_switch``), the rise is undetermined there and every
 rise on one side of the open valve's holds: the curve is vertical, and the check agrees when the
-duty's rise lies on that side (open-defects-2.md §3 C2). After the grid come the limit points, as
+duty's rise lies on that side (open-defects-2.md §3 C2). Where the move engine refuses that claim
+(something may bound the pressure the valve frees, so that only a segment of rises holds), the
+point keeps its rise with the valve kept (``SystemCurvePointResult.kept_switch``), and a duty
+beyond it on the valve's side is worded as evidence of the segment, not agreeing
+(solver-limits.md §6.1 B2-5, ``_system_duty_check``). After the grid come the limit points, as
 each pump's system curve has them (``system_curve.limit_flows`` with the station's forced link,
 open-defects-2.md §3 C3; loose-ends.md §2 SC-4): where the range beyond the station's flow limit,
 or below its floor, begins, at no grid flow and not at the duty's, each solved alone from the
@@ -140,7 +144,7 @@ from .solver.network import LinkKind, SolverLink
 from .solver.npsh import atmospheric_pressure
 from .solver.pumps import operating_speed
 from .solver.results import CONTROL_STATES, RUNNING, build_solved_state, reported_flows
-from .solver.status import Control, OuterLoopResult, Status, run_outer_loop
+from .solver.status import KIND_NAMES, Control, OuterLoopResult, Status, run_outer_loop
 from .solver.system_curve import (
     DEFAULT_RANGE_FACTOR,
     STATION_WORDS,
@@ -1744,7 +1748,16 @@ def _system_duty_check(
     """The group system curve at the duty's flow against the duty's rise (D6's tolerance), or,
     where it is vertical there, the rises it holds (``_on_vertical``). ``first``: why the duty's
     first start alone, warm from the case's solve, has no rise, when it has none (the point's
-    rise then comes from another start)."""
+    rise then comes from another start).
+
+    Where the point keeps its rise with a control valve at its switch whose claim the move
+    engine refused (``SystemCurvePointResult.kept_switch``: the valve, throttled, could hold
+    other rises on one side of the point's, but something may bound them), a duty on that side
+    is evidence of the segment, not of a disagreement (docs/proposals/solver-limits.md §6.1
+    B2-5): the case's own solve is a steady state at this flow with the duty's rise, beyond the
+    point's on the side the valve could hold, so heads from the curve's to at least the duty's
+    hold. The check says so, and does not agree, the curve's point being the one with the valve
+    open."""
     forced = f"with the station's flow {duty.flow:.6g} m³/s forced from S to D"
     vertical = _on_vertical(duty, point, forced)
     if vertical is not None:
@@ -1769,6 +1782,18 @@ def _system_duty_check(
             f"the rest of the network {forced} needs a rise of {point.head:.6g} m (the solve: "
             f"{duty.head:.6g} m), within 0.5 % or 0.01 m: the group system curve passes through "
             "the duty"
+        )
+    elif (kept := point.kept_switch) is not None and (
+        duty.head > point.head if kept.side == "above" else duty.head < point.head
+    ):
+        name = f"{KIND_NAMES[kept.kind]} '{kept.component_id}'"
+        way = "up" if kept.side == "above" else "down"
+        message = (
+            f"the rest of the network {forced} needs a rise of {point.head:.6g} m with {name} "
+            f"open at its switch, against the solve's {duty.head:.6g} m (more than 0.5 % or 0.01 m "
+            f"apart): a control at its switch: heads from the curve's {way} to at least the "
+            "duty's hold, so the rest of the network has more than one steady state at this "
+            "flow; the group system curve shows the one with the valve open"
         )
     elif first is not None:
         message = (

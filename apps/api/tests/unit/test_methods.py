@@ -12,6 +12,7 @@ from opensolve_pipe.models.results import MethodsSummary
 from opensolve_pipe.services.solver import METHOD_CHANGELOG, METHOD_VERSION, solve_project
 from opensolve_pipe.services.solver.gga import CONTINUITY_RTOL, ENERGY_TOL
 from opensolve_pipe.services.solver.status import HTOL, MAX_OUTER_ITERATIONS, QTOL
+from opensolve_pipe.services.solver.system_curve import MOVE_CHECKS
 
 from .helpers import make_project, two_reservoirs
 
@@ -591,14 +592,18 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     Slice A (§4) changes solved values: a retried, or zero-flow, fixed-speed pump on a curve that
     rises at zero flow, or one closed at the tie within round-off, starts at the first crossing of
     its own head balance at the scanned flows; its item says what it did before, its examples, the
-    closed tie's band and CS-2's offset kept, the scan's limit and the fallback, and the
+    closed tie's band and CS-2's offset kept, the scan's limit and the fallback. Slice B-engine
+    (§6.1) changes system-curve points: its item says what the one move test admits and refuses,
+    what 1.6.6 did, the component-order fix and the duty check's words at a switch it keeps. The
     closing item says that nothing else changes, as the corpus comparison is to confirm. The 1.6.6
     entry keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-12-15"
-    slow, farthest, statuses, prints, dead_head, first_crossing, unchanged = entry["changes"]
+    slow, farthest, statuses, prints, dead_head, first_crossing, verticals, unchanged = entry[
+        "changes"
+    ]
     # D2: a slow, steady decline far from the root
     assert slow.startswith("A solve that did not converge because an inner solve stopped at")
     assert "slowly and steadily but far from where it converges" in slow
@@ -703,16 +708,71 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "iteration counts include every run and every solve at a fixed flow" in first_crossing
     assert "Speed-controlled pumps are never searched." in first_crossing
     assert "first running point" not in first_crossing  # worded to the scan (§4)
-    # Nothing else changes: solved values change only for the pumps of slice A's item.
+    # Slice B-engine (§6.1): one move test for every vertical, worded as the review asks (a
+    # control valve of any of the three kinds, claimed only where nothing bounds the move); the
+    # layouts it admits; the move budget; the component-order fix; what it refuses, measured;
+    # and the duty check's words at a switch it keeps
+    assert verticals.startswith(
+        "System curves: one move test now decides every vertical, every head on one side of a "
+        "point's holding at its flow. A control valve (FCV, PRV or PSV) at its switch is "
+        "claimed only where nothing bounds the move: where the pressure it frees, held active, "
+        "can move any distance with no element changing its status; at the flow limit, so are "
+        "the elements across the cut, closed."
+    )
+    assert "bounds the move only where its own rule would change" in verticals
+    assert "(on 1.6.6 such a part counted as fixed)" in verticals
+    assert "only the parts of the pump's ports that the cut or the valve frees move" in verticals
+    assert "once everything has been shown to move up to that setting" in verticals
+    assert (
+        f"each order in which such valves may reach their settings is checked, up to "
+        f"{MOVE_CHECKS} moves; past that the move counts as bounded and the point keeps its head"
+    ) in verticals
+    for layout in (
+        "pockets (a dead end behind a PRV open at zero flow)",
+        "PRVs or PSVs held at their setting (a standby fed through a PRV and a check valve)",
+        "relief valves at their set difference (a relief valve and a check valve",
+        "standby pumps between the same headers as the duty",
+        "open PRVs or PSVs that turn active on the far side",
+        "a triple check valve",
+        "a standby pump with its foot and discharge check valves",
+    ):
+        assert layout in verticals
+    assert "so it reopens against a lower head as a check valve does" in verticals
+    assert "where 1.6.6 left it closed" in verticals
+    assert "each of which kept one head on 1.6.6" in verticals
+    assert "in the design's 1,500 random networks, 30 limit points became verticals" in verticals
+    assert "none of the 147 verticals claimed there is false" in verticals
+    assert "gives the vertical in either order" in verticals  # B2-4: the order dependence fixed
+    assert "(the review's network ORD2:" in verticals
+    assert "about 7.9 m in the skeptics' network Q3" in verticals
+    assert "where 1.6.2 to 1.6.6 claimed every higher head" in verticals
+    assert "at an FCV of the cut held open at the limit, that state's head" in verticals
+    assert "2 limit points of the 1,500 random networks" in verticals
+    assert (
+        "1 /system-curve point of 253,833 (fuzzfc_10640 PU11's limit point, a true vertical "
+        "refused, and its one-member group's)"
+    ) in verticals
+    assert (
+        "3 one-member pump-group duty points (fuzz_2237 and its copy unit_seed2237, a true "
+        "vertical refused; fuzz_2970, an over-claim withdrawn"
+    ) in verticals
+    assert (
+        "'a control at its switch: heads from the curve's up to at least the duty's hold'"
+    ) in verticals
+    assert "(down to, where the valve's heads lie below)" in verticals
+    assert "does not agree (those 3, which agreed on a vertical part on 1.6.6)" in verticals
+    # Nothing else changes: solved values change only for the pumps of slice A's item and the
+    # system-curve and pump-group points and duty checks of slice B-engine's.
     assert unchanged.startswith(
-        "Apart from the pumps of the item above, words only: where no search finds a crossing "
-        "from which the solve converges, no flow, head, pressure, status, flag code or flag "
-        "detail of a solve changes,"
+        "Apart from the pumps searched from their first crossing and the system-curve and "
+        "pump-group points and duty checks of the item above, words only: where no search finds "
+        "a crossing from which the solve converges, no flow, head, pressure, status, flag code "
+        "or flag detail of a solve changes,"
     )
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
     # /system-curve point); its values, reason code and component list do not change, apart from
-    # the search its solves take as a solve does.
-    assert "nor any value, reason code or component list of a point" in unchanged
+    # the search its solves take as a solve does and the verticals of the item above.
+    assert "nor any value, reason code or component list of another point" in unchanged
     assert "(whose solves at each flow search such a pump as a solve does)" in unchanged
     assert "whose messages change only as the items above say" in unchanged
     assert "and their iteration counts only by a search's solves" in unchanged

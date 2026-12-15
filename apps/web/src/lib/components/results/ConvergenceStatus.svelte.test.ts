@@ -16,7 +16,9 @@ import type { Component, Project, SolvedState } from '$lib/api/types';
 import WorkspaceView from '$lib/components/workspace/Workspace.svelte';
 import { flag, pumpTransferSolved, response } from '$lib/testing/results';
 import { testWorkspace } from '$lib/testing/workspace';
+import { compareWritten } from '$lib/testing/shown-numbers';
 import { pumpTransferExample } from '$lib/utils/examples';
+import { IMPERIAL_UNITS, SI_UNITS } from '$lib/utils/units';
 
 const results = () => within(screen.getByRole('region', { name: 'Results' }));
 
@@ -268,4 +270,99 @@ describe('a valve whose weight was lost in rounding: the hint to close it by its
 		expect(results().getByText('Lost in rounding in the Newton step:')).toBeInTheDocument();
 		expect(closeHint()).toBeNull();
 	});
+});
+
+describe('a solve still converging at its limit: the windows in display units', () => {
+	// The words as the API's status._converging_words printed them for the windows of apps/api
+	// tests/unit/test_still_converging.py (proposal solver-limits.md §3 D6a: the design's flow
+	// window, and the review's energy window), after gga's header (the last change and residual at
+	// three figures). The card must keep what they say: each window's first value above its last,
+	// and each last above the tolerance it would reach (the review of slice D, D-web-2).
+	const FLOW =
+		'not converged after 100 iterations (largest flow change 1.23e-05 m³/s, continuity residual ' +
+		'0 m³/s, energy residual 0 m); the solve was still converging when it reached Maximum ' +
+		'iterations (100): its largest flow change fell in each of its last 10 iterations, from ' +
+		'1.2349e-05 m³/s to 1.23478e-05 m³/s, each time to 0.999991 or less of the one before; at ' +
+		'that rate it would reach its stop tolerance (1.23477e-05 m³/s) in about 3 further ' +
+		'iterations, an estimate for the flow change alone (the continuity and energy residuals ' +
+		'must also meet their tolerances); raising Maximum iterations (at most 1000) may let it ' +
+		'converge';
+	const ENERGY =
+		'not converged after 100 iterations (largest flow change 1e-06 m³/s, continuity residual 0 ' +
+		'm³/s, energy residual 1.23e-05 m); the solve was still converging when it reached Maximum ' +
+		'iterations (100): its largest flow change fell in each of its last 10 iterations, from ' +
+		'0.001 m³/s to 1e-06 m³/s, each time to 0.901 or less of the one before, and its largest ' +
+		'energy residual fell in each of them too, from 1.23418e-05 m to 1.23416e-05 m, each time ' +
+		'to 0.999999 or less of the one before; at those rates its flow change would be within its ' +
+		'stop tolerance (1e-12 m³/s) and its energy residual within its tolerance (1.2341e-05 m) in ' +
+		'about 30 further iterations, an estimate for those two alone (the continuity residual and ' +
+		"the other links' energy residuals must also meet their tolerances); raising Maximum " +
+		'iterations (at most 1000) may let it converge';
+	const stillConverging = (message: string) =>
+		pumpTransferSolved({
+			converged: false,
+			convergence: {
+				innerIterations: 100,
+				outerIterations: 1,
+				maxContinuityResidual: { value: 0, elementId: 'P1:suction' },
+				maxEnergyResidual: { value: 0, elementId: 'L1' },
+				oscillatingComponents: [],
+				message
+			},
+			flags: [
+				flag({
+					code: 'NOT_CONVERGED',
+					severity: 'invalid',
+					message: `the solve did not converge: ${message}`
+				})
+			]
+		});
+	/** The card's message, as shown. */
+	const shownMessage = () =>
+		within(results().getByRole('region', { name: 'Did not converge' })).getByText(
+			/was still converging/
+		).textContent ?? '';
+	const inUnits = (units: Project['settings']['units']) => {
+		const project = pumpTransferExample();
+		project.settings.units = { ...units };
+		return project;
+	};
+
+	it.each([
+		['SI', SI_UNITS, 'L/s'],
+		['US customary', IMPERIAL_UNITS, 'gpm']
+	])(
+		'shows a flow window falling and its last value above its stop, in %s units',
+		async (_, units, unit) => {
+			await solveWith(stillConverging(FLOW), inUnits(units));
+			const text = shownMessage();
+			const window = new RegExp(`from (\\S+) ${unit} to (\\S+) ${unit}, each time`).exec(text);
+			const stop = new RegExp(`its stop tolerance \\((\\S+) ${unit}\\)`).exec(text);
+			expect(window, text).not.toBeNull();
+			expect(stop, text).not.toBeNull();
+			const [, first = '', last = ''] = window!;
+			expect(compareWritten(first, last), text).toBe(1);
+			expect(compareWritten(last, stop![1]!), text).toBe(1);
+		}
+	);
+
+	it.each([
+		['SI', SI_UNITS, 'm'],
+		['US customary', IMPERIAL_UNITS, 'ft']
+	])(
+		'shows an energy window falling and its last value above its tolerance, in %s units',
+		async (_, units, unit) => {
+			await solveWith(stillConverging(ENERGY), inUnits(units));
+			const text = shownMessage();
+			const window = new RegExp(
+				`energy residual fell in each of them too, from (\\S+) ${unit} to (\\S+) ${unit},`
+			).exec(text);
+			const tolerance = new RegExp(`within its tolerance \\((\\S+) ${unit}\\)`).exec(text);
+			expect(window, text).not.toBeNull();
+			expect(tolerance, text).not.toBeNull();
+			const [, first = '', last = ''] = window!;
+			expect(compareWritten(first, last), text).toBe(1);
+			expect(compareWritten(last, tolerance![1]!), text).toBe(1);
+		}
+	);
 });

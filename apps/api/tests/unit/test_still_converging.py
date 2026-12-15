@@ -62,6 +62,7 @@ from opensolve_pipe.services.solver.network import (
     SolverNode,
 )
 from opensolve_pipe.services.solver.status import MAX_ITERATIONS_ALLOWED
+from opensolve_pipe.services.solver.system_curve import system_curve
 from tests.differential.corpus import with_solver_options
 from tests.differential.generator import ASSIGNED_FLOW, generate
 
@@ -74,6 +75,7 @@ from .helpers import (
     tee,
     two_reservoirs,
 )
+from .test_m3_solve import DB, DR, pump, pump_curve, wye
 
 RHO, MU = 998.0, 1.0e-3  # test inputs (custom fluid)
 SETPOINT = 5.05 * RHO * g  # Pa(g): 5.05 m of water, CS-3's setting (49,424.5 Pa)
@@ -137,7 +139,8 @@ def not_converged_message(result: SolvedState) -> str:
 NEW_WORDS = re.compile(
     r"^not converged after (?P<limit>\d+) iterations \(largest flow change (?P<dq>\S+) m³/s, "
     r"continuity residual \S+ m³/s, energy residual (?P<de>\S+) m\); the solve "
-    r"(?P<state>of this state |in the statuses reached )?was still converging when it reached "
+    r"(?P<state>of this state |in the statuses reached |in the branch losses reached "
+    r"|in the statuses and branch losses reached )?was still converging when it reached "
     r"Maximum iterations "
     r"\((?P=limit)\): its largest flow change fell in each of its last "
     rf"{STEADY_DECLINE_ITERATIONS} iterations, from (?P<first>\S+) m³/s to (?P<last>\S+) m³/s, "
@@ -199,6 +202,22 @@ RAISE_RULED = f"{RAISE}, {AFTER}"
 PAST_RULED = (
     f"raising Maximum iterations to its largest ({MAX_ITERATIONS_ALLOWED}) may let it converge "
     f"(though the estimate goes past it), {AFTER}"
+)
+AFTER_LOSSES = "after which the branch-loss updates may change those losses"
+AFTER_BOTH = "after which the status and branch-loss updates may change them"
+"""The words on a solve with no control active in a network with crane-model branches, whose
+losses the outer loop updates once a solve converges, without and with status rules (review of
+slice D, finding D4b-branch-updates): only the solve in the losses (and statuses) reached is known
+to be converging."""
+RAISE_LOSSES = f"{RAISE}, {AFTER_LOSSES}"
+RAISE_BOTH = f"{RAISE}, {AFTER_BOTH}"
+PAST_LOSSES = (
+    f"raising Maximum iterations to its largest ({MAX_ITERATIONS_ALLOWED}) may let it converge "
+    f"(though the estimate goes past it), {AFTER_LOSSES}"
+)
+PAST_BOTH = (
+    f"raising Maximum iterations to its largest ({MAX_ITERATIONS_ALLOWED}) may let it converge "
+    f"(though the estimate goes past it), {AFTER_BOTH}"
 )
 
 
@@ -320,6 +339,7 @@ def test_at_the_largest_maximum_iterations_the_words_say_so() -> None:
     project = prv_spool(0.08, setpoint=49_000.0, max_iterations=MAX_ITERATIONS_ALLOWED)
     message = not_converged_message(solve_project(project))
     found = still_words(message)
+    assert found["state"] == "of this state "
     assert found["limit"] == str(MAX_ITERATIONS_ALLOWED)
     assert found["further"] is not None
     assert int(found["further"]) > 0
@@ -337,6 +357,7 @@ def test_an_estimate_past_the_largest_maximum_iterations_still_suggests_a_raise(
     raising Maximum iterations to it: an estimate never withholds the suggestion."""
     message = not_converged_message(solve_project(prv_spool(0.08, setpoint=49_000.0)))
     found = still_words(message)
+    assert found["state"] == "of this state "
     assert found["limit"] == "100"
     assert found["further"] is not None
     assert 100 + int(found["further"]) > MAX_ITERATIONS_ALLOWED
@@ -1284,9 +1305,10 @@ def test_with_no_active_control_a_solve_still_converging_says_so(
     (there are none). With 1,000 iterations the same network converges. Where the network has an
     element whose status its rule decides (``slow_pipe``'s check valve, active), only the solve
     in the statuses reached is known to be converging, and once it converges the status rules
-    may change those statuses (proposal solver-limits.md §3 D4b: assigned-flow fuzz seeds whose
-    every higher limit ends with no steady state): the words say both. With none (no such
-    element, or a status the user fixed) they are as before, word for word."""
+    may change those statuses (proposal solver-limits.md §3 D4b: assigned-flow fuzz seeds that
+    converge at no higher limit): the words say both. With none (no such element, or a status
+    the user fixed) and no crane-model branch (``slow_pipe`` has none) they are as before, word
+    for word."""
     outer = slow_pipe(100, check)
     assert not outer.converged
     decline = outer.gga.still_converging
@@ -1334,6 +1356,139 @@ def test_with_no_active_control_the_words_name_the_statuses_reached(
     later = solve_project(with_solver_options(project, {"max_iterations": 13}))
     assert not later.converged
     assert "so no steady state carries their flows" in later.convergence.message
+
+
+def crane_branch_line(kind: str, max_iterations: int, check: str | None = None) -> Project:
+    """``test_m3_solve``'s ``wye_network`` (R1 and R2 at 10 m) or ``tee_network`` (R1 at 20 m,
+    R2 at 10 m) with R3 at 1,000 m (test inputs; the review of slice D, finding
+    D4b-branch-updates): a crane-model wye or tee W, whose losses the outer loop updates, and no
+    control. From R3 the first inner solve (W an ideal junction) starts far from its root and
+    halves its flow change each iteration. With ``check``, ``slow_pipe``'s line beside it, R4
+    (1 m) -> C1 (10 m) -> check valve CV with that status -> C2 (10 m) -> R5 (0 m): with CV
+    'active' the network has an element whose status its rule decides, 'locked_open' none."""
+    if kind == "wye":
+        comps = [reservoir("R1", level=10.0), wye("W")]
+        ports = ("inlet", "outlet_1", "outlet_2")
+    else:
+        comps = [reservoir("R1", level=20.0), tee("W", loss_model="crane")]
+        ports = ("run_inlet", "run_outlet", "branch")
+    comps += [reservoir("R2", level=10.0), reservoir("R3", level=1000.0)]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("W", ports[0]), length=50.0, diameter=DR),
+        connection("L2", ("W", ports[1]), ("R2", "port_1"), length=30.0, diameter=DR),
+        connection("L3", ("W", ports[2]), ("R3", "port_1"), length=20.0, diameter=DB),
+    ]
+    if check is not None:
+        comps += [
+            reservoir("R4", level=1.0),
+            valve("CV", "check", status=check),
+            reservoir("R5", level=0.0),
+        ]
+        conns += [
+            connection("C1", ("R4", "port_1"), ("CV", "inlet"), length=10.0),
+            connection("C2", ("CV", "outlet"), ("R5", "port_1"), length=10.0),
+        ]
+    return make_project(comps, conns, max_iterations=max_iterations)
+
+
+UNSUPPORTED_AT_W = "unsupported branch flow pattern at W: no cited loss correlation (design §5.4)"
+
+
+@pytest.mark.parametrize(
+    ("check", "state", "advice"),
+    [
+        (None, "in the branch losses reached ", RAISE_LOSSES),
+        ("locked_open", "in the branch losses reached ", RAISE_LOSSES),
+        ("active", "in the statuses and branch losses reached ", RAISE_BOTH),
+    ],
+    ids=["no-status-element", "a-status-the-user-fixed", "a-status-its-rule-decides"],
+)
+def test_with_no_active_control_the_words_name_the_branch_losses_reached(
+    check: str | None, state: str, advice: str
+) -> None:
+    """The review of slice D, finding D4b-branch-updates: the crane-model wye of
+    ``crane_branch_line`` at Maximum iterations 11 ends with no control active on its first
+    inner solve, still converging. With 12 or more that solve converges, and the outer loop's
+    branch-loss update then finds W's flow pattern outside Crane's data: the solve ends with
+    UNSUPPORTED_FLOW_PATTERN, in two outer iterations, at every limit up to the largest
+    (measured at each limit from 12 to 1,000, with each ``check``). So only the solve in the
+    branch losses reached is known to be converging, and the words say so, and that once it
+    converges the branch-loss updates may change those losses; with a status its rule decides
+    beside them (CV active), the statuses and branch losses reached, and that the status and
+    branch-loss updates may change them. A status the user fixed counts as none (``_ruled``)."""
+    result = solve_project(crane_branch_line("wye", 11, check))
+    found = still_words(not_converged_message(result))
+    assert found["limit"] == "11"
+    assert found["state"] == state
+    assert found["tail"] == advice
+    assert "keep returning" not in result.convergence.message
+    assert "lead back" not in result.convergence.message
+    assert result.convergence.outer_iterations == 1  # the first state's solve: W ideal
+    # The words' premise: no higher limit lets the solve converge.
+    for limit in (12, 100, MAX_ITERATIONS_ALLOWED):
+        later = solve_project(crane_branch_line("wye", limit, check))
+        assert not later.converged
+        assert later.convergence.message == UNSUPPORTED_AT_W
+        unsupported = [f.component_id for f in later.flags if f.code == "UNSUPPORTED_FLOW_PATTERN"]
+        assert unsupported == ["W"]
+        assert [f.code for f in later.flags if f.code == "NOT_CONVERGED"] == ["NOT_CONVERGED"]
+        assert later.convergence.outer_iterations == 2
+
+
+def test_the_branch_losses_reached_can_change_once_the_solve_converges() -> None:
+    """The other side of the same words: the crane-model tee of ``crane_branch_line`` at Maximum
+    iterations 11 ends as the wye does, on its first inner solve, and the words name the branch
+    losses reached. With 12 or more the project converges, in more than one outer iteration: once
+    the solve the words describe converged, the branch-loss updates changed W's losses, as the
+    words say they may (measured: 3 outer iterations at each limit from 12 to 1,000)."""
+    result = solve_project(crane_branch_line("tee", 11))
+    found = still_words(not_converged_message(result))
+    assert found["limit"] == "11"
+    assert found["state"] == "in the branch losses reached "
+    assert found["tail"] == RAISE_LOSSES
+    assert result.convergence.outer_iterations == 1
+    for limit in (12, MAX_ITERATIONS_ALLOWED):
+        later = solve_project(crane_branch_line("tee", limit))
+        assert later.converged
+        assert later.convergence.outer_iterations > 1
+
+
+def pumped_wye(max_iterations: int) -> Project:
+    """``crane_branch_line``'s wye with pump PU (``test_m3_solve``'s curve) between R1 and W's
+    inlet: R1 (10 m) -> L0 (5 m) -> PU -> L1 (50 m) -> W (test inputs)."""
+    comps = [
+        reservoir("R1", level=10.0),
+        pump(),
+        wye("W"),
+        reservoir("R2", level=10.0),
+        reservoir("R3", level=1000.0),
+    ]
+    conns = [
+        connection("L0", ("R1", "port_1"), ("PU", "suction"), length=5.0, diameter=DR),
+        connection("L1", ("PU", "discharge"), ("W", "inlet"), length=50.0, diameter=DR),
+        connection("L2", ("W", "outlet_1"), ("R2", "port_1"), length=30.0, diameter=DR),
+        connection("L3", ("W", "outlet_2"), ("R3", "port_1"), length=20.0, diameter=DB),
+    ]
+    return make_project(comps, conns, pump_library=[pump_curve()], max_iterations=max_iterations)
+
+
+def test_a_system_curve_point_names_the_branch_losses_reached() -> None:
+    """The same words at a system-curve point (the outer loop's one exit with no control active,
+    ``status._outer_loop``; the review of slice D, finding D4b-branch-updates): PU's system curve
+    through the crane wye at Maximum iterations 11 stops at every point on its first inner
+    solve, still converging. PU is a fixed flow there (no status rule), so the words name the
+    branch losses reached alone; at 12 every point converges, once the branch-loss updates have
+    changed the wye's losses (measured)."""
+    curve = system_curve(pumped_wye(11), "PU", num_points=5)
+    assert len(curve.points) == 5
+    for point in curve.points:
+        assert not point.converged
+        assert point.message.startswith("not converged: not converged after 11 iterations (")
+        found = still_words(point.message.removeprefix("not converged: "))
+        assert found["state"] == "in the branch losses reached "
+        assert found["tail"] == RAISE_LOSSES
+    later = system_curve(pumped_wye(12), "PU", num_points=5)
+    assert [point.converged for point in later.points] == [True] * 5
 
 
 def test_with_no_active_control_other_stops_keep_their_words() -> None:
@@ -1537,6 +1692,7 @@ def test_the_advice_follows_the_limit_and_never_waits_on_the_estimate(
     the first. At the largest value the words say that it is the largest already."""
     words = status._converging_words(decline_of(limit, further), BACK)
     found = still_words(words_message(limit, words))
+    assert found["state"] == "of this state "
     assert found["further"] == (None if further is None else str(further))
     assert found["tail"] == f"{BACK}, and {advice}"
 
@@ -1594,6 +1750,39 @@ def test_with_no_active_control_and_status_rules_the_advice_names_them(
     assert found["tail"] == advice
     with_back = status._converging_words(decline_of(limit, further), BACK, statuses=True)
     assert with_back == status._converging_words(decline_of(limit, further), BACK)
+    assert with_back.startswith("the solve of this state was still converging")
+
+
+@pytest.mark.parametrize(
+    ("statuses", "state", "raise_", "past"),
+    [
+        (False, "in the branch losses reached ", RAISE_LOSSES, PAST_LOSSES),
+        (True, "in the statuses and branch losses reached ", RAISE_BOTH, PAST_BOTH),
+    ],
+    ids=["branch-losses", "statuses-and-branch-losses"],
+)
+@pytest.mark.parametrize(("limit", "further"), [(100, 900), (100, 901), (100, None), (1000, 1)])
+def test_with_no_active_control_and_crane_branches_the_advice_names_their_losses(
+    statuses: bool, state: str, raise_: str, past: str, limit: int, further: int | None
+) -> None:
+    """The review of slice D, finding D4b-branch-updates: with no control active and crane-model
+    branches, whose losses the outer loop updates once a solve converges (``branch_losses``), the
+    words name the branch losses reached (and the statuses, where status rules decide some), and
+    each advice to raise Maximum iterations says that the branch-loss updates (the status and
+    branch-loss updates) may change them once the solve converges, after saying where the
+    estimate goes past the schema's largest value; at the largest value the words are as without
+    them. With an active control (``back``) the words are as before: neither is read."""
+    decline = decline_of(limit, further)
+    words = status._converging_words(decline, "", statuses=statuses, branch_losses=True)
+    found = still_words(words_message(limit, words))
+    assert found["state"] == state
+    assert found["further"] == (None if further is None else str(further))
+    if limit == MAX_ITERATIONS_ALLOWED:
+        assert found["tail"] == AT_THE_LARGEST
+    else:
+        assert found["tail"] == (past if further == 901 else raise_)
+    with_back = status._converging_words(decline, BACK, statuses=statuses, branch_losses=True)
+    assert with_back == status._converging_words(decline, BACK)
     assert with_back.startswith("the solve of this state was still converging")
 
 
@@ -1655,6 +1844,7 @@ def test_the_words_name_what_the_estimate_counts(
     words = status._converging_words(decline, BACK)
     assert words == f"{expected}; {BACK}, and {RAISE}"
     parsed = still_words(words_message(100, words))
+    assert parsed["state"] == "of this state "
     assert parsed["kind"] == (None if further is None else "both" if stop < 1e-9 else "energy")
 
 
@@ -1875,6 +2065,7 @@ def test_a_fall_smaller_than_a_three_digit_step_never_prints_as_a_rise(
     strings from Python's own formatting at those digits, written out above)."""
     words = status._converging_words(window_decline(first, last, stop, further), "")
     found = still_words(words_message(100, words))
+    assert found["state"] is None  # "the solve": neither statuses nor branch losses named
     assert (found["first"], found["last"], found["stop"]) == expected
     assert float(str(found["first"])) > float(str(found["last"]))
     if expected[2] is not None:
@@ -1889,6 +2080,7 @@ def test_an_energy_fall_smaller_than_a_three_digit_step_never_prints_as_a_rise()
         1.0e-3, 1.0e-6, 1.0e-12, 30, energies=(1.23418e-05, 1.23416e-05, 1.2341e-05)
     )
     found = still_words(words_message(100, status._converging_words(decline, BACK)))
+    assert found["state"] == "of this state "
     assert found["kind"] == "both"
     assert (found["efirst"], found["elast"], found["tol"]) == (
         "1.23418e-05",
@@ -1959,6 +2151,7 @@ def test_a_falling_window_prints_falling_on_its_side_of_its_tolerance() -> None:
         words = status._converging_words(decline, BACK)
         found = still_words(words_message(100, words))
         case = (first, last, stop, further, energies, words)
+        assert found["state"] == "of this state ", case
         pairs = [(found["first"], found["last"], last)]
         if energies is not None:
             pairs.append((found["efirst"], found["elast"], energies[1]))

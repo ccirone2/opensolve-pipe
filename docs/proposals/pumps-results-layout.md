@@ -220,7 +220,7 @@ The Pumps tabpanel (`PumpsView.svelte`'s `space-y-4` column), the same order at 
     - Then the readout: one `<p data-pump-readout>`, not live, "At the duty 21.58 L/s: Pump head 40.33 m, System head 40.34 m, …". Each pair is an inline `whitespace-nowrap` span "label value unit" at 14 px and the ", " separators are visually hidden, so its text is unchanged and `pump-chart.e2e.ts:30–44`, which find it as a `<p>` and read it with a regex, stay as they are.
     - This is the order `pump-chart.md` §4.1 gives.
   - **The strip** (nothing visible when idle), one row per line:
-    - **Pump state.** First, the pump note: "This pump is off: …" or "This pump is held at zero flow by its check …" (plain).
+    - **Pump state.** First, the pump note: "This pump is off: …" or "This pump is held at zero flow by its check …" (plain). *(Since `solver-limits.md` slice D, §3 D7, 2026-12-15: "This pump is held at zero flow (see its flag). …", since a PRV its rule closed can hold it there as well as a check; its flag says what holds it.)*
     - **The system curve's line** (`{id}-curve-state`), with its button after it:
       - spinner "Computing the system curve for this solve…" [Cancel] (named "Cancel the system curve");
       - ⬣ "The system curve could not be computed: {message}" [Try again];

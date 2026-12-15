@@ -20,7 +20,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { useWorkspace } from '$lib/state/workspace.svelte';
 	import {
-		namedElements,
+		convergenceNamedIds,
 		nonFiniteBalanceIds,
 		nonFiniteLawIds,
 		readableText,
@@ -113,22 +113,14 @@
 	/** The elements listed under words of their own above the message's other names. */
 	const listed = $derived([...nonFinite, ...balances, ...lostWeights]);
 	/** The other components and pipe connections the message names, as links, each once: the ids it
-	 * quotes, then the convergence report's oscillatingComponents. Those are the controls and
-	 * branches the message names as the cause, at every exit: statuses that oscillate or still
-	 * change at the outer limit, active controls whose fallbacks the status rules return from (a
-	 * solve still converging among them), controls over-controlled or alone feeding assigned flows
-	 * they cannot pass. The message names each of them, in lists it does not always quote
-	 * ("(control valves: V)"), and only some of them switched state, so they are listed with its
-	 * other names under no cause of their own (proposals/solver-limits.md §3 D1). */
+	 * quotes, then the convergence report's oscillatingComponents, the controls and branches it
+	 * names as the cause (convergenceNamedIds, the set the export's About sheet lists). Only some of
+	 * those switched state, so they are listed with its other names under no cause of their own
+	 * (proposals/solver-limits.md §3 D1). */
 	const named = $derived(
 		converged
 			? []
-			: [
-					...new Set([
-						...namedElements(report.message, ws.project).map((e) => e.id),
-						...report.oscillatingComponents
-					])
-				].filter((elementId) => !listed.includes(elementId))
+			: convergenceNamedIds(report, ws.project).filter((elementId) => !listed.includes(elementId))
 	);
 
 	const time = $derived(

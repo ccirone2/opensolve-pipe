@@ -45,6 +45,7 @@ import {
 } from './labels';
 import { reliefStateLabel } from './relief';
 import {
+	digitsApart,
 	displayUnit,
 	formatNumber,
 	fromSI,
@@ -102,13 +103,13 @@ const SUPERSCRIPT: Readonly<Record<string, string>> = {
 };
 
 /**
- * A result number: 4 significant figures (at least `decimals` decimals when given), and very
- * small or large numbers as 2.555×10⁻⁶ instead of "2.555e-6".
+ * A result number: 4 significant figures, or `digits` (at least `decimals` decimals when given),
+ * and very small or large numbers as 2.555×10⁻⁶ instead of "2.555e-6".
  */
-export function formatResultNumber(value: number, decimals = 0): string {
+export function formatResultNumber(value: number, decimals = 0, digits = RESULT_DIGITS): string {
 	if (!Number.isFinite(value)) return '—';
 	if (value === 0) return '0';
-	const text = formatNumber(value, RESULT_DIGITS);
+	const text = formatNumber(value, digits);
 	const exponent = /^(-?[\d.]+)e([+-]?\d+)$/.exec(text);
 	if (exponent) {
 		const power = (exponent[2] ?? '').replace('+', '');
@@ -500,23 +501,93 @@ const SI_CATEGORY: Readonly<Record<string, UnitCategory>> = {
 };
 
 /**
+ * The most significant figures siText shows of a value converted to a display unit: the decimal
+ * digits a double holds (IEEE 754 binary64, C's DBL_DIG: every decimal of 15 figures reads back
+ * from the double nearest it), the API's own bound on its prints (status._window: "no print of 15
+ * digits or fewer").
+ */
+const SHOWN_DIGITS_MAX = 15;
+
+/** A superscript digit or minus sign as the plain character (SUPERSCRIPT's inverse). */
+const FROM_SUPERSCRIPT: Readonly<Record<string, string>> = Object.fromEntries(
+	Object.entries(SUPERSCRIPT).map(([plain, superscript]) => [superscript, plain])
+);
+
+/** The number a result number shows, read back: "1.235×10⁻⁵" is 1.235e-5 (formatResultNumber). */
+function shownNumber(text: string): number {
+	const [mantissa = '', power] = text.split('×10');
+	if (power === undefined) return Number(mantissa);
+	return Number(`${mantissa}e${[...power].map((c) => FROM_SUPERSCRIPT[c] ?? c).join('')}`);
+}
+
+/**
  * Text from the API with SI quantities ("0.0475 m³/s", "-52340.5 Pa", "0.1023 m") shown in the
  * display units. The unit symbol decides the conversion; a length shortly after "D_" or
  * "diameter" is shown in the diameter unit (both are lengths, so the number is right either
  * way). A pressure keeps the gauge or absolute wording of the text: no marker is added. A
  * quantity whose value in the display unit is not a finite number (a head near the largest
  * double, -1.79769e+308 m, is -5.9e308 ft) is kept as the text quotes it, never shown as "—".
+ *
+ * Each quantity is shown to 4 significant figures, or, where 4 would show it as the same number
+ * as another quantity of its kind in the text that the text writes as another number, to the
+ * fewest more at which it reads apart from every such quantity (units.ts digitsApart, the numbers
+ * shown compared as numbers). Rounding to a common number of figures is monotone, and a quantity
+ * told apart from another at some number of figures stays on its side when either is shown to
+ * more, so the text keeps the order and the separation of the numbers it quotes: a window the
+ * convergence words say fell, from 1.2349e-05 m³/s to 1.23478e-05 m³/s, never reads as no fall in
+ * L/s or gpm, nor a last value above its stop tolerance (1.23477e-05 m³/s) as at it
+ * (status._window, proposal solver-limits.md §3 D6a; the review of slice D, D-web-2). Every other
+ * quantity reads as at 4 figures. A converted value is shown to at most SHOWN_DIGITS_MAX figures:
+ * past them its figures are the rounding of the conversion, not the API's number (0.808 m reads
+ * 31.81102362204725 in at 16, where 0.808/0.0254 is 31.811023622047244…). Where those cannot tell
+ * two apart (prints of 15 figures or more, the API's own last resort beside a value a few doubles
+ * away), the text's quantities of that kind keep the numbers and the unit it quotes.
  */
 export function siText(text: string, prefs: UnitPreferences): string {
 	const f = new Formatter(prefs);
-	return text.replace(SI_QUANTITY, (whole, value: string, unit: string, offset: number) => {
+	// Each quantity the text quotes, with its kind; null where it is kept as quoted.
+	const quantities = [...text.matchAll(SI_QUANTITY)].map((match) => {
+		const [, value = '', unit = ''] = match;
 		const si = Number(value);
 		let category = SI_CATEGORY[unit];
-		if (!category || !Number.isFinite(si)) return whole;
-		const before = text.slice(Math.max(0, offset - 40), offset);
+		if (!category || !Number.isFinite(si)) return null;
+		const before = text.slice(Math.max(0, match.index - 40), match.index);
 		if (category === 'length' && /D_\w|diameter/i.test(before)) category = 'diameter';
-		if (!Number.isFinite(fromSI(si, displayUnit(category, prefs)))) return whole;
-		return f.value(si, category);
+		if (!Number.isFinite(fromSI(si, displayUnit(category, prefs)))) return null;
+		return { si, category };
+	});
+	const kept = new Set<UnitCategory>();
+	const read = new Map<string, string>();
+	const digits = quantities.map((quantity) => {
+		if (!quantity) return RESULT_DIGITS;
+		const { si, category } = quantity;
+		const others = quantities.flatMap((q) => (q?.category === category ? [q.si] : []));
+		/** The number shown, read back, as text: equal for one number however it is written. */
+		const show = (value: number, sig: number) => {
+			const key = `${category} ${value} ${sig}`;
+			let shown = read.get(key);
+			if (shown === undefined) {
+				shown = String(shownNumber(f.num(value, category, sig)));
+				read.set(key, shown);
+			}
+			return shown;
+		};
+		const sig = digitsApart(si, others, show);
+		if (
+			sig > SHOWN_DIGITS_MAX ||
+			others.some((other) => other !== si && show(other, sig) === show(si, sig))
+		) {
+			kept.add(category);
+		}
+		return sig;
+	});
+	let index = 0;
+	return text.replace(SI_QUANTITY, (whole) => {
+		const quantity = quantities[index];
+		const sig = digits[index];
+		index += 1;
+		if (!quantity || kept.has(quantity.category)) return whole;
+		return f.value(quantity.si, quantity.category, { digits: sig });
 	});
 }
 
@@ -630,6 +701,11 @@ export interface Table {
 	groups?: RowGroup[];
 }
 
+/** How a value is shown: its unit label's marker, and its significant figures (default 4). */
+export interface ValueOptions extends LabelOptions {
+	digits?: number;
+}
+
 /** Formats SI values in the display units of a project. */
 export class Formatter {
 	readonly prefs: UnitPreferences;
@@ -639,14 +715,14 @@ export class Formatter {
 	}
 
 	/**
-	 * Number only, in the category's display unit: 4 significant figures, and for lengths and
-	 * heads at least HEAD_RESOLUTION; "—" for none.
+	 * Number only, in the category's display unit: 4 significant figures, or `digits`, and for
+	 * lengths and heads at least HEAD_RESOLUTION; "—" for none.
 	 */
-	num(si: number | null | undefined, category: UnitCategory): string {
+	num(si: number | null | undefined, category: UnitCategory, digits = RESULT_DIGITS): string {
 		if (si === null || si === undefined || !Number.isFinite(si)) return '—';
 		const unit = displayUnit(category, this.prefs);
 		const decimals = category === 'head' || category === 'length' ? headDecimals(unit) : 0;
-		return formatResultNumber(fromSI(si, unit), decimals);
+		return formatResultNumber(fromSI(si, unit), decimals, digits);
 	}
 
 	/**
@@ -663,9 +739,9 @@ export class Formatter {
 		return this.num(si, category);
 	}
 
-	/** Number with its unit label: "245.2 kPa(g)". */
-	value(si: number | null | undefined, category: UnitCategory, options: LabelOptions = {}): string {
-		const text = this.num(si, category);
+	/** Number with its unit label: "245.2 kPa(g)"; to `options.digits` significant figures. */
+	value(si: number | null | undefined, category: UnitCategory, options: ValueOptions = {}): string {
+		const text = this.num(si, category, options.digits);
 		if (text === '—') return text;
 		const unit = displayUnit(category, this.prefs);
 		const label = unitLabel(category, unit, options);

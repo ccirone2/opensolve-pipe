@@ -86,14 +86,15 @@ solve, and the system duty check compares its rise with the duty's. Where a cont
 at its switch at the duty's flow (``valve_at_switch``), the rise is undetermined there and every
 rise on one side of the open valve's holds: the curve is vertical, and the check agrees when the
 duty's rise lies on that side (open-defects-2.md §3 C2). Where the move engine refuses that claim
-(something may bound the pressure the valve frees, so that only a segment of rises holds), the
-point keeps its rise with the valve kept (``SystemCurvePointResult.kept_switch``), and a duty
-beyond it on the valve's side is worded as evidence of the segment, not agreeing
-(solver-limits.md §6.1 B2-5, ``_system_duty_check``). After the grid come the limit points, as
-each pump's system curve has them (``system_curve.limit_flows`` with the station's forced link,
-open-defects-2.md §3 C3; loose-ends.md §2 SC-4): where the range beyond the station's flow limit,
-or below its floor, begins, at no grid flow and not at the duty's, each solved alone from the
-network's initial state.
+(something may bound the pressure the valve frees, so that only a segment of rises may hold, or
+the engine cannot show the move), the point keeps its rise with the valve kept
+(``SystemCurvePointResult.kept_switch``), and a duty beyond it on the valve's side is worded as
+evidence of the segment, not agreeing (solver-limits.md §6.1 B2-5, ``_system_duty_check``).
+After the grid come the limit points, as each pump's system curve has them
+(``system_curve.limit_flows`` with the station's forced link, open-defects-2.md §3 C3;
+loose-ends.md §2 SC-4): where the range beyond the station's flow limit, or below its floor,
+begins, at no grid flow and not at the duty's, each solved alone from the network's initial
+state.
 """
 
 import dataclasses

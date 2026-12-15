@@ -17,29 +17,37 @@ valves (their rule is the check valve's, relative), and starts the cut's element
 
 Each new vertical asserts the open head in closed form and is pinned by /solve with the pump on a
 steep curve through the limit flow: 1 m below the foot no steady state carries the flow, 100 m
-above it one does. Each refusal is pinned where only a segment holds. The networks are the
+above it one does. Each refusal of a segment is pinned where only the segment holds; the
+conservative refusals (a closed PRV with a forward head in the moving part, the move budget)
+are pinned holding, true verticals lost. The networks are the
 design's and its review's (scratch layouts, copied here), every pipe the helpers' 0.1 m pipe,
-every tee ideal, every valve ideal (no resistance given, no loss fully open), at z = 0. The
-heads are closed forms written out here: the Darcy–Weisbach losses of the helpers' pipes
-(``test_system_curve_reasons.pipe_loss``, f from ``fluids.friction.Colebrook``) plus reservoir
-levels, and a PRV's (PSV's) held head p_set/(ρg) plus the velocity head of its outlet (inlet)
-pipe; a pipe carrying no flow, an element open at zero flow and an ideal tee lose nothing, a
-pump open at zero flow gives its shutoff head, a relief valve at zero flow loses its set
-pressure's head Δp_s/(ρg) (CLAUDE.md D23: h(0) = h_set), and a reservoir without fittings has no
-entrance or exit loss (D10). The other numbers are test inputs.
+every tee ideal but the Crane tee of the Crane-tee tests, every valve ideal (no resistance
+given, no loss fully open), at z = 0. The heads are closed forms written out here: the
+Darcy–Weisbach losses of the helpers' pipes (``test_system_curve_reasons.pipe_loss``, f from
+``fluids.friction.Colebrook``) plus reservoir levels, a PRV's (PSV's) held head p_set/(ρg) plus
+the velocity head of its outlet (inlet) pipe, and a Crane tee's branch K at no branch flow
+(``fluids.fittings``) times the run's velocity head; a pipe carrying no flow, an element open
+at zero flow and an ideal tee lose nothing, a pump open at zero flow gives its shutoff head, a
+relief valve at zero flow loses its set pressure's head Δp_s/(ρg) (CLAUDE.md D23: h(0) =
+h_set), and a reservoir without fittings has no entrance or exit loss (D10). The other numbers
+are test inputs.
 """
 
 import importlib
+import itertools
 import math
+import time
 from typing import Any, Literal
 
 import pytest
+from fluids.fittings import K_branch_converging_Crane, K_branch_diverging_Crane
 
 from opensolve_pipe.models.api import SolveOptions
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.pump_groups import group_system_curve
 from opensolve_pipe.services.solver import solve_project, system_curve
+from opensolve_pipe.services.solver.budget import Budget, SolveCancelledError, use_budget
 from opensolve_pipe.services.solver.builder import build_network
 from opensolve_pipe.services.solver.system_curve import MOVE_CHECKS, KeptSwitch, flow_limit
 
@@ -458,6 +466,95 @@ def test_a_relief_valve_open_at_its_set_difference_reopens_against_a_lower_head(
     _pinned_vertical(net, Q, foot)
 
 
+# --------------------------------------------------------------------------- B2-3: Crane tees
+
+
+def _crane_standby(checks: tuple[str, ...], r1: float = 20.0) -> Project:
+    """``_frame`` with T1 a Crane tee (a tee's default loss model, TSD §5.4) and R1 at ``r1``:
+    R0 (20 m) -> L0 -> the check valves ``checks`` on 1 m spools -> L3 -> T1's branch."""
+    comps = [
+        reservoir("R1", level=r1),
+        pump(),
+        tee("T1", loss_model="crane"),
+        reservoir("R0", level=20.0),
+        *[valve(c, "check") for c in checks],
+        assigned_flow("D1", Q),
+    ]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("T1", "run_inlet"), length=10.0),
+        connection("L4", ("T1", "run_outlet"), ("D1", "port_1"), length=10.0),
+        connection("L0", ("R0", "port_1"), (checks[0], "inlet"), length=10.0),
+        *[
+            connection(f"L{a}", (a, "outlet"), (b, "inlet"), length=1.0)
+            for a, b in itertools.pairwise(checks)
+        ],
+        connection("L3", (checks[-1], "outlet"), ("T1", "branch"), length=10.0),
+    ]
+    return _net(comps, conns)
+
+
+def _crane_head_and_band(r1: float) -> tuple[float, float]:
+    """The head across PU as solved at Q in ``_crane_standby``, and how far below it heads hold
+    too, both in closed form. T1's branch carries no flow and lies at R0's 20 m (the check valves
+    open at zero flow, L0 and L3 carrying nothing), and T1 holds that leg at zero flow while the
+    branch port lies between its zero-flow limits (``status._dead_band``, TSD §5.4): the run's
+    EGL − K_d v²/(2g), flow just out through the branch (diverging), and + K_c v²/(2g), flow just
+    in (converging), K_d = K_branch_diverging_Crane and K_c = K_branch_converging_Crane at no
+    branch flow (fluids: 1.0 and −0.9 here; the run's K is 0 there), v the run's velocity at Q.
+    The solve has the branch at the diverging limit, so the head is 20 − r1 + K_d v²/(2g)
+    + 2 h(Q) (L1 and L2), and the line may fall (K_d + K_c) v²/(2g), 0.0331 m, with the standby
+    closed and the leg held."""
+    k_d = K_branch_diverging_Crane(0.1, 0.1, Q, 0.0, 90.0)
+    k_c = K_branch_converging_Crane(0.1, 0.1, Q, 0.0, 90.0)
+    return 20.0 - r1 + k_d * velocity_head(Q) + 2.0 * h(Q), (k_d + k_c) * velocity_head(Q)
+
+
+def _d6(head: float) -> float:
+    """D6's allowance on a head, m: 0.5 % or 0.01 m, whichever is looser (CLAUDE.md D6)."""
+    return max(0.005 * abs(head), 0.01)
+
+
+@pytest.mark.parametrize("checks", [("CA",), ("CA", "CB", "CC")])
+def test_a_standby_through_a_crane_tee_keeps_its_head_where_its_band_passes_d6(
+    checks: tuple[str, ...],
+) -> None:
+    """The adversarial review's BE-ADV-2: T1's branch leg at zero flow is no join for a lower
+    head. The line may fall by T1's zero-flow band, 0.0331 m, with the leg held and the standby
+    closed (/solve holds Q half the band below the head as solved), more than D6 allows there
+    (0.01 m of 1.5315 m), so no vertical from that head is claimed and the point keeps it.
+    ``_lower_may_hold`` took the leg as a join, reopened the check valves against R0 and claimed
+    'lower' at 1.5315 m: with one check valve on 1.6.6 too, and with three once B-engine dragged
+    the pockets between them."""
+    net = _crane_standby(checks)
+    head, band = _crane_head_and_band(20.0)
+    assert band > _d6(head)  # the case's premise
+    at = _limit_point(net)
+    assert at.reason is None, at.message
+    assert (at.flow, at.converged) == (Q, True)
+    assert at.head == pytest.approx(head, rel=1e-5)
+    assert _holds(net, Q, head - 0.5 * band), "a head inside the band below does not hold"
+    assert not _holds(net, Q, head - 1.0), "1 m below holds"
+    assert _holds(net, Q, head + 100.0), "100 m above does not hold"
+
+
+@pytest.mark.parametrize("checks", [("CA",), ("CA", "CB", "CC")])
+def test_a_standby_through_a_crane_tee_is_a_vertical_where_its_band_lies_within_d6(
+    checks: tuple[str, ...],
+) -> None:
+    """A guard for D6's allowance: with R1 at 10 m (test input) the head as solved is 11.5315 m,
+    and T1's band, 0.0331 m, lies within D6 of it (0.0577 m), the same answer (CLAUDE.md D13),
+    so the leg is taken as a join and the vertical from that head stands, as with an ideal tee."""
+    net = _crane_standby(checks, r1=10.0)
+    head, band = _crane_head_and_band(10.0)
+    assert band <= _d6(head)  # the case's premise
+    at = _limit_point(net)
+    assert at.flow == Q
+    _assert_vertical(at, checks[-1:], head)
+    assert _holds(net, Q, head - 0.5 * band)  # within D6 of the foot: the same answer
+    _pinned_vertical(net, Q, head)
+
+
 # --------------------------------------------------------------------------- B2-4: ORD2
 
 
@@ -564,11 +661,11 @@ def test_an_fcv_switch_whose_freed_pressure_a_prv_bounds_keeps_its_head() -> Non
     S3's supply into T1 only while its outlet, T1 + h(0.01, L8), is at or below its held head
     p_set/(ρg) + v²/2g(0.01): above, it turns active and holds T1 there. So only heads up to
     Δ_top = p_set/(ρg) + v²/2g(0.01) − 20 − 2 h(0.03) − h(0.01) ≈ 7.94 m above the open one hold
-    (a segment), which no one-sided bound says. 1.6.2 to 1.6.6 claimed a vertical there; the move
-    engine refuses it (VP would turn active with the pump's own side held), and the point keeps
-    its head, the limit point and the grid point at 0.02 alike, VF kept at its switch
-    (``KeptSwitch``). Pinned: 2 m above the open head holds, 10 m above does not (8 m would sit
-    0.05 m past the top, the review's finding)."""
+    (a segment), which no one-sided bound says. 1.1.0 to 1.6.6 claimed a vertical there (at the
+    grid point; at the limit point from 1.6.2); the move engine refuses it (VP would turn active
+    with the pump's own side held), and the point keeps its head, the limit point and the grid
+    point at 0.02 alike, VF kept at its switch (``KeptSwitch``). Pinned: 2 m above the open head
+    holds, 10 m above does not (8 m would sit 0.05 m past the top, the review's finding)."""
     net = _q3()
     head = 2.0 * h(0.03) + 2.0 * h(0.02)
     top = P_VP / (DENSITY * G) + velocity_head(0.01) - 20.0 - 2.0 * h(0.03) - h(0.01)
@@ -748,9 +845,10 @@ def test_open_prvs_in_series_each_turn_active_on_the_way_up(far_first: bool) -> 
     setting and holds the side beyond it, while the rest rises on: every higher head holds. The
     engine lets an open PRV passing flow inside the rising part turn active at a bridge once
     everything still moving has been shown to move up to its setting (phase 1, which meets the
-    other PRVs and lets each turn active in turn: nested). Listed from the far end, each PRV's
-    phase 1 meets the ones nearer the pump. On 1.6.6 an open PRV in the rising part refused
-    ('its outlet rises to its setting'), and the point kept its one head."""
+    other PRVs and lets each turn active in turn: nested), PA first however they are listed
+    (``test_open_prvs_in_series_take_n_plus_one_moves_in_either_listed_order``). On 1.6.6 an
+    open PRV in the rising part refused ('its outlet rises to its setting'), and the point kept
+    its one head."""
     net = _prv_chain(far_first)
     foot = 2.0 * h(Q)
     at = _limit_point(net)
@@ -803,8 +901,9 @@ def test_prv_zones_off_one_header_turn_active_in_any_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Three PRV zones off the header behind the standby: as T1 rises each zone's PRV may reach
-    its setting before or after the others, and the engine checks each order, 2³ moves: all
-    hold, so every head from 2 h(Q, 10 m) up holds (on 1.6.6 an open PRV in the rising part
+    its setting before or after the others, and the engine checks each set of them that may
+    have reached its setting, 2³ moves, which covers every order (3! of them): all hold, so
+    every head from 2 h(Q, 10 m) up holds (on 1.6.6 an open PRV in the rising part
     refused, keeping one head)."""
     calls = _counted(monkeypatch)
     net = _prv_zones(3)
@@ -819,12 +918,14 @@ def test_prv_zones_off_one_header_turn_active_in_any_order(
 def test_the_engine_checks_at_most_move_checks_moves_and_then_keeps_the_head(
     k: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With k PRV zones the orders in which they may reach their settings are 2^k, each a move
-    the engine checks (12 zones took about 1.1 s, and 18 PRVs in series listed from the far end
-    48 s, before the budget), and the engine runs between solves, outside the request's time
-    budget. Past ``MOVE_CHECKS`` (256: every order of 8 such valves) the test refuses,
+    """With k PRV zones the sets of them that may have reached their settings are 2^k, each a
+    move the engine checks (12 zones took about 1.1 s, and 18 PRVs in series listed from the far
+    end 48 s, before the budget). Past ``MOVE_CHECKS`` (2^8 = 256) the test refuses,
     conservatively, and the point keeps its head, 2 h(Q, 10 m), as on 1.6.6; the vertical is
-    true (pinned 1 m below and 100 m above), a loss the refusal accepts."""
+    true (pinned 1 m below and 100 m above), a loss the refusal accepts. The budget bounds the
+    moves; each move's cost and the request's time budget are
+    ``test_one_move_checks_each_link_a_bounded_number_of_times`` and
+    ``test_the_request_s_deadline_stops_the_move_engine``'s."""
     calls = _counted(monkeypatch)
     net = _prv_zones(k)
     at = _limit_point(net)
@@ -833,6 +934,374 @@ def test_the_engine_checks_at_most_move_checks_moves_and_then_keeps_the_head(
     assert calls[0] <= MOVE_CHECKS
     if k == 9:
         _pinned_vertical(net, Q, at.head)
+
+
+# --------------------------------------------------------------------------- the review: cost
+
+
+def _zones_and_pockets(k: int, n: int) -> Project:
+    """The review's network costnet (BE-COST): ``_prv_zones(k)``'s zones fed from a tee TC
+    (T1 -> LC (1 m) -> TC's run) and, off TC's branch, a dead end of n check valves K1 … Kn on
+    1 m spools (C1 … Cn) closed by a plug PE (CE): at the limit each check valve passes nothing,
+    so the n pockets between them are dragged along by every move that raises TC."""
+    comps: list[dict[str, Any]] = [tee("TC")]
+    conns = [connection("LC", ("T1", "run_outlet"), ("TC", "run_inlet"), length=1.0)]
+    feed = ("TC", "run_outlet")
+    for i in range(1, k + 1):
+        comps += [
+            valve(f"Z{i}", "prv", setpoint=(40.0 + i) * DENSITY * G),
+            assigned_flow(f"D{i}", Q / k),
+        ]
+        if i < k:
+            comps.append(tee(f"H{i}"))
+            conns += [
+                connection(f"S{i}", feed, (f"H{i}", "run_inlet"), length=1.0),
+                connection(f"B{i}", (f"H{i}", "branch"), (f"Z{i}", "inlet"), length=1.0),
+            ]
+            feed = (f"H{i}", "run_outlet")
+        else:
+            conns.append(connection(f"B{i}", feed, (f"Z{i}", "inlet"), length=1.0))
+        conns.append(connection(f"E{i}", (f"Z{i}", "outlet"), (f"D{i}", "port_1"), length=1.0))
+    end = ("TC", "branch")
+    for j in range(1, n + 1):
+        comps.append(valve(f"K{j}", "check"))
+        conns.append(connection(f"C{j}", end, (f"K{j}", "inlet"), length=1.0))
+        end = (f"K{j}", "outlet")
+    comps.append(plug("PE"))
+    conns.append(connection("CE", end, ("PE", "port_1"), length=1.0))
+    return _standby_to(comps, conns)
+
+
+def test_one_move_checks_each_link_a_bounded_number_of_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The review's BE-COST and BE-ADV-1: ``MOVE_CHECKS`` bounds the moves, and each move must
+    cost O(links), so that the engine's work is bounded too. Here 8 zones take 2^8 moves (the
+    vertical from 2 h(Q, 10 m), admitted at exactly ``MOVE_CHECKS``) and every move drags the
+    100 pockets of the dead end along. A move takes the links from a queue: every link once, the
+    links of a part again when it starts moving, every link again at a valve's detach (itself a
+    counted move), so at most 6 link checks per link and move. B-engine rescanned every link
+    after each drag, O(pockets × links) per move: 4,151,012 checks here, against 408,576, and at
+    the schema's 1,000 components /solve held a worker 240.8 s past the 45 s budget."""
+    calls = _counted(monkeypatch)
+    real = sc_module._link_change
+    checked = [0]
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        checked[0] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sc_module, "_link_change", counting)
+    net = _zones_and_pockets(8, 100)
+    links = len(build_network(net, fluid_properties(net.fluid)).network.links)
+    _assert_vertical(_limit_point(net), ("V1",), 2.0 * h(Q))
+    assert calls[0] == MOVE_CHECKS
+    assert checked[0] <= 6 * links * calls[0], (checked[0], links, calls[0])
+
+
+def _expiring(monkeypatch: pytest.MonkeyPatch, budget: Budget, how: str) -> None:
+    """Make the request's budget run out (``how``: 'deadline') or its client go ('cancel') as
+    soon as the move engine starts, and not before."""
+    real = sc_module._drags_freely
+
+    def expire(*args: Any, **kwargs: Any) -> bool:
+        if how == "deadline":
+            budget.deadline = time.monotonic() - 1.0
+        else:
+            budget.cancelled.set()
+        return bool(real(*args, **kwargs))
+
+    monkeypatch.setattr(sc_module, "_drags_freely", expire)
+
+
+def test_the_request_s_deadline_stops_the_move_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine runs between solves, so it must check the request's time budget itself
+    (``budget.check_budget``, the review's BE-COST): a deadline that passes once the engine has
+    started stops it, and the point is 'not computed', as one whose solve ran out of time
+    (8 zones: 256 moves, each checking the budget). B-engine never checked it, and the point
+    gave its vertical however long the engine took."""
+    budget = Budget(deadline=time.monotonic() + 3600.0, seconds=45.0)
+    _expiring(monkeypatch, budget, "deadline")
+    with use_budget(budget):
+        at = _limit_point(_prv_zones(8))
+    assert at.reason is not None
+    assert at.reason.code == "not_computed", at.message
+
+
+def test_a_client_that_goes_stops_the_move_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A client's disconnect reaches the engine too: the request stops (SolveCancelledError, as
+    in a solve), where B-engine ran the engine to its end."""
+    budget = Budget(deadline=None)
+    _expiring(monkeypatch, budget, "cancel")
+    with use_budget(budget), pytest.raises(SolveCancelledError):
+        _limit_point(_prv_zones(8))
+
+
+# --------------------------------------------------------------------------- the review: order
+
+
+def _listed_in_reverse(net: Project) -> Project:
+    """``net`` with its components and its connections each listed in reverse order."""
+    data = net.model_dump(by_alias=True, mode="json")
+    data["components"].reverse()
+    data["connections"].reverse()
+    return Project.model_validate(data)
+
+
+def _prv_series(n: int, far_first: bool) -> Project:
+    """n open PRVs in series between T1 and D1 (Q): T1 -> L4 -> P1 -> S1 (1 m) -> P2 -> … ->
+    Pn -> L6 -> D1, Pi set to (40 + n + 1 − i) m of the helpers' fluid. ``far_first``: the
+    PRVs and their connections listed from D1's end (the integrator's chain.py)."""
+    prvs = [valve(f"P{i}", "prv", setpoint=(41.0 + n - i) * DENSITY * G) for i in range(1, n + 1)]
+    conns = [connection("L4", ("T1", "run_outlet"), ("P1", "inlet"), length=10.0)]
+    conns += [
+        connection(f"S{i}", (f"P{i}", "outlet"), (f"P{i + 1}", "inlet"), length=1.0)
+        for i in range(1, n)
+    ]
+    conns.append(connection("L6", (f"P{n}", "outlet"), ("D1", "port_1"), length=10.0))
+    if far_first:
+        prvs, conns = prvs[::-1], conns[::-1]
+    return _standby_to([*prvs, assigned_flow("D1", Q)], conns)
+
+
+@pytest.mark.parametrize("far_first", [False, True])
+@pytest.mark.parametrize("n", [9, 12, 30])
+def test_open_prvs_in_series_take_n_plus_one_moves_in_either_listed_order(
+    n: int, far_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``test_open_prvs_in_series_each_turn_active_on_the_way_up`` with n PRVs. The engine takes
+    the links nearest the moving pump port first, ids breaking ties (a canonical order, the
+    review's BE-ORDER), so P1 turns active first; its phase 1 meets P2, nested, and so on, and
+    each phase 2 holds the side beyond its valve with no valve left to meet: n + 1 moves however
+    the project lists them. B-engine took the links in the order the project listed them, and
+    from the far end each phase 2 met the valves nearer the pump again, 2^n moves: past
+    ``MOVE_CHECKS`` (n ≥ 9) it refused and kept the head, where listed from the pump it claimed
+    the vertical (the integrator's record), so the answer depended on the listing."""
+    calls = _counted(monkeypatch)
+    net = _prv_series(n, far_first)
+    foot = 2.0 * h(Q)
+    at = _limit_point(net)
+    _assert_vertical(at, ("V1",), foot)
+    assert at.message == _closed("check valve 'V1'", at.reason.open_head)
+    assert calls[0] == n + 1
+    if n == 9:
+        _pinned_vertical(net, Q, foot)
+
+
+def _zone_chains(k: int, m: int) -> Project:
+    """k zones off one header, each through m open PRVs in series (the verifier's fanchain):
+    T1 -> H1 -> … -> H(k−1) (tees on 1 m spools), the i-th tee's branch (the last zone off
+    H(k−1)'s run outlet) -> Ci_1 (1 m) -> Zi_1 -> Ci_2 -> … -> Zi_m -> Ei (1 m) -> Di (Q/k),
+    Zi_j set to (40 + i + m − j) m of the helpers' fluid."""
+    comps: list[dict[str, Any]] = []
+    conns: list[dict[str, Any]] = []
+    feed = ("T1", "run_outlet")
+    for i in range(1, k + 1):
+        if i < k:
+            comps.append(tee(f"H{i}"))
+            conns.append(connection(f"S{i}", feed, (f"H{i}", "run_inlet"), length=1.0))
+            end, feed = (f"H{i}", "branch"), (f"H{i}", "run_outlet")
+        else:
+            end = feed
+        for j in range(1, m + 1):
+            comps.append(valve(f"Z{i}_{j}", "prv", setpoint=(40.0 + i + m - j) * DENSITY * G))
+            conns.append(connection(f"C{i}_{j}", end, (f"Z{i}_{j}", "inlet"), length=1.0))
+            end = (f"Z{i}_{j}", "outlet")
+        comps.append(assigned_flow(f"D{i}", Q / k))
+        conns.append(connection(f"E{i}", end, (f"D{i}", "port_1"), length=1.0))
+    return _standby_to(comps, conns)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("k", "m"), [(3, 3), (9, 1)])
+def test_prv_zones_give_one_answer_in_either_listed_order(
+    k: int, m: int, reverse: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Zones keep their cost in any order. Taken nearest the pump first, a zone's valves turn
+    active in their order along it, so a move is checked for each count of them, 0 to m, that
+    may have reached their settings in each zone, independently of the others': (m + 1)^k
+    moves. 3 zones of 3 PRVs in series take 4³ = 64 in either listed order and give the
+    vertical, which B-engine admitted listed from the pump and refused listed from the far end
+    (the verifier's fanchain). 9 zones of one take 2⁹ and are refused in either order, the head
+    2 h(Q, 10 m) kept (a true vertical lost, ``test_the_engine_checks_at_most_move_checks_moves_
+    and_then_keeps_the_head``)."""
+    calls = _counted(monkeypatch)
+    net = _zone_chains(k, m)
+    if reverse:
+        net = _listed_in_reverse(net)
+    at = _limit_point(net)
+    if (m + 1) ** k <= MOVE_CHECKS:
+        _assert_vertical(at, ("V1",), 2.0 * h(Q))
+        assert at.message == _closed("check valve 'V1'", at.reason.open_head)
+        assert calls[0] == (m + 1) ** k
+    else:
+        assert (at.reason, at.message, at.converged) == (None, "", True)
+        assert at.head == pytest.approx(2.0 * h(Q), rel=1e-5)
+        assert calls[0] <= MOVE_CHECKS
+
+
+def _pocket_across_a_prv(vp_first: bool) -> Project:
+    """The review's network orddrag (BE-ORDER): T1 -> L4 -> PRV VP (60 m of the helpers' fluid,
+    open, passing Q) -> L5 (1 m) -> TH1 -> L6 (1 m) -> TH2 -> L7 -> D1 (Q); a pocket TQ (a plug
+    PQ on its run outlet) hangs on TH2 by check valve CA (TH2's branch -> La -> CA -> Lb -> TQ)
+    and returns to TH1 by check valve CB (TQ's branch -> Ld -> CB -> Le -> TH1's branch), each
+    on 1 m spools, both passing nothing. ``vp_first``: VP listed before CA and CB, else after."""
+    vp = [valve("VP", "prv", setpoint=60.0 * DENSITY * G)]
+    checks = [valve("CA", "check"), valve("CB", "check")]
+    comps = (vp + checks if vp_first else checks + vp) + [
+        tee("TH1"),
+        tee("TH2"),
+        tee("TQ"),
+        plug("PQ"),
+        assigned_flow("D1", Q),
+    ]
+    conns = [
+        connection("L4", ("T1", "run_outlet"), ("VP", "inlet"), length=10.0),
+        connection("L5", ("VP", "outlet"), ("TH1", "run_inlet"), length=1.0),
+        connection("L6", ("TH1", "run_outlet"), ("TH2", "run_inlet"), length=1.0),
+        connection("L7", ("TH2", "run_outlet"), ("D1", "port_1"), length=10.0),
+        connection("La", ("TH2", "branch"), ("CA", "inlet"), length=1.0),
+        connection("Lb", ("CA", "outlet"), ("TQ", "run_inlet"), length=1.0),
+        connection("Lc", ("TQ", "run_outlet"), ("PQ", "port_1"), length=1.0),
+        connection("Ld", ("TQ", "branch"), ("CB", "inlet"), length=1.0),
+        connection("Le", ("CB", "outlet"), ("TH1", "branch"), length=1.0),
+    ]
+    return _standby_to(comps, conns)
+
+
+@pytest.mark.parametrize("vp_first", [True, False])
+def test_a_pocket_dragged_before_a_detach_stays_put_after_it_in_either_order(
+    vp_first: bool,
+) -> None:
+    """The review's BE-ORDER. At Q, V1 (the cut) is open at zero flow, T1 at R0's 20 m, the head
+    2 h(Q, 10 m); VP open passes Q, so TH1 and TH2 lie on its outlet side, the pocket TQ at TH2's
+    level (CA open at zero flow, CB closed by L6's loss). Closed, V1 lets T1 rise: VP's outlet
+    side rises with it until VP turns active and holds it, the pocket dragged up with it by CA
+    and staying put with it after, so every higher head holds. A drag made while the held side
+    moved must not outlive the detach: B-engine kept TQ moving after VP held TH1, so CB, from TQ
+    into TH1, 'opened' and the move was refused, where VP was listed after CA and CB (the
+    pocket met first) and admitted where listed before. 1.6.6 kept one head in both orders."""
+    net = _pocket_across_a_prv(vp_first)
+    foot = 2.0 * h(Q)
+    at = _limit_point(net)
+    _assert_vertical(at, ("V1",), foot)
+    assert at.message == _closed("check valve 'V1'", at.reason.open_head)
+    _pinned_vertical(net, Q, foot)
+
+
+# --------------------------------------------------------------------------- the review: J2
+
+
+def _j2(reverse: bool) -> Project:
+    """The skeptics' network J2: R1 (20 m) -> L1 -> PU -> L2 -> T1 -> L4 -> D1 (Q); R0 (20 m) ->
+    L0 -> FCV V1 of setpoint 0 -> L3 -> T1's branch. ``reverse``: the components and the
+    connections listed in reverse (the review's order; the listed one does not converge at the
+    limit on the default OpenBLAS kernels)."""
+    comps = [
+        reservoir("R1", level=20.0),
+        pump(),
+        tee("T1"),
+        reservoir("R0", level=20.0),
+        valve("V1", "fcv", setpoint=0.0),
+        assigned_flow("D1", Q),
+    ]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("T1", "run_inlet"), length=10.0),
+        connection("L0", ("R0", "port_1"), ("V1", "inlet"), length=10.0),
+        connection("L3", ("V1", "outlet"), ("T1", "branch"), length=10.0),
+        connection("L4", ("T1", "run_outlet"), ("D1", "port_1"), length=10.0),
+    ]
+    if reverse:
+        comps.reverse()
+        conns.reverse()
+    return _net(comps, conns)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_an_fcv_of_setpoint_zero_across_the_cut_claims_no_vertical(reverse: bool) -> None:
+    """The review's BE-J2, older than B-engine. Where J2's limit point converges (listed in
+    reverse here; listed as given on OpenBLAS's Haswell kernels), V1 is open at zero flow, T1 at
+    R0's 20 m, the head 2 h(Q, 10 m). Lower heads hold too: an FCV of setpoint 0 that reopens
+    turns active at zero flow and holds any forward head across it, passing nothing, so T1 can
+    fall below R0. ``_lower_may_hold`` reopened V1 as a join, anchored T1 and claimed 'lower'
+    from that head (pins 0.05 m to 1 m below it hold); it now leaves such an FCV closed, and the
+    point keeps its head (a vertical both ways is B-bounds' 'both'). Listed in reverse it
+    converges on both kernels (measured), so that order is never passed by a point without a
+    head."""
+    net = _j2(reverse)
+    at = _limit_point(net)
+    assert at.reason is None or at.reason.code == "not_converged", at.message
+    assert at.head is not None or not reverse, at.message
+    if at.head is not None:
+        assert at.head == pytest.approx(2.0 * h(Q), rel=1e-5)
+        assert _holds(net, Q, at.head - 1.0), "1 m below the head does not hold"
+        assert _holds(net, Q, at.head + 100.0), "100 m above the head does not hold"
+
+
+# --------------------------------------------------------------------------- the review: a switch
+
+
+def _fcv_zones(k: int) -> Project:
+    """The review's network fcv_zones (BE-ADV-3): R1 (20 m) -> L1 -> PU -> a header of k tees
+    (LHi, 1 m), each tee's branch -> LPi (1 m) -> PRV Pi ((40 + i) m of the helpers' fluid) ->
+    LZi (1 m) -> Zi (0.002 m³/s) -> the last tee's run outlet -> LF -> FCV VF (0.006 m³/s) ->
+    L5 -> R2 (20 m). At 0.006 + 0.002 k m³/s VF passes its setpoint: a switch whose freed part,
+    VF held active, holds k open PRVs passing flow."""
+    comps = [
+        reservoir("R1", level=20.0),
+        pump(),
+        valve("VF", "fcv", setpoint=0.006),
+        reservoir("R2", level=20.0),
+    ]
+    conns = [connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0)]
+    feed = ("PU", "discharge")
+    for i in range(1, k + 1):
+        comps += [
+            tee(f"H{i}"),
+            valve(f"P{i}", "prv", setpoint=(40.0 + i) * DENSITY * G),
+            assigned_flow(f"Z{i}", 0.002),
+        ]
+        conns += [
+            connection(f"LH{i}", feed, (f"H{i}", "run_inlet"), length=1.0),
+            connection(f"LP{i}", (f"H{i}", "branch"), (f"P{i}", "inlet"), length=1.0),
+            connection(f"LZ{i}", (f"P{i}", "outlet"), (f"Z{i}", "port_1"), length=1.0),
+        ]
+        feed = (f"H{i}", "run_outlet")
+    conns += [
+        connection("LF", feed, ("VF", "inlet"), length=10.0),
+        connection("L5", ("VF", "outlet"), ("R2", "port_1"), length=10.0),
+    ]
+    return _net(comps, conns)
+
+
+@pytest.mark.parametrize("k", [8, 9])
+def test_a_switch_past_the_move_budget_keeps_its_head(
+    k: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's BE-ADV-3, a record: VF at its switch frees the header, whose k PRV zones
+    take 2^k moves. With 8 the vertical from the open head is claimed, as on 1.6.6; with 9 the
+    test refuses past ``MOVE_CHECKS`` and the point keeps the head, VF kept (``KeptSwitch``),
+    where 1.6.6 claimed it: a true vertical withdrawn (pinned 1 m below and 100 m above), a
+    loss the budget accepts, not 1.6.6's answer. The open head is VF's 2 h(0.006, 10 m) of L5
+    and LF plus L1's h(q, 10 m) and the header's spools, which the test reads as solved."""
+    calls = _counted(monkeypatch)
+    q = 0.006 + 0.002 * k
+    net = _fcv_zones(k)
+    at = _alone(net, q)
+    assert calls[0] <= MOVE_CHECKS
+    if k == 8:
+        assert at.reason is not None, at.message
+        assert (at.reason.code, at.reason.component_ids, at.reason.open_head_bound) == (
+            "valve_at_switch",
+            ("VF",),
+            "lower",
+        )
+        return
+    assert (at.reason, at.message, at.converged) == (None, "", True)
+    assert at.kept_switch == KeptSwitch("VF", "fcv", "above")
+    assert at.head is not None
+    _pinned_vertical(net, q, at.head)
 
 
 P_VD = 30.0 * DENSITY * G
@@ -1099,27 +1568,36 @@ def test_the_methods_summary_says_what_the_move_test_admits_and_refuses() -> Non
     """The Pumps section's system-curve item (CLAUDE.md D10: every solve has a methods summary)
     says that a valve at its switch and a cut closed at the limit claim a vertical only where the
     pressure they free moves any distance with no element changing its status, how a one-way
-    element at zero flow, a pocket and an open PRV or PSV take that move, and that a point whose
-    move something bounds keeps its head (a segment), as does one whose move takes more than
-    ``MOVE_CHECKS`` checks to show. On 1.6.6 it said the switch could hold 'any higher head'
-    without the move test."""
+    element at zero flow, a pocket and an open PRV or PSV take that move, and that a point keeps
+    its head where heads below may hold, where something may bound the move (a segment may
+    hold, or an element is taken as one that may change: the engine's conservative refusals of
+    true verticals, the review's F2) or where its move takes more than ``MOVE_CHECKS`` moves to
+    show; the moves are counted as sets of valves that may have reached their settings, every
+    order among them (F4), taken nearest the pump first (BE-ORDER), per point (BE-COST). A valve
+    at its switch can hold heads below where it delivers into the discharge's part (F10). On
+    1.6.6 it said the switch could hold 'any higher head' without the move test."""
     state = solve_project(_q3(), SolveOptions(include_system_curve=False))
     pumps = next(s for s in state.trace.methods.sections if s.title == "Pumps")
     [item] = [i for i in pumps.items if i.startswith("System curve of a pump")]
     assert (
         "a control valve in series at its switch, which could also hold the flow throttled with "
-        "any higher head, or, at that limit, every element across the cut passing no flow"
+        "any higher head (any lower one where it delivers into the discharge's part or draws "
+        "from the suction's), or, at that limit, every element across the cut passing no flow"
     ) in item
     assert (
         "the last two only where that pressure can move any distance with no element changing "
         "its status: a one-way element passing no flow bounds the move only where its own rule "
         "would change, a part beyond it with no fixed level moving with it where it must, and an "
         "open PRV or PSV passing flow inside the part that moves holds the side beyond it at its "
-        "setting where that side holds no port of the pump, each order in which such valves may "
-        f"reach their settings checked, up to {MOVE_CHECKS} moves; where heads below the one "
-        "solved may hold too, or something bounds that move, so that only a segment of heads "
-        "holds, or showing the move would take more checks than that, the point keeps the head "
-        "as solved)"
+        "setting where that side holds no port of the pump, each set of such valves that may "
+        "have reached their settings on the way checked (so every order in which they may "
+        "reach them), the elements nearest the pump first, up to "
+        f"{MOVE_CHECKS} moves for a point; where heads below the one solved may hold too, or "
+        "something may bound that move (only a segment of heads may hold; a closed PRV or PSV "
+        "with a forward head, or an open PRV or PSV that is no bridge, inside the part that "
+        "moves is taken as one that may change), or showing the move would take more moves "
+        "than that, the point keeps the head as solved)"
     ) in item
+    assert "so that only a segment of heads holds" not in item
     assert "inf" not in item.split()
     assert "nan" not in item.split()

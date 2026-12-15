@@ -710,7 +710,11 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "first running point" not in first_crossing  # worded to the scan (§4)
     # Slice B-engine (§6.1): one move test for every vertical, worded as the review asks (a
     # control valve of any of the three kinds, claimed only where nothing bounds the move); the
-    # layouts it admits; the move budget; the component-order fix; what it refuses, measured;
+    # layouts it admits; the move budget, per point, the moves counted as sets (the review of
+    # B-engine, F4), their cost and the request's budget (BE-COST), the order nearest the pump
+    # first (BE-ORDER, F1) and a switch withdrawn past it (BE-ADV-3); the Crane band
+    # (BE-ADV-2) and the FCV of setpoint 0 (BE-J2); the component-order fix, where it shows
+    # (F5); what it refuses, measured, the over-claim apart (F4); the switch's history (F3);
     # and the duty check's words at a switch it keeps
     assert verticals.startswith(
         "System curves: one move test now decides every vertical, every head on one side of a "
@@ -723,10 +727,24 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "(on 1.6.6 such a part counted as fixed)" in verticals
     assert "only the parts of the pump's ports that the cut or the valve frees move" in verticals
     assert "once everything has been shown to move up to that setting" in verticals
+    assert "after which a part dragged along only by that side stays put with it" in verticals
     assert (
-        f"each order in which such valves may reach their settings is checked, up to "
-        f"{MOVE_CHECKS} moves; past that the move counts as bounded and the point keeps its head"
+        "The elements nearest the pump are met first, whatever order the project lists them in, "
+        "and each set of such valves that may have reached its setting on the way is checked (so "
+        "every order in which they may reach their settings is), up to "
+        f"{MOVE_CHECKS} moves for a point: n PRVs in series take n + 1, n zones of one off a "
+        "header 2^n and k zones of m in series (m + 1)^k; past that the move counts as bounded "
+        "and the point keeps its head"
     ) in verticals
+    assert (
+        "(at a control valve's switch, which 1.1.0 to 1.6.6 claimed, a true vertical is withdrawn "
+        "so: 9 zones of one behind an FCV)"
+    ) in verticals
+    assert (
+        "Each move checks each link a bounded number of times and checks the request's time "
+        "budget, so a point whose budget runs out in the test is not computed"
+    ) in verticals
+    assert "each order in which such valves may reach their settings" not in verticals
     for layout in (
         "pockets (a dead end behind a PRV open at zero flow)",
         "PRVs or PSVs held at their setting (a standby fed through a PRV and a check valve)",
@@ -741,26 +759,56 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "where 1.6.6 left it closed" in verticals
     assert "each of which kept one head on 1.6.6" in verticals
     assert "in the design's 1,500 random networks, 30 limit points became verticals" in verticals
-    assert "none of the 147 verticals claimed there is false" in verticals
+    assert (
+        "(heads 0.05, 1, 10, 100 and 1,000 m above holding, scaled for heads above 1,000 m, none "
+        "0.05 m or 1 m below)"
+    ) in verticals
+    assert "every head from 0.05 m to 1,000 m above holding" not in verticals
+    assert "none of the 146 verticals claimed there is false" in verticals
+    # BE-ADV-2: a Crane leg at zero flow holds the line within its band
+    assert (
+        "The test of heads below now takes a tee's or wye's branch leg that passes no flow "
+        "beside a flow through its branch (Crane's loss model, a tee's default) to hold the line "
+        "anywhere in its zero-flow band"
+    ) in verticals
+    assert "a foot is claimed only where the line leaves every such band within D6" in verticals
+    assert "Random seed 20707's limit point" in verticals
+    assert "unit_network_b's and unit_network_c's PU9" in verticals
+    assert "keep their heads so, as do their one-member groups' limit points" in verticals
+    # BE-J2
+    assert (
+        "An FCV of setpoint 0 open at zero flow across the cut is no longer taken to reopen "
+        "against a lower head"
+    ) in verticals
+    assert "the skeptics' network J2" in verticals
+    assert (
+        "(its limit point solved alone, where the limit lies between those flows, does not "
+        "converge in either order, as on 1.6.6)"
+    ) in verticals
     assert "gives the vertical in either order" in verticals  # B2-4: the order dependence fixed
     assert "(the review's network ORD2:" in verticals
+    assert "a network whose point at the flow limit, where that is one of the curve's" in verticals
     assert "about 7.9 m in the skeptics' network Q3" in verticals
-    assert "where 1.6.2 to 1.6.6 claimed every higher head" in verticals
+    assert "where 1.1.0 to 1.6.6 claimed every higher head (at a limit point from 1.6.2)" in (
+        verticals
+    )
+    assert "where 1.6.2 to 1.6.6 claimed" not in verticals
     assert "at an FCV of the cut held open at the limit, that state's head" in verticals
     assert "2 limit points of the 1,500 random networks" in verticals
     assert (
-        "1 /system-curve point of 253,833 (fuzzfc_10640 PU11's limit point, a true vertical "
-        "refused, and its one-member group's)"
-    ) in verticals
-    assert (
-        "3 one-member pump-group duty points (fuzz_2237 and its copy unit_seed2237, a true "
-        "vertical refused; fuzz_2970, an over-claim withdrawn"
+        "1 /system-curve point of 253,833 (fuzzfc_10640 PU11's limit point, and its one-member "
+        "group's) and 2 one-member pump-group duty points (fuzz_2237 and its copy unit_seed2237); "
+        "fuzz_2970's duty point, an over-claim, is withdrawn (a head 17.95 m above it does not "
+        "hold)"
     ) in verticals
     assert (
         "'a control at its switch: heads from the curve's up to at least the duty's hold'"
     ) in verticals
     assert "(down to, where the valve's heads lie below)" in verticals
-    assert "does not agree (those 3, which agreed on a vertical part on 1.6.6)" in verticals
+    assert (
+        "does not agree (fuzz_2237, unit_seed2237 and fuzz_2970, which agreed on a vertical part "
+        "on 1.6.6)"
+    ) in verticals
     # Nothing else changes: solved values change only for the pumps of slice A's item and the
     # system-curve and pump-group points and duty checks of slice B-engine's.
     assert unchanged.startswith(

@@ -2679,7 +2679,9 @@ def _system_duty_check(
     rises reaches the duty's (``kept_switch``), by a control in series at its switch, or by the
     rest having no rise when solved once warm from the case's own solve (``warm_without_rise``:
     the rise reported is then the state D10's rule finds from another start), the D13 message
-    each time, is counted and listed, any other is a violation."""
+    each time, is counted and listed, any other is a violation. A check worded as kept
+    (``KEPT_SWITCH``) that ``kept_switch`` does not confirm is a violation, explained by no
+    other category (the review of B-engine, F9)."""
     check = curve.system_duty_check
     if check is None:
         return [f"{label} a duty, but no system duty check"]
@@ -2735,6 +2737,13 @@ def _system_duty_check(
             f"system duty check where {kept}, active in the case, is open at its switch at the "
             "curve's rise, and heads from the curve's to at least the duty's hold "
             f"(solver-limits.md §6.1 B2-5; D13; {where}): H_sys(Q_st) {check.head:.6g} m"
+        )
+    elif KEPT_SWITCH.search(check.message) is not None:
+        # Kept words claim a segment only ``kept_switch`` confirms (the review of B-engine, F9):
+        # unconfirmed, no other category explains them.
+        problems.append(
+            f"{label} the system duty check disagrees, its kept words not confirmed ({where}): "
+            f"{check.message}"
         )
     elif case is not None and (controls := at_switch(case(), curve.station, duty.flow)):
         rec.counts["system_disagrees: a control in series at its switch"] += 1

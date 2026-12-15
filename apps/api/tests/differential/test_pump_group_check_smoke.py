@@ -1518,6 +1518,69 @@ def test_a_duty_above_a_control_kept_at_its_switch_is_explained(name: str, valve
     assert any("the system duty check disagrees" in p for p in found), found
 
 
+def test_kept_words_that_point_the_wrong_way_are_caught() -> None:
+    """The review's F9: fuzz_2970's shape, where the PSV VS kept at its switch carries the
+    station's whole flow, so the older category 'a control in series at its switch' (``at_switch``)
+    also fits it. A check worded as kept ('a control at its switch: heads from the curve's up to
+    at least the duty's hold') that ``kept_switch`` does not confirm, here its way flipped to
+    'down' with the duty above, is a violation; ``at_switch`` counted it as explained."""
+    case = _case(engine.psv_loop().model_dump(by_alias=True, mode="json"))
+    curve = group_system_curve(case.project, ["PU"])
+    assert curve.duty is not None
+    check = curve.system_duty_check
+    assert check is not None
+    assert "heads from the curve's up to at least the duty's hold" in check.message
+    flipped = check.model_copy(update={"message": check.message.replace("'s up to", "'s down to")})
+    point = next(p for p in curve.system_points if p.is_duty)
+    rec = CurveRecord()
+    found = _system_duty_check(
+        dataclasses.replace(curve, system_duty_check=flipped),
+        curve.duty,
+        point,
+        "(t1)",
+        rec,
+        lambda: case.state,
+    )
+    assert any("the system duty check disagrees" in p for p in found), (found, dict(rec.counts))
+
+
+def test_kept_words_kept_switch_does_not_confirm_are_explained_by_no_other_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F9's rule for every later category: kept words ('a control at its switch: heads from the
+    curve's up to at least the duty's hold') make a claim only ``kept_switch`` can confirm, so
+    where it does not (here the way flipped), the check is a violation, whatever else might
+    explain a disagreement. With the project given, ``warm_without_rise`` comes next; made to
+    find no rise warm from the case (the stub), it counted the flipped words as explained (the
+    integration of the review of B-engine's fixes)."""
+    import tests.differential.pump_group_check as pgc
+
+    case = _case(engine.psv_loop().model_dump(by_alias=True, mode="json"))
+    curve = group_system_curve(case.project, ["PU"])
+    assert curve.duty is not None
+    check = curve.system_duty_check
+    assert check is not None
+    assert "heads from the curve's up to at least the duty's hold" in check.message
+    flipped = check.model_copy(update={"message": check.message.replace("'s up to", "'s down to")})
+    point = next(p for p in curve.system_points if p.is_duty)
+    monkeypatch.setattr(pgc, "warm_without_rise", lambda *_: "a side closed off (stub)")
+    rec = CurveRecord()
+    found = _system_duty_check(
+        dataclasses.replace(curve, system_duty_check=flipped),
+        curve.duty,
+        point,
+        "(t1)",
+        rec,
+        lambda: case.state,
+        case.project,
+    )
+    assert any("the system duty check disagrees" in p for p in found), (found, dict(rec.counts))
+    # the words as solved stay explained by kept_switch, the stub never reached
+    rec = CurveRecord()
+    assert _system_duty_check(curve, curve.duty, point, "(t1)", rec, lambda: case.state) == []
+    assert rec.counts["system_disagrees: a control kept at its switch, a segment to the duty"] == 1
+
+
 def test_a_falsified_verdict_beyond_the_range_is_caught() -> None:
     """The same curve with its system duty check's verdict flipped: C2's rule, recomputed from
     the duty's point requested again, agrees, so the flipped verdict is a violation (on d101793

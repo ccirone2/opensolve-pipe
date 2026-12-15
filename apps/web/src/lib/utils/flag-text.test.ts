@@ -4,11 +4,12 @@
  * conversions are computed here from the unit definitions.
  */
 import { describe, expect, it } from 'vitest';
-import type { Project } from '../api/types';
+import type { ConvergenceReport, Project } from '../api/types';
 import { assignedFlowProject } from '../testing/helpers';
 import { flag } from '../testing/results';
 import { gravityBranchExample, pumpTransferExample } from './examples';
 import {
+	convergenceNamedIds,
 	flagText,
 	messageText,
 	namedElements,
@@ -499,6 +500,42 @@ describe('a solve that diverged (NOT_CONVERGED, CLAUDE.md D7)', () => {
 			{ kind: 'connection', id: 'L3' },
 			{ kind: 'component', id: 'P1' }
 		]);
+	});
+
+	it("names, for a convergence report, the ids its message quotes, then the report's list, each once", () => {
+		// What the convergence card links and the export's About sheet lists (proposals/solver-limits.md
+		// §3 D1): the report's oscillatingComponents are what the message names as the cause, in
+		// lists it does not always quote; the message can quote more (made-up test inputs shaped like
+		// the API's messages, with this project's ids).
+		const report = (message: string, oscillatingComponents: string[]): ConvergenceReport => ({
+			innerIterations: 40,
+			outerIterations: 3,
+			maxContinuityResidual: { value: 0, elementId: 'P1:suction' },
+			maxEnergyResidual: { value: 0, elementId: 'L1' },
+			oscillatingComponents,
+			message
+		});
+		// An empty list beside a message that quotes components (a part no reservoir reaches,
+		// closed by a valve): those components.
+		const closedOff =
+			"no reservoir or reference node reaches 'P1' through open elements, so no steady state " +
+			"carries that flow; closed around it: valve 'V1' (isolated)";
+		expect(convergenceNamedIds(report(closedOff, []), pumpProject)).toEqual(['P1', 'V1']);
+		// A list the message names without quotes: the list.
+		const cycle = 'statuses oscillate between states already solved (components: P1, V1)';
+		expect(convergenceNamedIds(report(cycle, ['V1', 'P1']), pumpProject)).toEqual(['V1', 'P1']);
+		// Both, overlapping: the quoted ids first (a port's key names its component, a pipe
+		// connection is named too, an id the project does not have is left out of the quoted
+		// ones), then the list's others; each once.
+		const both =
+			"over-controlled: valve 'V1' and 'P1:discharge' hold 'L3' and 'X9' (control valves: V1, R2)";
+		expect(convergenceNamedIds(report(both, ['V1', 'R2']), pumpProject)).toEqual([
+			'V1',
+			'P1',
+			'L3',
+			'R2'
+		]);
+		expect(convergenceNamedIds(report('converged in 12 iterations', []), pumpProject)).toEqual([]);
 	});
 
 	it("takes the energy balances and the lost weights from their own details, never the law's", () => {

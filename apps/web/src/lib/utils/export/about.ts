@@ -15,7 +15,7 @@ import type { Project } from '../../api/types';
 import { DISCLAIMER, sourceLinks } from '../../components/links';
 import { QUANTITIES } from '../compare';
 import { projectUrl } from '../encoding';
-import { flagText } from '../flag-text';
+import { convergenceNamedIds, flagText } from '../flag-text';
 import { goalSeekReport, outcomeText } from '../goal-seek';
 import { CASE_STATUS_LABELS } from '../labels';
 import { groupMethodsLines } from '../pump-group-chart';
@@ -368,11 +368,12 @@ function caseRows(ctx: ExportContext, c: CaseView, links: ProjectLink[]): AboutR
 	add('Largest continuity residual at', conv.maxContinuityResidual.elementId);
 	add('Largest energy residual [m]', conv.maxEnergyResidual.value);
 	add('Largest energy residual at', conv.maxEnergyResidual.elementId);
-	// What the message names as the cause, at every exit, not only statuses that oscillate
-	// (proposals/solver-limits.md §3 D1).
+	// Every component and pipe connection the message names, as the convergence card links them:
+	// the ids it quotes in the case as solved, then what it names as the cause, which it does not
+	// always quote (proposals/solver-limits.md §3 D1; the review of slice D, D-web-1).
 	add(
-		'Components named in the convergence message',
-		conv.oscillatingComponents.join('; ') || 'None'
+		'Components and connections named in the convergence message',
+		convergenceNamedIds(conv, c.structure).join('; ') || 'None'
 	);
 	add('Convergence message', conv.message);
 	add(

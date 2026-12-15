@@ -2332,10 +2332,15 @@ def _outer_loop(
                 # (proposal loose-ends.md §3 CS-3), unless the message also says that no steady
                 # state exists (``_converging``, as below); at the cap they stay the solve's own.
                 # Where status rules govern elements, the words name the statuses reached
-                # (``_ruled``; proposal solver-limits.md §3 D4b).
+                # (``_ruled``; proposal solver-limits.md §3 D4b), and where the loop updates
+                # crane-model branches' losses (``branches``, ``initial_branches``), the branch
+                # losses reached (the review of slice D, finding D4b-branch-updates).
                 decline = _converging(result, note) if counted < MAX_OUTER_ITERATIONS else None
                 tail = (
-                    f"; {_converging_words(decline, '', statuses=_ruled(controls))}"
+                    "; "
+                    + _converging_words(
+                        decline, "", statuses=_ruled(controls), branch_losses=bool(branches)
+                    )
                     if decline is not None
                     else ""
                 )
@@ -3333,11 +3338,14 @@ def _ruled(controls: dict[str, Control]) -> bool:
     relief valve or control valve whose status the user did not fix (``Control.fixed``; a pump
     a system-curve solve forces is fixed too). Once a solve in the statuses reached converges,
     the rules may change those statuses (proposal solver-limits.md §3 D4b,
-    ``_converging_words``)."""
+    ``_converging_words``), as the branch-loss updates may change the losses of the crane-model
+    branches the outer loop updates (``initial_branches``)."""
     return any(not control.fixed for control in controls.values())
 
 
-def _converging_words(decline: SteadyDecline, back: str, *, statuses: bool = False) -> str:
+def _converging_words(
+    decline: SteadyDecline, back: str, *, statuses: bool = False, branch_losses: bool = False
+) -> str:
     """The words on an inner solve that stopped at its iteration limit while still converging
     steadily (``gga.steady_decline``; proposal loose-ends.md §3 CS-3), after its message: the
     decline that shows it, its largest flow change's and, where its energy test failed and that
@@ -3355,29 +3363,54 @@ def _converging_words(decline: SteadyDecline, back: str, *, statuses: bool = Fal
     largest, whatever the estimate: where it goes past that largest value the words say so, and
     still suggest the raise. Where Maximum iterations is that value already, they say so instead.
 
-    With no control active (``back`` ""), only the solve in the statuses reached is known to be
-    converging. Where the network has elements whose statuses their rules decide (``statuses``,
-    ``_ruled``), the words say so, "the solve in the statuses reached", and that once it converges
-    the status rules may change those statuses: on assigned-flow fuzz seeds 20072 at Maximum
-    iterations 12, 20297 at 11 and 12, 20306 at 11 and 20865 at 11, that solve converges with
-    more iterations (in 12 to 18), and at every higher limit up to 1,000 the project ends with no
-    steady state (proposal solver-limits.md §3 D4b). With none, the words are as before, and true:
-    nothing then changes the statuses."""
+    With no control active (``back`` ""), only the solve in the statuses and branch losses
+    reached is known to be converging. Where the network has elements whose statuses their rules
+    decide (``statuses``, ``_ruled``), the words say so, "the solve in the statuses reached", and
+    that once it converges the status rules may change those statuses: on assigned-flow fuzz
+    seeds 20072 at Maximum iterations 12, 20297 at 11 and 12, 20306 at 11 and 20865 at 11, that
+    solve converges with more iterations (in 12 to 18), and the project converges at no limit up
+    to 1,000: it ends with no steady state at every limit from 13 (20297) or 12 (20306, 20865) to
+    1,000, and 20072 ends at its iteration limit at 13 to 17, with no words that it was still
+    converging, and with no steady state from 18 to 1,000 (proposal solver-limits.md §3 D4b;
+    measured on 1.6.7 at every limit from 10 to 1,000). Where the outer loop updates the losses
+    of crane-model branches (``branch_losses``: its ``branches``, ``initial_branches``), the
+    words say "the solve in the branch losses reached", and that once it converges the
+    branch-loss updates may change those losses: ``test_m3_solve``'s crane wye with its
+    lateral's reservoir at 1,000 m stops at Maximum iterations 11 still converging, and at every
+    limit from 12 to 1,000 the wye's update finds a flow pattern with no cited correlation and
+    the solve ends unsupported (the review of slice D, finding D4b-branch-updates; with a crane
+    tee in its place the network converges from 12, once the updates have changed the tee's
+    losses). With both, "the solve in the statuses and branch losses reached", after which the
+    status and branch-loss updates may change them. With neither, the words are as before, and
+    true: nothing then changes the statuses or the losses."""
     largest = MAX_ITERATIONS_ALLOWED
     changes, further = decline.changes, decline.further
     flow_out = changes[-1] > decline.stop
     ruled = statuses and not back
+    losses = branch_losses and not back
     # The window's first and last values print as a fall; a last value that the estimate says
     # would reach its tolerance, and that tolerance, print apart; a flow change within its stop
     # tolerance prints at or below it (``_window``).
     first, last, stop = _window(
         changes[0], changes[-1], decline.stop, apart=flow_out and further is not None
     )
-    solve = (
-        "the solve of this state"
-        if back
-        else ("the solve in the statuses reached" if ruled else "the solve")
-    )
+    # What the outer loop may still change once the solve converges, and the words that say so.
+    reached, after = {
+        (False, False): ("", ""),
+        (True, False): (
+            " in the statuses reached",
+            ", after which the status rules may change those statuses",
+        ),
+        (False, True): (
+            " in the branch losses reached",
+            ", after which the branch-loss updates may change those losses",
+        ),
+        (True, True): (
+            " in the statuses and branch losses reached",
+            ", after which the status and branch-loss updates may change them",
+        ),
+    }[(ruled, losses)]
+    solve = "the solve of this state" if back else f"the solve{reached}"
     words = (
         f"{solve} was still converging when it reached Maximum iterations ({decline.limit}): its "
         f"largest flow change fell in each of its last {STEADY_DECLINE_ITERATIONS} iterations, "
@@ -3419,7 +3452,6 @@ def _converging_words(decline: SteadyDecline, back: str, *, statuses: bool = Fal
                 f"; at that rate its energy residual would reach its tolerance ({etol} m) "
                 f"{about}, an estimate for the energy residual alone ({others})"
             )
-    after = ", after which the status rules may change those statuses" if ruled else ""
     if decline.limit >= largest:
         advice = f"Maximum iterations is already the largest allowed ({largest})"
     elif further is not None and decline.limit + further > largest:
@@ -3427,7 +3459,7 @@ def _converging_words(decline: SteadyDecline, back: str, *, statuses: bool = Fal
         advice = (
             f"raising Maximum iterations to its largest ({largest}) may let it converge "
             f"({past}){after}"
-            if ruled
+            if after
             else f"raising Maximum iterations to its largest ({largest}) may let it converge, "
             f"{past}"
         )

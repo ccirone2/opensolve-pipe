@@ -615,11 +615,28 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # D4b: the statuses reached
     assert "the solve in the statuses reached was still converging" in statuses
     assert "after which the status rules may change those statuses" in statuses
-    assert "A network with no such element keeps the words of 1.6.6." in statuses
+    # ... on the four assigned-flow networks, as measured on 1.6.7 at every limit to 1,000
+    # (finding D4b-record-20072: one of them ends at its iteration limit at 13 to 17)
+    assert "the project converged at no higher limit up to 1,000" in statuses
+    assert "ended at its iteration limit at 13 to 17" in statuses
+    assert "at every higher limit" not in statuses.split("In a network with crane-model")[0]
+    # ... and the branch losses reached (the review of slice D, finding D4b-branch-updates)
+    assert "the solve in the branch losses reached was still converging" in statuses
+    assert "after which the branch-loss updates may change those losses" in statuses
+    assert "the solve in the statuses and branch losses reached was still converging" in statuses
+    assert "after which the status and branch-loss updates may change them" in statuses
+    assert "ends with an unsupported flow pattern at every higher limit" in statuses
+    assert statuses.endswith("A network with neither keeps the words of 1.6.6.")
     # D6: the prints
     assert "print at one number of significant digits" in prints
     assert "where 1.6.6 printed 'from 1.23e-05 m³/s', a rise" in prints
-    assert "(1.01499999999999997e-14, not 1.015e-14" in prints
+    # D6b, scoped to where it applies (finding D6b-changelog-scope)
+    assert "prints more figures of its exact value where its three-digit print is the same" in (
+        prints
+    )
+    assert "as its window's first value's, or as the tolerance's that the words say it" in prints
+    assert ": 1.01499999999999997e-14, not 1.015e-14, which rounds up to 1.02e-14" in prints
+    assert prints.endswith("Elsewhere it prints at three digits, as before.")
     # D7: a dead-headed pump
     assert "so it runs dead-headed at its shutoff head (… m at speed …) and is held at no flow" in (
         dead_head
@@ -630,6 +647,16 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "'both its sides are closed off, so it is held at no flow (its shutoff head: …)'" in (
         dead_head
     )
+    # The reason carries no count; the count is of the messages that change (finding
+    # D7-changelog-count: every PUMP_FLOW_REVERSAL with a side closed off in the 1.6.6 corpus).
+    assert "both were false behind a PRV that its rule closed, where flow would go forward" in (
+        dead_head
+    )
+    assert "with it open. Every such flag's message changes (358 flags with a side closed off" in (
+        dead_head
+    )
+    assert "in 326 corpus projects on 1.6.6: 182 discharge, 105 suction, 71 both)" in dead_head
+    assert "358 such flags" not in dead_head
     assert "The flag's code, severity and details are unchanged." in dead_head
     # Slice A: the first crossing of a retried, or zero-flow, pump's own head balance
     assert first_crossing.startswith(

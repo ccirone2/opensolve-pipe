@@ -40,7 +40,7 @@
  * coefficient. The report lists these under words of their own, never as laws
  * (nonFiniteBalanceIds, singularStepIds; method 1.6.2).
  */
-import type { Flag, Project, UnitPreferences } from '../api/types';
+import type { ConvergenceReport, Flag, Project, UnitPreferences } from '../api/types';
 import { componentById, connectionById } from './graph';
 import { fittingFallbackName, portLabel } from './labels';
 import { connectionName, Formatter, pipeLabel, siText, type ElementRef } from './results';
@@ -117,6 +117,26 @@ export function namedElements(text: string, project: Project): ElementRef[] {
 		}
 	}
 	return found;
+}
+
+/**
+ * The components and pipe connections a convergence report's message names, as ids, each once:
+ * the ids it quotes (namedElements, in `project`), then the report's oscillatingComponents. Those
+ * are the controls and branches the message names as the cause, at every exit: statuses that
+ * oscillate or still change at the outer limit, active controls whose fallbacks the status rules
+ * return from (a solve still converging among them), controls over-controlled or alone feeding
+ * assigned flows they cannot pass. The message names each of them, in lists it does not always
+ * quote ("(control valves: V)"), and can quote more: a part no reservoir reaches and what closes it
+ * off, with the list empty (proposals/solver-limits.md §3 D1). The convergence card links them;
+ * the export's About sheet lists them (the review of slice D, D-web-1).
+ */
+export function convergenceNamedIds(report: ConvergenceReport, project: Project): string[] {
+	return [
+		...new Set([
+			...namedElements(report.message, project).map((e) => e.id),
+			...report.oscillatingComponents
+		])
+	];
 }
 
 /**

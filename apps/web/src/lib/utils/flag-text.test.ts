@@ -304,6 +304,32 @@ describe('flag text from code and details', () => {
 			)
 		).toMatch(/closed off\): Transfer pump, Discharge isolation valve\./);
 	});
+
+	it('a check valve whose cracking head overflows: the API words, without crackingHead', () => {
+		// apps/api solver/results.py (proposals/solver-limits.md §5 SB-3): the cracking head is
+		// not a finite number, so the details leave it out and the text falls back to the message.
+		const overflow = flag({
+			code: 'CHECK_VALVE_CLOSED',
+			severity: 'info',
+			message:
+				"check valve 'V1' is closed: its cracking head Δp_c/(ρ g), at a cracking pressure of 1e+06 Pa and the fluid's density of 5e-305 kg/m³, is above the largest floating-point number (1.79769e+308 m), so the head across it (19 m) cannot exceed it in the forward direction",
+			componentId: 'V1',
+			details: { headDifference: 19 }
+		});
+		const si = { project: pumpProject, prefs: SI_UNITS };
+		const text = flagText(overflow, si);
+		expect(text).toBe(messageText(overflow, si));
+		// 1e6 Pa in kPa, and the largest double at four figures (RESULT_DIGITS) in metres.
+		expect(text).toBe(
+			`Check valve “Discharge isolation valve” is closed: its cracking head Δp_c/(ρ g), at a cracking pressure of ${1e6 / 1000} kPa and the fluid's density of 5e-305 kg/m³, is above the largest floating-point number (1.798×10³⁰⁸ m), so the head across it (19 m) cannot exceed it in the forward direction`
+		);
+		// In feet the largest double overflows, so it stays as the API quotes it, in metres.
+		const imperial = flagText(overflow, us());
+		expect(imperial).toBe(messageText(overflow, us()));
+		expect(imperial).toContain('is above the largest floating-point number (1.79769e+308 m)');
+		expect(imperial).toContain(`so the head across it (${sig4(19 / FT)} ft)`);
+		for (const shown of [text, imperial]) expect(shown).not.toMatch(/\binf\b|nan|infinity/i);
+	});
 });
 
 describe('flag text from the message', () => {

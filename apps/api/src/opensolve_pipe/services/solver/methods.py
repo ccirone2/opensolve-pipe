@@ -8,6 +8,8 @@ assumptions; and the software versions, with the calculation-method version. Eve
 is a constant the solver uses or a value of this solve.
 """
 
+from collections.abc import Sequence
+
 import CoolProp
 import fluids
 import numpy as np
@@ -35,6 +37,7 @@ from .gga import (
     ENERGY_TOL,
     JACOBIAN_FLOOR_RELATIVE,
     ZERO_FLOW_RTOL,
+    UnresolvedRule,
 )
 from .labels import fitting_name, pipe_name
 from .library import load_pipe_materials
@@ -84,6 +87,7 @@ from .status import (
     OuterLoopResult,
     SearchMiss,
     SearchTrigger,
+    cracking_head_overflows,
 )
 from .system_curve import DEFAULT_RANGE_FACTOR
 from .valves import IDEAL_CONTROL_VALVE
@@ -127,6 +131,10 @@ USSA_1976 = "U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1
 BRENT = (
     "Brent, R. P. Algorithms for Minimization without Derivatives. Prentice-Hall, 1973, ch. 4 "
     "(scipy.optimize.brentq)."
+)
+TARJAN = (
+    "Tarjan, R. E. A note on finding the bridges of a graph. Information Processing Letters "
+    "2(6), 1974, 160-161 (the links that alone join a part of the network to its fixed heads)."
 )
 EPANET_SPECIFIC_FLOW = (
     "Rossman, L. A., et al. EPANET 2.2 User Manual, ch. 13 (Frequently Asked Questions, "
@@ -260,6 +268,19 @@ def _spec_values(spec: PipeSpec, roughness: float | None) -> str:
 
 def _uses(users: list[str]) -> str:
     return f"used by {', '.join(users)}"
+
+
+def _overflowing_check_valves(built: BuiltNetwork) -> str:
+    """The sentence for active check valves whose cracking head is not a finite number
+    (proposals/solver-limits.md §5 SB-3, ``status.cracking_head_overflows``), or ''."""
+    ids = [cid for cid, data in built.valves.items() if cracking_head_overflows(data)]
+    if not ids:
+        return ""
+    return (
+        " An active check valve whose cracking head Δp_c/(ρg) is above the largest "
+        "floating-point number at the fluid's density starts closed and stays closed: no head "
+        f"across it can exceed it ({', '.join(repr(cid) for cid in ids)})."
+    )
 
 
 def library_section(built: BuiltNetwork) -> MethodsSection | None:
@@ -639,6 +660,93 @@ def libraries() -> dict[str, str]:
     }
 
 
+BRIDGE_STEPS = (
+    "A Newton step whose matrix SuperLU finds singular can be taken block by block where links "
+    "alone join parts of the network with no fixed or held head to the rest (as where a nearly "
+    "closed valve's weight 1/(dh/dQ) is lost in rounding beside far larger ones before a dead end "
+    "or an assigned flow): every such link (a bridge, Tarjan's algorithm) is cut, the part's flow "
+    "follows from its own continuity and its head from the bridge's own law at that flow, solved "
+    "exactly, and the rest is solved as usual."
+)
+"""The bridge step (``gga.bridge_step``; proposal solver-limits.md §5 SB-1, method 1.6.7), worded
+by what triggers it, any singular step on which a bridge step is available (the slice's review,
+W1: the fuzz solves that run again met theirs in runaway iterates, none at a nearly closed
+valve)."""
+
+
+def _unresolved_words(rules: Sequence[UnresolvedRule]) -> str:
+    """The status rules a run again decided within the round-off of the EGLs at their elements'
+    ends (``status._note_unresolved``), in words: "the status rule of check valve 'CV' decided
+    within the round-off of the EGLs at its ends (±393 m, 4ε times the larger of them)"."""
+    if len(rules) == 1:
+        [rule] = rules
+        return (
+            f"the status rule of {rule.kind} '{rule.element_id}' decided within the round-off of "
+            f"the EGLs at its ends (±{rule.roundoff:.3g} m, 4ε times the larger of them)"
+        )
+    named = [f"{u.kind} '{u.element_id}' (±{u.roundoff:.3g} m)" for u in rules]
+    listed = ", ".join(named[:-1]) + " and " + named[-1]
+    return (
+        f"the status rules of {listed} decided within the round-off of the EGLs at their "
+        "elements' ends (4ε times the larger of them)"
+    )
+
+
+def _bridge_items(outer: OuterLoopResult) -> list[str]:
+    """The methods item of a solve run again with bridge steps (``status.run_outer_loop``, step
+    4; ``OuterLoopResult.bridge_rerun``), saying what triggered it and which answer stands and
+    why, or, where the request's bound kept it from running again, that it did not and why
+    (``status.RerunBound``; the slice's review, F4); none otherwise (the slice's review, W1 and
+    W4)."""
+    if outer.bridge_rerun is None:
+        return []
+    again = (
+        "Its first run did not converge and met a singular Newton step on which a bridge step was "
+        "available; run again taking bridge steps"
+    )
+    both = "the iterations of both runs counted."
+    unresolved = (
+        _unresolved_words(outer.bridge_unresolved) if outer.bridge_rerun == "unresolved" else ""
+    )
+    stands = {
+        "converged": (
+            f"{again} ({outer.bridge_steps} taken), it converged, and that answer stands, the "
+            "Newton and outer iterations of both runs counted."
+        ),
+        "its_reason": (
+            "Its first run ended on a singular Newton step; run again taking bridge steps, its "
+            "inner solves got past it, and it ended for the reason its message gives, which "
+            f"stands, {both}"
+        ),
+        "first_stands": (
+            f"{again}, it did not converge either, and the first run's message stands, {both}"
+        ),
+        "unresolved": (
+            f"{again}, {unresolved}, where no head difference "
+            "smaller than that can be told, so neither its answer nor its reason stands, and the "
+            f"first run's message stands, {both}"
+        ),
+        "overflow": (
+            f"{again}, it converged, but its EGLs give pressures beyond the largest "
+            f"floating-point number ({float(np.finfo(np.float64).max):.6g} Pa) in magnitude, so "
+            f"its answer does not stand, and the first run's message stands, {both}"
+        ),
+        "out_of_time": (
+            f"{again}, the request's time budget ran out, and the first run's answer stands as "
+            "it was, its iteration counts the first run's alone (the run again's are not "
+            "counted)."
+        ),
+        "left_out": (
+            "Its first run did not converge and met a singular Newton step on which a bridge "
+            "step was available; it was not run again taking bridge steps: an earlier solve of "
+            "this request ran again without a converged answer that stands, after which no solve "
+            "of the request runs again (status.rerun_bound), and the first run's answer stands as "
+            "it was."
+        ),
+    }[outer.bridge_rerun]
+    return [f"{BRIDGE_STEPS} {stands}"]
+
+
 def methods_summary(
     built: BuiltNetwork, p_atm_source: str, outer: OuterLoopResult | None = None
 ) -> MethodsSummary:
@@ -805,6 +913,7 @@ def methods_summary(
             f"{outer.outer_iterations} outer iteration(s); "
             + ("converged." if outer.converged else f"did not converge ({outer.message}).")
         )
+        iteration_items += _bridge_items(outer)
     return MethodsSummary(
         method_version=METHOD_VERSION,
         sections=[
@@ -848,7 +957,11 @@ def methods_summary(
                     "(flagged).",
                     *assigned_items,
                 ],
-                references=[TODINI_PILATI, *assigned_references],
+                references=[
+                    TODINI_PILATI,
+                    *assigned_references,
+                    *([TARJAN] if outer is not None and outer.bridge_rerun else []),
+                ],
             ),
             MethodsSection(
                 title="Pipe friction",
@@ -991,7 +1104,7 @@ def methods_summary(
                     "their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the "
                     "cracking head). A check valve locked open by the user has the open loss "
                     "K v²/(2g) only, with no cracking head and no check action; locked closed, "
-                    "it passes no flow.",
+                    "it passes no flow." + _overflowing_check_valves(built),
                     "PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or "
                     "flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the "
                     "energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; "

@@ -145,6 +145,8 @@ from .solver.status import (
     OuterLoopResult,
     SearchAllowance,
     Status,
+    current_rerun_bound,
+    rerun_bound_words,
     run_outer_loop,
     search_allowance,
     search_allowance_words,
@@ -2020,6 +2022,8 @@ def group_curve(
         return _no_duty(case, "group")
     low, high = _head_range(case, duty, head_min, head_max)
     rises, within = _rises(low, high, num_points, duty.head)
+    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
+    before = bound.left_out if bound is not None else 0
     with search_allowance(num_points) as allowance:  # status.SearchAllowance
         solved, check = _group_points(project, case, duty, rises, within)
     points = [_point_model(solved[r], within and r == duty.head) for r in rises]
@@ -2040,6 +2044,7 @@ def group_curve(
             duty_check,
             (head_range, num_points, len(rises) > num_points),
             allowance=allowance,
+            reruns_left_out=bound.left_out - before if bound is not None else 0,
         ),
     )
 
@@ -2127,6 +2132,8 @@ def _group_system_curve(
     """``group_system_curve`` past the case's own solve, its points' searches sharing
     ``allowance`` (``status.search_allowance``)."""
     station, tol, iters = case.station, case.tolerance, case.max_iterations
+    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
+    before = bound.left_out if bound is not None else 0
     low = flow_min if flow_min is not None else min(0.0, duty.flow)
     if flow_max is not None:
         high, source = flow_max, "given"
@@ -2214,6 +2221,7 @@ def _group_system_curve(
             curve="system",
             system=(flow_range, num_points, added, source, check),
             allowance=allowance,
+            reruns_left_out=bound.left_out - before if bound is not None else 0,
         ),
         system_duty_check=check,
         system_points=points,
@@ -2344,13 +2352,16 @@ def methods_section(
     curve: Literal["group", "system"] = "group",
     system: tuple[FlowRange, int, bool, str, PumpGroupSystemDutyCheck] | None = None,
     allowance: SearchAllowance | None = None,
+    reruns_left_out: int = 0,
 ) -> MethodsSection:
     """The "Pump group" methods section of a response (CLAUDE.md D21). ``grid``: the group
     curve's range, its number of evenly spaced rises and whether the duty's rise was added;
     ``system``: the group system curve's range, its number of evenly spaced flows, whether the
     duty's flow was added, what the default flowMax was taken from ('given' when it was given),
     and its duty check. ``allowance``: the curve's points' searches for a first crossing
-    (``status.search_allowance``); where it left a search out, an item says so (CLAUDE.md D10)."""
+    (``status.search_allowance``); where it left a search out, an item says so (CLAUDE.md D10).
+    ``reruns_left_out``: the curve's points' solves that the request's bound kept from running
+    again with bridge steps (``status.RerunBound``); where any did, an item says so (D10)."""
     members = _quoted_list(list(station.members))
     s, d = _port_words(built, station.inlet_port), _port_words(built, station.outlet_port)
     arrangement = {
@@ -2482,6 +2493,9 @@ def methods_section(
     )
     if allowance is not None and allowance.left_out:
         words = search_allowance_words(allowance, "the curve's points")
+        items.append(f"{words[0].upper()}{words[1:]}.")
+    if reruns_left_out:
+        words = rerun_bound_words(reruns_left_out, "the curve's points")
         items.append(f"{words[0].upper()}{words[1:]}.")
     items.append(
         f"Method version {METHOD_VERSION}: every point is a solve by its laws and rules; the "

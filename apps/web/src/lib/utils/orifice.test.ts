@@ -892,6 +892,22 @@ describe('flags in display units (§3.5, §4.3)', () => {
 		expect(text(reverse, IMPERIAL_UNITS)).toContain(`(${sig4(-0.0174 / GPM)} gpm)`);
 	});
 
+	it("keeps the API's words for a reverse head at a reported flow of 0", () => {
+		// apps/api solver/results.py (proposals/solver-limits.md §5 OP-1/OP-2): the flow is
+		// reported as 0, so the details give the head loss and no flow, and the text is the API's.
+		const message =
+			"orifice 'O1': its head loss is negative (-10 m) at a reported flow of 0, so a round-off flow runs from outlet to inlet; ISO 5167-2's coefficient is for flow onto the plate's upstream face, and the loss is taken as for forward flow at the same flow rate";
+		const reverse = range({ limit: 'reverseFlow', headLoss: -10 }, message);
+		expect(text(reverse)).toBe(
+			"Its head loss is negative (-10 m) at a reported flow of 0, so a round-off flow runs from outlet to inlet; ISO 5167-2's coefficient is for flow onto the plate's upstream face, and the loss is taken as for forward flow at the same flow rate"
+		);
+		// The international foot is 0.3048 m exactly.
+		expect(text(reverse, IMPERIAL_UNITS)).toContain(
+			`(${sig4(-10 / 0.3048)} ft) at a reported flow of 0`
+		);
+		expect(text(reverse)).not.toMatch(/runs from outlet to inlet \(/);
+	});
+
 	it("keeps the API's words for the Reynolds number, and without details", () => {
 		const message =
 			"orifice 'O1': Re = 1018 in its inlet pipe is below ISO 5167-2's lowest Reynolds number at D and D/2 tappings (5000), so the discharge coefficient that sets the loss is held at its value there (not extrapolated)";

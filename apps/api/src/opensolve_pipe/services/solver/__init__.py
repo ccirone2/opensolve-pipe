@@ -16,7 +16,13 @@ from .builder import build_network
 from .errors import TopologyError
 from .npsh import atmospheric_pressure
 from .results import build_solved_state
-from .status import run_outer_loop, search_allowance, search_allowance_words
+from .status import (
+    current_rerun_bound,
+    rerun_bound_words,
+    run_outer_loop,
+    search_allowance,
+    search_allowance_words,
+)
 from .system_curve import (
     FlowRangeError,
     PumpNotFoundError,
@@ -72,10 +78,12 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
     curve_net = build_network(project, fluid)
     pumps = dict(state.pump_results)
     traces = dict(state.trace.elements)
+    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
     for pid in running:
         upper = default_flow_max(curve_net, pid)
         count = options.system_curve_points
         flows = curve_flows(0.0, upper, count)
+        before = bound.left_out if bound is not None else 0
         with search_allowance(count) as allowance:  # status.SearchAllowance
             points = system_curve_points(
                 curve_net,
@@ -97,6 +105,8 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
             missing += f"; {len(skipped)} were {skipped[0]}"
         if allowance.left_out:  # CLAUDE.md D10
             missing += f"; {search_allowance_words(allowance, 'its points')}"
+        if bound is not None and bound.left_out > before:  # CLAUDE.md D10
+            missing += f"; {rerun_bound_words(bound.left_out - before, 'its points')}"
         pumps[pid] = pumps[pid].model_copy(update={"system_curve": curve})
         trace = traces[pid]
         # The pump's trace defines the curve in any case (trace.SYSTEM_CURVE_EQUATION).

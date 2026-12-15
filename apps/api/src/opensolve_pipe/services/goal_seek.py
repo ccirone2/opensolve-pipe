@@ -112,6 +112,7 @@ from .solver.labels import pipe_name
 from .solver.methods import BRENT
 from .solver.project_library import entered_text, resistance_label
 from .solver.relief import ASME_DEFAULT_WORDS, ASME_SCOPE_WORDS, covering_letter
+from .solver.status import current_rerun_bound, rerun_bound_words
 from .solver.version import METHOD_VERSION
 
 # --------------------------------------------------------------------------- constants (§3.10)
@@ -2595,7 +2596,11 @@ def _section(
     goal_results: Sequence[GoalResult],
     density: float,
     budget_s: float,
+    reruns_left_out: int = 0,
 ) -> MethodsSection:
+    """The goal seek's methods section (§5); ``reruns_left_out``: the evaluations' solves that the
+    request's bound kept from running again with bridge steps (``status.RerunBound``), which an
+    item states (CLAUDE.md D10)."""
     n = len(variables)
     logs = [v.label for v in variables if v.variable.scale == "log"]
     items = [_opening(applied, n), *_method_items(n, logs, found.evaluation_limit, budget_s)]
@@ -2606,6 +2611,9 @@ def _section(
     items += [_goal_item(g, r, density) for g, r in zip(goals, goal_results, strict=True)]
     items.append(f"Stopped after {len(found.evaluations)} evaluations: {found.message}")
     items += [note.message for note in found.notes]
+    if reruns_left_out:
+        words = rerun_bound_words(reruns_left_out, "the evaluations")
+        items.append(f"{words[0].upper()}{words[1:]}.")
     references = (
         [BRENT, BRENT_MINIMIZE, SCIPY, GOAL_SEEK_DECISION]
         if n == 1
@@ -2762,6 +2770,8 @@ def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
         budget_s=budget_s,
     )
     names = {c.id: f"{COMPONENT_NAMES[type(c)]} {c.id}" for c in prepared.case.components}
+    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
+    before = bound.left_out if bound is not None else 0
     found = search(
         [
             AxisSpec(
@@ -2840,6 +2850,7 @@ def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
         goal_results,
         prepared.fluid.density,
         budget_s,
+        bound.left_out - before if bound is not None else 0,
     )
     result = GoalSeekResult(
         met=found.met,

@@ -17,6 +17,7 @@ helpers, the line of ``derivations_messages_a2.PumpLine``), roots by brentq; non
 (CLAUDE.md D8). Curves and networks are test inputs.
 """
 
+import functools
 import json
 import math
 import os
@@ -39,6 +40,8 @@ from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.solver import solve_project
 from opensolve_pipe.services.solver import status as solver_status
 from opensolve_pipe.services.solver.builder import BuiltNetwork, build_network
+from opensolve_pipe.services.solver.gga import ENERGY_ROUNDOFF, BridgeSteps
+from opensolve_pipe.services.solver.status import Status
 from tests.reference.case_format import (
     connect,
     control_valve,
@@ -525,6 +528,38 @@ def test_a_pump_reopened_at_the_closed_tie_is_held_at_its_crossing_and_the_trace
     assert BAND_WORDS in note
     assert "was decided by the linear solve's last bits" not in note
     assert AFTER_THE_CROSSING not in note  # it runs
+
+
+def test_a_closed_tie_in_a_run_taking_bridge_steps_is_a_rule_decided_within_round_off() -> None:
+    """Slices A and C together (proposal solver-limits.md §4 T3 and §5 SB-1), as merged: in a run
+    taking bridge steps every status rule is checked against the round-off of the EGLs at its
+    element's ends, 4ε times the larger of them, and the first decision of each element made within
+    it is recorded, so that a run again with bridge steps whose answer rests on one does not stand
+    (``status._note_unresolved``; ``_bridge_rerun``'s 'unresolved'). On t_7_1 the closed pump's
+    own rule sees 25.411 − 5.711 = 19.700000000000003 m across it, one ulp above its 19.7 m shutoff
+    head and within that round-off (about 2.3e-14 m): the decision the closed tie's trigger reads
+    is such a decision, so in a run taking bridge steps the pump is recorded, and a run again whose
+    answer rests on a closed tie leaves the first run's answer standing. The run itself is
+    unchanged: with no singular step it converges with the pump held at its crossing, as without
+    bridge steps, bit for bit. A guard of the merge (it passes on both slices' code as merged,
+    whether the round-off check reads the pump's own rule or its rule with the tie decided)."""
+    h1, h2 = T_7_1_LEVELS
+    r = ENERGY_ROUNDOFF * max(abs(h1), abs(h2))
+    own = functools.partial(solver_status._fixed_speed_rule, Status.CLOSED, 0.0, 19.7, None)
+    assert own(h2, h1) is Status.CLOSED  # the premise: decided within the heads' round-off
+    assert own(h2 - r, h1) is Status.OPEN
+    project = network(T_7_1, h2, 2.0, 100.0, h1=h1)
+    plain = outer_loop(project)
+    steps = BridgeSteps(take=True)
+    bridged = outer_loop(project, bridges=steps)
+    assert bridged.converged, bridged.message
+    assert set(bridged.closed_ties) == {"PU"}
+    assert set(bridged.held_pumps) == {"PU"}  # its rule closed it at its crossing: the tie held
+    same_answer(plain, bridged)
+    assert (steps.available, steps.taken) == (0, 0)  # no singular step: the same solves
+    [rule] = steps.unresolved
+    assert (rule.element_id, rule.kind) == ("PU", "pump")
+    assert rule.roundoff == pytest.approx(r, rel=1e-12)
 
 
 def test_a_genuine_offset_inside_the_closed_tie_band_counts_as_a_tie() -> None:
@@ -1630,13 +1665,20 @@ def test_the_iteration_counts_say_what_they_count() -> None:
     from opensolve_pipe.models.results import ConvergenceReport
 
     fields = ConvergenceReport.model_fields
+    # ... and, since slice C's run again with bridge steps (merged with slice A), that a run again
+    # the request's time budget cut short is not counted: its answer is the first run's, with the
+    # first run's counts (``status._bridge_rerun``'s 'out_of_time';
+    # test_bridge_steps.test_a_rerun_stopped_by_the_deadline_leaves_the_first_runs_answer).
     assert fields["inner_iterations"].description == (
         "Newton iterations of every inner solve: every run of the outer loop, a held pump's closed "
-        "trials and every solve at a fixed flow of a search for a first crossing (method 1.6.7)"
+        "trials and every solve at a fixed flow of a search for a first crossing (method 1.6.7); "
+        "not those of a run again with bridge steps that the request's time budget cut short, "
+        "whose answer is the first run's (method 1.6.7)"
     )
     assert fields["outer_iterations"].description == (
         "Status / tee-K iterations of every run of the outer loop (a search's solves at fixed "
-        "flows add none)"
+        "flows add none; a run again with bridge steps that the request's time budget cut short "
+        "adds none)"
     )
 
 

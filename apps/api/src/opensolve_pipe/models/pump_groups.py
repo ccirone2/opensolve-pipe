@@ -364,8 +364,9 @@ class PumpGroupSystemDutyCheck(OutputModel):
         description=(
             "The group system curve at the duty's flow gives the duty's rise, within 0.5 % or "
             "0.01 m, whichever is looser (CLAUDE.md D6); or it is vertical there: its point has "
-            "no rise because a control valve sits at its switch (reason valve_at_switch, with a "
-            "finite openHead and an openHeadBound), so every rise on the bound's side of "
+            "no rise because a control valve sits at its switch or a cut passes nothing (reason "
+            "valve_at_switch, with a finite openHead and an openHeadBound), so every rise on the "
+            "bound's side of "
             "openHead holds at that flow ('both': every rise), and the duty's rise lies on that "
             "side within the same allowance (head is then null)"
         )

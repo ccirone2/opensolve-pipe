@@ -2438,8 +2438,10 @@ the review of F4-F1):
   at its switch (``system_curve.KeptSwitch``), for the point's head, never as the next solve's
   start (a point's states with FCVs held open at a limit or floor, until one of them has run
   again without a converged answer that stands, ``system_curve._held_solve``; a group system
-  curve's first start at its duty, ``system_curve.first_start``): it runs again wherever step 4
-  says, the bound ended or not, and counts for nothing;
+  curve's first start at its duty, ``system_curve.first_start``; a point's anchor probe's held
+  levels, ``system_curve._anchored_closed_cut``, which pass ``bridges`` and so take no step 4 at
+  all: the merge of B-closed and F4-F1): it runs again wherever step 4 says, the bound ended or
+  not, and counts for nothing;
 - 'aside': a solve the bound does not count but does stop: it runs again where step 4 says unless
   the bound has ended ('left_out'), and counts for nothing. A group system curve's case solve and
   its duty's point (``pump_groups.group_system_curve``), which its pump's own /system-curve does

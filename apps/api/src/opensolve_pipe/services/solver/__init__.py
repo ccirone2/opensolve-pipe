@@ -96,6 +96,7 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
                 tolerance=solver_options.tolerance,
                 max_iterations=solver_options.max_iterations,
                 warm=outer,
+                anchor=False,  # only heads are kept: no anchor probe (B-closed, BC-R2)
             )
         curve = [CurvePoint(flow=p.flow, head=p.head) for p in points if p.head is not None]
         skipped = [p.message for p in points if p.message.startswith("not computed")]

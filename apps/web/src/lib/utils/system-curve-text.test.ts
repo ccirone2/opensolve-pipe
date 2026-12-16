@@ -782,3 +782,56 @@ describe('kinds from the project as solved', () => {
 		expect(text).not.toContain('Old name');
 	});
 });
+
+describe("the anchor probe's words keep the API's sentence (solver-limits.md §6.3 B-closed)", () => {
+	// A guard: a point that no start converges at, where holding the pump's freed side at fixed
+	// levels shows a vertical, is valve_at_switch with the probe's clause after the closed cut's
+	// words, which none of the readers above tells ('closed, it holds' one-sided, with no state;
+	// 'both' at the limit alone; 'both' at a floor equal to the limit ending with the clause). The
+	// API's messages (system_curve.py `_anchored_closed_cut`, the skeptics' networks E, J2 and G2b
+	// and the review's station_g2b, the failing level's words as the second review of B-closed
+	// left them, BC2-A3 and W1), ids renamed to this project's.
+	const CLAUSE =
+		" (no solve from the network's starts converged here: with the pump's discharge held at a fixed level, as a reservoir would hold it, no flow enters or leaves the network there at a head across the pump of 1.20091 m)";
+	const API = {
+		limitAlone:
+			"the head across the pump is undetermined: at this flow, the flow limit, any head across the pump holds: closed, PSV 'PS' (passing no flow, with it closed by its rule) could hold any head across the pump at or above 1.20091 m and any at or below it (a PSV passes no reverse flow, and no flow while the pressure at its inlet would fall below its setting), and no reservoir or reference node fixes the pressure between it and the pump" +
+			CLAUSE,
+		floorToo:
+			"the head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: closed, FCV 'V1' (passing no flow, with it open at zero flow) could hold any head across the pump at or above 1.20091 m, and closed, FCV 'V1' (passing no flow, with it open at zero flow) any at or below it (an FCV passes neither reverse flow nor more than its setpoint), and no reservoir or reference node fixes the pressure between it and the pump" +
+			CLAUSE,
+		twoSides:
+			"the head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: closed, check valve 'CV' (passing no flow, with it open at zero flow) could hold any head across the pump at or above 1.20091 m, and closed, check valve 'SC' (passing no flow, with it open at zero flow) any at or below it (a check valve passes no reverse flow), and no reservoir or reference node fixes the pressure between them and the pump" +
+			CLAUSE,
+		foot: "the head across the pump is undetermined: at this flow, the flow limit, check valve 'CV' passes no flow (a check valve passes no reverse flow); closed, it holds any head across the pump at or above 7.67599 m, and no reservoir or reference node fixes the pressure between it and the pump (no solve from the network's starts converged here: with the pump's discharge held at a fixed level, as a reservoir would hold it, no flow enters or leaves the network there at a head across the pump of 7.67599 m, and with the pump's discharge held 0.0252932 m lower, within 0.5 % or 0.01 m of that head, an assigned flow cannot be carried)",
+		station:
+			"the rise across the station is undetermined: at this flow, the flow limit, check valve 'CV' passes no flow (a check valve passes no reverse flow); closed, it holds any rise across the station at or above 7.67599 m, and no reservoir or reference node fixes the pressure between it and the station (no solve from the network's starts converged here: with the station's outlet held at a fixed level, as a reservoir would hold it, no flow enters or leaves the network there at a rise across the station of 7.67599 m, and with the station's outlet held 0.0252932 m lower, within 0.5 % or 0.01 m of that rise, an assigned flow cannot be carried)"
+	};
+	const point = (
+		componentIds: string[],
+		message: string,
+		openHead: number,
+		openHeadBound: 'lower' | 'both'
+	) =>
+		systemCurvePoint({
+			flow: 0.02,
+			reason: 'valve_at_switch',
+			componentIds,
+			openHead,
+			openHeadBound,
+			message
+		});
+
+	it("keeps the API's sentence for each kind of claim", () => {
+		for (const [p, context] of [
+			[point(['PS'], API.limitAlone, 1.2009147309991448, 'both'), SI],
+			[point(['V1'], API.floorToo, 1.2009147309991128, 'both'), SI],
+			[point(['CV', 'SC'], API.twoSides, 1.2009147309991128, 'both'), SI],
+			[point(['CV'], API.foot, 7.675985739339296, 'lower'), SI],
+			[point(['CV'], API.foot, 7.675985739339296, 'lower'), US],
+			[point(['CV'], API.station, 7.6759857393394455, 'lower'), { ...SI, subject: 'station' }]
+		] as const) {
+			expect(systemPointNote(p, context)).toEqual({ text: p.message });
+		}
+	});
+});

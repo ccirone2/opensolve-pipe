@@ -14,7 +14,8 @@
  * there.
  *
  * Where any head holds at a flow ('both', at a floor equal to the flow limit since 1.6.7:
- * docs/proposals/solver-limits.md §6.2 B1-2, B1-4), the vertical runs across the whole plot,
+ * docs/proposals/solver-limits.md §6.2 B1-2, B1-4; or, where no solve from the network's starts
+ * converged there, at the limit or its floor alone, §6.3), the vertical runs across the whole plot,
  * from the foot of its y axis to its top, and the words say any head holds (the designers' call
  * 2, §1: C1's vertical extended, a web default under D14). Its `openHead` is only the head of the
  * state the API shows it from, one of the any that hold, so the line draws no head there: its

@@ -30,7 +30,11 @@ import {
 } from '$lib/testing/helpers';
 import { pumpTransferExample } from '$lib/utils/examples';
 import { ratedCurveRange } from '$lib/utils/pump-chart';
-import { condenserCase, condenserCaseProject } from '$lib/utils/condenser-charts.testing';
+import {
+	anyHeadCurve,
+	condenserCase,
+	condenserCaseProject
+} from '$lib/utils/condenser-charts.testing';
 import { IMPERIAL_UNITS, SI_UNITS } from '$lib/utils/units';
 import type { ChartImageRequest, ChartImageSource } from '$lib/utils/export/chart-image';
 import type { PumpChartConfig } from '$lib/utils/pump-chart-config';
@@ -4132,4 +4136,87 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 			);
 		});
 	}
+
+	// docs/proposals/solver-limits.md §6.2 and the designers' call 2 (§1): where any head holds at
+	// P1's flow (single24 made up so, anyHeadCurve), the chart says so in its name, its notes, its
+	// data table and its readout, never a head; the canvas draws the vertical across the plot.
+	it('says a vertical where any head holds in its name, its notes, its data table and its readout: any', async () => {
+		withCanvas();
+		const c = condenserCase('single24');
+		const project = condenserCaseProject('single24');
+		render(PumpChart, {
+			result: c.pumpResults!.P1!,
+			name: 'Condenser water pump CWP-1',
+			prefs: project.settings.units,
+			ratedRange: ratedCurveRange(project, 'P1'),
+			names: { project },
+			system: { status: 'ready', curve: anyHeadCurve() } as SystemCurveState
+		});
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		const labels = (charts[0]!.config as Recorded).data.datasets.map((d) => d.label);
+		expect(labels).toContain('System curve');
+		expect(screen.getByRole('img')).toHaveAccessibleName(
+			/ and system curve, vertical at 953\.9 L\/s across the whole plot; operating point 953\.9 L\/s at 33\.4 m/
+		);
+		expect(
+			screen.getByText(
+				/^41 of 41 system-curve points have no head: at 953\.9 L\/s it is undetermined, any head holding, drawn as the curve's vertical part from the foot to the top of the head axis;/
+			)
+		).toBeInTheDocument();
+		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
+		const text = readout.textContent!.replace(/\s+/g, ' ').trim();
+		// The system head's pair is "any", with no number: never the API's openHead, 14,270 m.
+		expect(text).toMatch(
+			/^At the duty 953\.9 L\/s: Pump head 33\.4 m, System head any, Efficiency /
+		);
+		expect(text).not.toContain('14270');
+		expect(screen.getByRole('slider', { name: 'Read at flow' })).toHaveAttribute(
+			'aria-valuetext',
+			expect.stringMatching(/^953\.9 L\/s: Pump head 33\.4 m, System head any, Efficiency /)
+		);
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Show data table of the pump chart' })
+		);
+		const table = screen.getByRole('table', { name: 'System curve' });
+		const row = within(table)
+			.getAllByRole('row')
+			.find((r) => within(r).queryAllByRole('cell')[0]?.textContent === '953.9')!;
+		expect(within(row).getAllByRole('cell')[1]!.textContent).toBe('any');
+	});
+
+	// The floor's vertical (§6.2 B1-3), 'upper': the recorded ray turned down, as an API at a floor
+	// whose cut passes nothing answers it ("at or below"), read so at the duty.
+	it('reads the floor’s vertical at the duty as the range at or below its foot', async () => {
+		withCanvas();
+		const c = condenserCase('single24');
+		const project = condenserCaseProject('single24');
+		const curve = c.pumpSystemCurve!;
+		for (const p of curve.points) if (p.reason === 'valve_at_switch') p.openHeadBound = 'upper';
+		render(PumpChart, {
+			result: c.pumpResults!.P1!,
+			name: 'Condenser water pump CWP-1',
+			prefs: project.settings.units,
+			ratedRange: ratedCurveRange(project, 'P1'),
+			names: { project },
+			system: { status: 'ready', curve } as SystemCurveState
+		});
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		expect(screen.getByRole('img')).toHaveAccessibleName(
+			/ and system curve, vertical at 953\.9 L\/s from 20\.72 m down; operating point 953\.9 L\/s/
+		);
+		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
+		expect(readout.textContent!.replace(/\s+/g, ' ')).toContain('System head ≤ 20.72 m');
+		expect(screen.getByRole('slider', { name: 'Read at flow' })).toHaveAttribute(
+			'aria-valuetext',
+			expect.stringContaining('System head at or below 20.72 m')
+		);
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Show data table of the pump chart' })
+		);
+		const table = screen.getByRole('table', { name: 'System curve' });
+		const row = within(table)
+			.getAllByRole('row')
+			.find((r) => within(r).queryAllByRole('cell')[0]?.textContent === '953.9')!;
+		expect(within(row).getAllByRole('cell')[1]!.textContent).toBe('≤ 20.72');
+	});
 });

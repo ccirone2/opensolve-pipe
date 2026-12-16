@@ -88,8 +88,9 @@ import {
 	type PumpStatusParts
 } from './results';
 import {
-	boundWords,
 	groupSystemCurvePoints,
+	holdingWords,
+	lineDrawn,
 	pointRay,
 	systemLine,
 	verticalCell,
@@ -473,7 +474,7 @@ export function groupChartData(
 		? systemLine(groupSystemCurvePoints(system), flowUnit, headUnit)
 		: null;
 	const groupSystemLine = drawnSystem?.line ?? null;
-	const systemDrawn = !!groupSystemLine?.some((p) => p.y !== null);
+	const systemDrawn = !!groupSystemLine && lineDrawn(groupSystemLine);
 	const onCurve = !!response?.dutyCheck?.agrees;
 	const onSystem = !!system?.systemDutyCheck?.agrees;
 	const crossing = onCurve && onSystem && !!response?.points.length && systemDrawn;
@@ -550,9 +551,10 @@ export function groupChartData(
 			: null,
 		// The line as drawn (cut above y max while the family is drawn); its gaps counted whole.
 		system: axes.system,
-		// A ray whose foot is cut above y max is not drawn: it would lie wholly above the plot.
+		// A ray whose foot is cut above y max is not drawn: it would lie wholly above the plot. One
+		// where any rise holds runs across the plot whatever its openHead (solver-limits.md §6.2).
 		systemRays: (drawnSystem?.rays ?? []).filter(
-			(r) => axes.yMax === null || r.bound === 'upper' || r.from <= axes.yMax
+			(r) => axes.yMax === null || r.bound !== 'lower' || r.from <= axes.yMax
 		),
 		systemPast: drawnSystem?.past ?? [],
 		systemMissing: drawnSystem?.missing ?? 0,
@@ -692,10 +694,14 @@ function familyAxes(input: {
 		};
 		systemCut = line.some((p) => p.y !== null && p.y > yMax);
 		// A point drawn inside, or next to one (a point above it, or a gap beside it): any other
-		// lies wholly above the plot or beyond the line drawn there.
-		system = line.filter((_, i) => inside(i) || inside(i - 1) || inside(i + 1));
+		// lies wholly above the plot or beyond the line drawn there. A vertical where any rise holds
+		// runs across the plot whatever y max is (solver-limits.md §6.2): its point stays.
+		system = line.filter(
+			(p, i) => p.bound === 'both' || inside(i) || inside(i - 1) || inside(i + 1)
+		);
 	}
-	const drawnSystem = (system ?? []).filter((p): p is SystemLinePoint & ChartPoint => p.y !== null);
+	// The flows drawn: its points with a rise, and its verticals where any rise holds.
+	const drawnSystem = (system ?? []).filter((p) => p.y !== null || p.bound === 'both');
 	const largest = Math.max(...[...own, ...drawnSystem].map((p) => p.x));
 	const familyLargest = Math.max(...family.map((p) => p.x));
 	const xMax = familyLargest > largest ? roundUpNice(largest * 1.05) : null;
@@ -946,7 +952,7 @@ export function groupLegend(
 					}
 				]
 			: []),
-		...(data.system?.some((p) => p.y !== null)
+		...(data.system && lineDrawn(data.system)
 			? [
 					{
 						key: 'group-system',
@@ -1404,7 +1410,7 @@ export function groupNotes({
 													}
 												: null;
 
-	const systemShown = data.system?.some((p) => p.y !== null) ?? false;
+	const systemShown = !!data.system && lineDrawn(data.system);
 	const against = andList([
 		...(response?.duty ? ['the group curve'] : []),
 		...(systemShown ? ['the group system curve'] : []),
@@ -1632,7 +1638,7 @@ export function otherNoteParts(
 		const arrangement = station.station.arrangement;
 		const against = curve.drawn
 			? ' as the group curve is'
-			: data.system?.some((p) => p.y !== null)
+			: data.system && lineDrawn(data.system)
 				? ' as the group system curve is'
 				: data.station
 					? ' as the Group point is'
@@ -1660,7 +1666,7 @@ export function otherNoteParts(
 	}
 	// The clip note (D24 §9.4): only while the family is drawn, and only for the cuts made.
 	parts.clip = clipNote(data);
-	if (cases.length && data.system?.some((p) => p.y !== null)) parts.claim = DUTY_CLAIM_RULE;
+	if (cases.length && data.system && lineDrawn(data.system)) parts.claim = DUTY_CLAIM_RULE;
 	if (cases.length) {
 		const fmt = (v: number) => formatNumber(v, 4);
 		parts.rings = {
@@ -1729,9 +1735,11 @@ export const SYSTEM_DUTY_CHECK_FLOOR = 0.01;
  * C2's rule (open-defects-2.md §3; the API's pump_groups._on_vertical): on the ray's side of its
  * foot (`from`, m), or short of it by no more than the duty check's allowance, 0.5 % of the rise
  * or SYSTEM_DUTY_CHECK_FLOOR, whichever is looser (D6). The allowance is the rise's, not the
- * foot's (the review of open defects round two, WC-3).
+ * foot's (the review of open defects round two, WC-3). Where any rise holds ('both'), every rise
+ * is one of them (docs/proposals/solver-limits.md §6.2; `_on_vertical` agrees on any rise).
  */
 export function riseOnVertical(rise: number, ray: { from: number; bound: RayBound }): boolean {
+	if (ray.bound === 'both') return true;
 	const allowance = Math.max(0.005 * Math.abs(rise), SYSTEM_DUTY_CHECK_FLOOR);
 	return ray.bound === 'lower' ? rise >= ray.from - allowance : rise <= ray.from + allowance;
 }
@@ -1821,18 +1829,23 @@ function groupSystemNotes(
 		// The duty's point a vertical part (open-defects-2.md C1): the words relay the API's verdict,
 		// never one of their own (D21: the crossing needs both checks to agree).
 		const ray = point && check?.head === null ? pointRay(point) : null;
+		const crosses = groupAgrees ? ', where it crosses the group curve' : '';
 		if (check?.agrees) {
+			// Where any rise holds (solver-limits.md §6.2) the duty's is one of them whatever it is:
+			// no tolerance to quote.
 			duty.push(
-				ray
-					? `At the duty's flow the group system curve is vertical, any rise ${boundWords(ray.bound)} ${head(ray.from)} holding, and the solve's rise, ${head(response.duty.head)}, is one of them (within ${tolerance}): it passes through the Group point${groupAgrees ? ', where it crosses the group curve' : ''}.`
-					: `At the duty's flow the group system curve gives the solve's rise (within ${tolerance}): it passes through the Group point${groupAgrees ? ', where it crosses the group curve' : ''}.`
+				ray?.bound === 'both'
+					? `At the duty's flow the group system curve is vertical, any rise holding, so the solve's rise, ${head(response.duty.head)}, is one of them: it passes through the Group point${crosses}.`
+					: ray
+						? `At the duty's flow the group system curve is vertical, ${holdingWords('rise', ray.bound, head(ray.from))} holding, and the solve's rise, ${head(response.duty.head)}, is one of them (within ${tolerance}): it passes through the Group point${crosses}.`
+						: `At the duty's flow the group system curve gives the solve's rise (within ${tolerance}): it passes through the Group point${crosses}.`
 			);
 		} else if (check && check.head === null && ray && !riseOnVertical(response.duty.head, ray)) {
 			// Since C2 an API that does not agree on the vertical part has found the duty's rise off
 			// it: said as such, never as a rise not known (the review of open defects round two,
 			// WC-2). Its rise on the ray's side, the verdict is an API's before C2: its words below.
 			duty.push(
-				`The group system curve does not pass through the Group point: at the duty's flow it is vertical, any rise ${boundWords(ray.bound)} ${head(ray.from)} holding, and the solve's rise, ${head(response.duty.head)}, is not one of them (more than ${tolerance} off).`
+				`The group system curve does not pass through the Group point: at the duty's flow it is vertical, ${holdingWords('rise', ray.bound, head(ray.from))} holding, and the solve's rise, ${head(response.duty.head)}, is not one of them (more than ${tolerance} off).`
 			);
 		} else if (check && check.head === null) {
 			const why = point
@@ -1846,9 +1859,11 @@ function groupSystemNotes(
 			// layout.md §5.7 row 7, 5 in the card): as two, the condenser's after Add cases was 6 at
 			// 320 × 640 (open-defects-2.md C1).
 			duty.push(
-				ray
-					? `${verdict} The curve is drawn vertical at that flow, from ${head(ray.from)} ${ray.bound === 'lower' ? 'up' : 'down'}, the rises that hold there; the duty's rise is ${head(response.duty.head)}.`
-					: verdict
+				ray?.bound === 'both'
+					? `${verdict} The curve is drawn vertical at that flow, from the foot to the top of the plot, any rise holding there; the duty's rise is ${head(response.duty.head)}.`
+					: ray
+						? `${verdict} The curve is drawn vertical at that flow, from ${head(ray.from)} ${ray.bound === 'lower' ? 'up' : 'down'}, the rises that hold there; the duty's rise is ${head(response.duty.head)}.`
+						: verdict
 			);
 		} else if (check) {
 			duty.push(
@@ -2024,7 +2039,7 @@ export function groupSummary(
 			? `${m.name} held at zero flow, ${fmt(p.point.y)} ${data.headUnit} across it${shareText}`
 			: `${m.name} at ${fmt(p.point.x)} ${data.flowUnit} and ${fmt(p.point.y)} ${data.headUnit}${shareText}`;
 	});
-	const systemShown = data.system?.some((p) => p.y !== null) ?? false;
+	const systemShown = !!data.system && lineDrawn(data.system);
 	const on = data.station?.crossing
 		? ', on the group curve and the group system curve, where they cross'
 		: data.station?.onCurve

@@ -2769,8 +2769,8 @@ def on_vertical(at: PumpGroupSystemPoint | None, rise: float, allowance: float) 
     """(t1), C2 (docs/proposals/open-defects-2.md §3): whether the duty's ``rise`` is one of the
     rises the group system curve's vertical part holds at the duty's point ``at``, a control valve
     at its switch (``valve_at_switch`` with a finite ``openHead`` and a bound, D10): on the bound's
-    side of ``openHead`` within ``allowance``. None where ``at`` states no vertical part (no
-    point, a rise, another reason, no finite openHead or no bound)."""
+    side of ``openHead`` within ``allowance``; any rise with 'both'. None where ``at`` states no
+    vertical part (no point, a rise, another reason, no finite openHead or no bound)."""
     if at is None or at.head is not None or at.reason != "valve_at_switch":
         return None
     if at.open_head is None or not math.isfinite(at.open_head):
@@ -2779,6 +2779,8 @@ def on_vertical(at: PumpGroupSystemPoint | None, rise: float, allowance: float) 
         return rise >= at.open_head - allowance
     if at.open_head_bound == "upper":
         return rise <= at.open_head + allowance
+    if at.open_head_bound == "both":  # every rise holds (solver-limits.md §6.2 B1-2, B1-4)
+        return True
     return None
 
 

@@ -47,8 +47,10 @@ import {
 	baseBeforeC2,
 	condenserCase,
 	condenserCaseProject,
+	anyRiseSystem,
 	condenserMembers,
 	condenserProject,
+	FAR_OPEN_HEAD,
 	type CondenserCase
 } from './condenser-charts.testing';
 import { condenserWaterExample } from './examples';
@@ -959,6 +961,87 @@ describe('the group system curve’s vertical part at the FCVs’ limit (open-de
 		expect(label({ raw: sample, dataset: set, datasetIndex: index })).toBe(
 			`${GROUP_SYSTEM_CURVE_LABEL}: ${f4(sample.x)} L/s, ${f4(sample.y!)} m`
 		);
+	});
+
+	// docs/proposals/solver-limits.md §6.2 B1-2, B1-4 and the designers' call 2 (§1): at a floor
+	// equal to the flow limit the API can state that any rise holds at the duty's flow
+	// (openHeadBound 'both'), and its system duty check agrees on any rise (D21). The base case's
+	// curve made up so (anyRiseSystem: no recorded case has such a point), its openHead the corpus's
+	// fuzzaf_20590's 14,272.2 m: the chart draws the vertical across the whole plot, through the
+	// Group point, and every word says any rise holds there, never a rise.
+	it('draws a vertical where any rise holds across the plot, through the Group point, and says so in each place', () => {
+		const { data, notes, members, project, group, system } = condenserCard('base', anyRiseSystem());
+		const at = dutyPoint(system);
+		expect(at).toMatchObject({ head: null, openHeadBound: 'both', openHead: FAR_OPEN_HEAD });
+		const x = fromSI(at.flow, 'L/s');
+		expect(data.systemRays).toEqual([{ x, from: FAR_OPEN_HEAD, bound: 'both' }]);
+		expect(data.system!.find((p) => p.x === x)).toEqual({ x, y: null, bound: 'both' });
+		expect(data.system!.every((p) => p.y === null)).toBe(true);
+		// Drawn: its dataset with the ray, its legend entry, the crossing at the Group point.
+		const set = datasets(config(data)).find((d) => d.label === GROUP_SYSTEM_CURVE_LABEL)!;
+		expect((set as unknown as { rays: unknown }).rays).toEqual(data.systemRays);
+		expect(groupLegend(data).map((item) => item.key)).toContain('group-system');
+		expect(data.station).toMatchObject({
+			onCurve: true,
+			onSystem: true,
+			crossing: true,
+			label: 'Group duty, where the group curve and the group system curve cross',
+			tag: 'Group (crossing)'
+		});
+		expect(groupSummary(data, members, group, project, system)).toContain(
+			'; group system curve shown, vertical at 5678 L/s across the whole plot.'
+		);
+		// The words: any rise, never a rise at the vertical.
+		expect(notes.systemDuty).toEqual([
+			"At the duty's flow the group system curve is vertical, any rise holding, so the solve's rise, 31.48 m, is one of them: it passes through the Group point, where it crosses the group curve."
+		]);
+		expect(notes.systemCurve).toEqual({
+			kind: 'missing',
+			text: "42 of 42 group-system-curve points have no rise: at 5678 L/s it is undetermined, any rise holding, drawn as the curve's vertical part from the foot to the top of the plot; at the 17 flows sampled below 5678 L/s no steady state carries the flow; at the 24 flows sampled beyond 5678 L/s no steady state carries the flow. The data table says why for each."
+		});
+		expect(systemDutyCheckState(system)).toBe(
+			'the group system curve passes through it, on its vertical part'
+		);
+		const rows = groupSystemRows(system, project.settings.units, { project });
+		expect(rows.find((r) => r.duty)!.rise).toBe('any');
+		expect(rows.filter((r) => r.rise === '—')).toHaveLength(41);
+		// Any rise is on it, however far from openHead (pump_groups._on_vertical with 'both').
+		for (const rise of [-500, 0, 31.478088303748272, FAR_OPEN_HEAD * 10])
+			expect(riseOnVertical(rise, pointRay(at)!), String(rise)).toBe(true);
+		// The tooltip at its point says nothing: no head is drawn there.
+		const cfg = config(data);
+		const index = datasets(cfg).findIndex((d) => d.label === GROUP_SYSTEM_CURVE_LABEL);
+		const label = (
+			cfg.options!.plugins!.tooltip as { callbacks: { label: (i: unknown) => string } }
+		).callbacks.label;
+		const point = (datasets(cfg)[index]!.data as { x: number; y: number | null }[]).find(
+			(p) => p.x === x
+		)!;
+		expect(label({ raw: point, dataset: datasets(cfg)[index], datasetIndex: index })).toBe('');
+	});
+
+	it('keeps a verdict that does not agree beside a vertical where any rise holds: its facts, no rise of its own', () => {
+		// Made up: the same curve with its check not agreeing (no API since C2 answers so: any rise
+		// agrees), to hold the words of the third branch for 'both'.
+		const system = anyRiseSystem();
+		system.systemDutyCheck = {
+			agrees: false,
+			head: null,
+			message: 'made-up: the group system curve is not shown to pass through the duty'
+		};
+		const { notes, project, data } = condenserCard('base', system);
+		const why = systemPointNote(dutyPoint(system), {
+			project,
+			units: project.settings.units,
+			subject: 'station'
+		}).text;
+		expect(notes.systemDuty).toEqual([
+			`The group system curve has no rise at the duty's flow, so whether it passes through the Group point is not known: ${why.charAt(0).toLowerCase()}${why.slice(1)} The curve is drawn vertical at that flow, from the foot to the top of the plot, any rise holding there; the duty's rise is 31.48 m.`
+		]);
+		expect(systemDutyCheckState(system)).toBe(
+			'not known, the group system curve has no rise at the duty’s flow'
+		);
+		expect(data.station).toMatchObject({ onSystem: false, crossing: false });
 	});
 });
 

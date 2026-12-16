@@ -507,8 +507,13 @@ _addresses = itertools.count(1)
 
 
 def test_the_api_sends_the_reason_and_empty_fields_on_points_with_a_head() -> None:
-    """POST /system-curve: below the FCV's 0.02 m³/s plus D1's 0.004 m³/s the points have a
-    head and every reason field empty; beyond it the reason, D1 and both flows (camelCase)."""
+    """POST /system-curve: above the floor, D1's 0.004 m³/s (V1 passes no reverse flow, so the
+    pump must feed D1), and below the FCV's 0.01 m³/s plus D1's 0.004 m³/s the points have a
+    head and every reason field empty; beyond it the reason, D1 and both flows (camelCase). At
+    the floor itself, the range's first flow until 1.6.7, V1 passes nothing, open at zero flow,
+    T1 at R2's 5 m: H = (5 + h_L2) − (20 − h_L1) = −15 + 2 h(0.004, 10 m); closed, V1 lets T1
+    fall, so every head at or below that one holds (the floor's vertical, docs/proposals/
+    solver-limits.md §6.2 B1-3), and the range starts above it."""
     client = TestClient(app, client=(f"198.51.110.{next(_addresses)}", 50000))
     net = demand_on_the_discharge_side(0.01, 0.004)
     body = {
@@ -520,7 +525,23 @@ def test_the_api_sends_the_reason_and_empty_fields_on_points_with_a_head() -> No
     }
     response = client.post("/api/v1/system-curve", json=body)
     assert response.status_code == 200
+    at_floor = response.json()["points"][0]
+    assert (at_floor["flow"], at_floor["head"]) == (0.004, None)
+    assert {k: at_floor[k] for k in REASON_KEYS} == {
+        "reason": "valve_at_switch",
+        "componentIds": ["V1"],
+        "assignedFlowNodeIds": [],
+        "limitFlow": None,
+        "passedFlow": None,
+        "openHead": pytest.approx(-15.0 + 2.0 * pipe_loss(0.004, 10.0), rel=1e-5),
+        "openHeadBound": "upper",
+        "startsTried": [],
+    }
+    body["flowMin"] = 0.005
+    response = client.post("/api/v1/system-curve", json=body)
+    assert response.status_code == 200
     with_head, *_, beyond = response.json()["points"]
+    assert with_head["flow"] == 0.005
     assert with_head["head"] is not None
     assert {k: with_head[k] for k in REASON_KEYS} == {
         "reason": None,

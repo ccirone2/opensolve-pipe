@@ -277,11 +277,12 @@ export const DUTY_CLAIM_WORDS: Readonly<Record<DutyClaim, string>> = {
  * The first that applies: the rests differ; no group system curve is shown; the duty is at zero
  * station flow (below the duty check's floor); then, at a vertical part (a point within the duty
  * check's floor of its flow states the range of rises that hold there, system-curve-line.ts;
- * open-defects-2.md C1), its rise off that range ('off_vertical'), else on the curve where the
- * shown case's own system duty check agrees and 'vertical' where it does not; otherwise no
- * computed flow of the curve lies at or below it, or at or above it; the nearest of those on
- * either side has no rise, nor a vertical part (whose foot the line is drawn to, systemLine); the
- * shown case's own system duty check does not agree; else on. A rise
+ * open-defects-2.md C1), its rise off that range ('off_vertical', never where any rise holds:
+ * docs/proposals/solver-limits.md §6.2), else on the curve where the shown case's own system duty
+ * check agrees and 'vertical' where it does not; otherwise no computed flow of the curve lies at
+ * or below it, or at or above it; the nearest of those on either side has no rise, nor a one-sided
+ * vertical part (whose foot the line is drawn to, systemLine; one where any rise holds has none);
+ * the shown case's own system duty check does not agree; else on. A rise
  * short of the vertical's foot by no more than D6's allowance (0.5 % of the rise or 0.01 m, the
  * system duty check's) is on its side, as C2 decides the shown case's own duty (open-defects-2.md
  * §3; riseOnVertical, the allowance the rise's since the review of open defects round two, WC-3).
@@ -311,8 +312,13 @@ export function dutyClaim(input: {
 	const above = points.find((p) => p.flow >= q);
 	if (!below || !above) return 'beyond_range';
 	// A point with a vertical part is drawn at its foot (systemLine), so the line reaches it: a
-	// rise next to the ring, as a point with a head is (the skeptics' review of 2026-11-28).
-	const drawn = (p: (typeof points)[number]) => p.head !== null || pointRay(p) !== null;
+	// rise next to the ring, as a point with a head is (the skeptics' review of 2026-11-28). One
+	// where any rise holds has no foot (no rise is drawn there: solver-limits.md §6.2), so the line
+	// does not reach it.
+	const drawn = (p: (typeof points)[number]) => {
+		const ray = p.head === null ? pointRay(p) : null;
+		return p.head !== null || (ray !== null && ray.bound !== 'both');
+	};
 	if (!drawn(below) || !drawn(above)) return 'gap';
 	if (!system.systemDutyCheck?.agrees) return 'shown_duty';
 	return 'on';

@@ -6,9 +6,11 @@ least its floor where assigned flows set one. Where such a bound is finite, lies
 range (flowMin, flowMax] and in the window between the floor and the limit, and is at no grid
 flow (within ``_at_limit``'s margin), /system-curve solves one more point there, after the
 grid, from the network's initial state, and returns it in ``limitPoints``: there an FCV of the
-cut often sits at its switch, so the curve turns vertical at the limit (C1 draws it); where the
-cut is not the least (the review of 2026-11-26, AC-1), no steady state carries that flow either,
-and the point says why. Each grid point stays bit for bit what the grid alone gives.
+cut often sits at its switch, so the curve turns vertical at the limit (C1 draws it). Since
+1.6.7 the bound is the least cut, the true maximum flow (docs/proposals/solver-limits.md §6.2
+B1-1); where 1.6.2 to 1.6.6 quoted a cut that is not the least (the review of 2026-11-26, AC-1),
+no steady state carried that flow either, and the point said why. Each grid point stays bit for
+bit what the grid alone gives.
 
 The networks are ``test_system_curve_reasons``' (a pump on a line through an FCV; a pump feeding
 an assigned flow beside an FCV), that floor network with an FCV on the suction line, and two
@@ -18,6 +20,7 @@ in ``test_system_curve_reasons``: the Darcy–Weisbach losses of the pipes (f fr
 the setpoints, the assigned flow and the ranges, and the flows that are their sums.
 """
 
+import importlib
 import math
 from typing import Any
 
@@ -31,11 +34,13 @@ from opensolve_pipe.services.scenarios import system_curve_case
 from opensolve_pipe.services.solver import system_curve
 from opensolve_pipe.services.solver.builder import build_network
 from opensolve_pipe.services.solver.npsh import atmospheric_pressure
-from opensolve_pipe.services.solver.status import QTOL, run_outer_loop
+from opensolve_pipe.services.solver.status import QTOL, initial_controls, run_outer_loop
 from opensolve_pipe.services.solver.system_curve import (
+    FlowLimit,
     curve_flows,
     default_flow_max,
     flow_limit,
+    pump_forced,
     system_curve_points,
 )
 
@@ -48,6 +53,8 @@ from .test_system_curve_reasons import (
     pump,
     valve,
 )
+
+sc = importlib.import_module("opensolve_pipe.services.solver.system_curve")
 
 SETPOINT = 0.02
 """m³/s: the series FCV's setpoint (test input). The pump curve's largest flow is 0.04 m³/s, so
@@ -103,11 +110,11 @@ def _floor(
 A1, A2, B1, B2 = 0.001, 0.01, 0.01, 0.001
 """m³/s: the crossed network's FCV setpoints (test inputs; the review of 2026-11-26, AC-1). Path
 A passes at most A1's setpoint and path B at most B2's, so the most any steady state carries is
-A1 + B2 = 0.002 m³/s; ``flow_limit``'s cuts, the nodes the discharge reaches through unlimited
-ways (across them A1 and B1) and the nodes that reach the suction so (A2 and B2), pass A1 + B1 =
-0.011 and A2 + B2 = 0.011 m³/s: its bound, an upper bound and not the most (``flow_limit``;
-the least cut is left for later, docs/proposals/open-defects-2.md §7), is A1 + B1, inside the
-default range (0 to 0.048 m³/s) and no grid flow."""
+A1 + B2 = 0.002 m³/s, the least cut, which ``flow_limit`` finds since 1.6.7 (the true maximum
+flow, docs/proposals/solver-limits.md §6.2 B1-1). The two cuts 1.6.2 to 1.6.6 tried, the nodes
+the discharge reaches through unlimited ways (across them A1 and B1) and the nodes that reach the
+suction so (A2 and B2), pass A1 + B1 = 0.011 and A2 + B2 = 0.011 m³/s: their bound, A1 + B1, an
+upper bound and not the most, inside the default range (0 to 0.048 m³/s) and no grid flow."""
 
 
 def _crossed(b1: float = B1, b2: float = B2) -> Project:
@@ -137,12 +144,6 @@ def _crossed(b1: float = B1, b2: float = B2) -> Project:
         connection("L3", ("T2", "run_outlet"), ("R2", "port_1"), length=10.0),
     ]
     return project(comps, conns)
-
-
-OSCILLATING = "not converged: statuses oscillate between states already solved (components: A1, B1)"
-"""The crossed network's point at A1 + B1, solved from the initial state: the outer loop's
-message (``status.run_outer_loop``), naming A1 and B1; neither the start with the control valves
-open nor the cut's FCVs held open (``_held_open_switch``) finds a head or a switch in its place."""
 
 
 def _grid(net: Project, flow_min: float = 0.0, flow_max: float | None = None, n: int = 41) -> Any:
@@ -272,18 +273,29 @@ def test_a_floor_equal_to_the_limit_is_one_limit_point() -> None:
     and it is one limit point (as before the window was taken; pinned here). The point has no
     head, as it should: there VS and V1 both pass their setpoints, at their switches, and each
     can throttle (an active FCV adds any loss at or above its open one), VS lowering the suction's
-    head and V1 the discharge's, so any rise holds at that flow. It says not_converged, not a
-    vertical: ``_held_open_switch`` holds one FCV of a cut open at a time, and with the other
-    active the forced flow, V1 and D1 fix T1's balance with nothing fixing its pressure (held
-    together, VS and V1 carry it). Holding both open, and a reason for a rise bounded on neither
-    side (openHeadBound has two sides only), are left for later, beside the system curve's true
-    flow limit (the review of 2026-11-26's skeptic; docs/proposals/open-defects-2.md §7)."""
+    head and V1 the discharge's, so any rise holds at that flow. Since 1.6.7 it says so
+    (openHeadBound 'both', docs/proposals/solver-limits.md §6.2 B1-2): VS and V1 held open
+    together carry it, each at its setpoint, and from that state each shows its ray (VS's up, V1's
+    down), the head with both fully open, (20 − 2 h(0.005) + h(0.015)) − (20 − 2 h(0.015)) =
+    3 h(0.015, 10 m) − 2 h(0.005, 10 m). 1.6.2 to 1.6.6 held one FCV of a cut open at a time and
+    said not_converged: with the other active the forced flow, V1 and D1 fix T1's balance with
+    nothing fixing its pressure (the review of 2026-11-26's skeptic)."""
     q = FLOOR_DEMAND - FLOOR_FCV
     net = _floor(suction_fcv=q)
     curve = system_curve(net, "PU")
     assert [p.flow for p in curve.limit_points] == [q]
     assert [p.head for p in curve.limit_points] == [None]
     assert curve.points == _grid(net)
+    [at] = curve.limit_points
+    assert at.reason is not None, at.message
+    assert (at.reason.code, set(at.reason.component_ids), at.reason.open_head_bound) == (
+        "valve_at_switch",
+        {"V1", "VS"},
+        "both",
+    )
+    open_head = 3.0 * pipe_loss(q, 10.0) - 2.0 * pipe_loss(FLOOR_FCV, 10.0)
+    assert at.reason.open_head == pytest.approx(open_head, rel=1e-5)
+    assert at == _alone(net, q)
     # Held open together, VS and V1 pass their setpoints, to within the rules' flow tolerance.
     built = build_network(net, fluid_properties(net.fluid))
     options = net.settings.solver_options
@@ -326,36 +338,53 @@ def test_a_floor_equal_to_the_limit_but_for_rounding_is_one_limit_point(
     assert curve.points == _grid(net)
 
 
-def test_a_held_open_fcv_above_its_setpoint_is_no_other_valve_s_switch() -> None:
-    """AC-1 (the review of 2026-11-26). At the bound, A1 + B1, each FCV of the cut is held open in
-    turn (``_held_open_switch``). Held open, A1 passes what path B cannot, A1 + B1 − B2 = 0.01
-    m³/s, ten times its setpoint: A2 then passes its setpoint, at its switch, in a state the
-    network cannot reach (A1 open above its setpoint). Held open, B1 passes nothing: paths A and
-    B pass at most A1's and B2's setpoints, 0.002 m³/s, and the forced flow is starved. Neither
-    FCV of the cut passes its setpoint held open, so neither is at its switch: the point keeps
-    its own result, the outer loop's from the initial state (``OSCILLATING``), a gap and no
-    vertical. On d101793 it was valve_at_switch for A2, any head at or above 9.06 m: the web drew
-    a vertical at 0.011 m³/s, 5.5 times the most any steady state carries. No point of the curve
-    is valve_at_switch, and the grid is unchanged."""
+def test_a_held_open_fcv_above_its_setpoint_is_no_other_valve_s_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-1 (the review of 2026-11-26). At a bound of the cut's FCVs, each is held open in turn
+    (``_held_open_switch``). On ``_crossed`` 1.6.2 to 1.6.6 quoted the two-cut bound A1 + B1:
+    held open there, A1 passes what path B cannot, A1 + B1 − B2 = 0.01 m³/s, ten times its
+    setpoint, and A2 then passes its setpoint, at its switch, in a state the network cannot reach
+    (A1 open above its setpoint); held open, B1 passes nothing (paths A and B pass at most 0.002
+    m³/s) and the forced flow is starved. Neither FCV of the cut passes its setpoint held open, so
+    neither is at its switch, and there is no finding (on d101793 it was valve_at_switch for A2,
+    any head at or above 9.06 m: the web drew a vertical at 0.011 m³/s, 5.5 times the most any
+    steady state carries). Since 1.6.7 the limit is the least cut, A1 + B2 (docs/proposals/
+    solver-limits.md §6.2 B1-1), so 0.011 m³/s is beyond it and no curve point holds an FCV open
+    there: the guard is tested with the two-cut bound built by hand, as it stays where a parallel
+    element of a least cut closes. Without it (``_fcv_at_setpoint`` taken as true) A2's false
+    'lower' comes back. The curve's only valve_at_switch point is the least cut's."""
     net = _crossed()
     curve = system_curve(net, "PU")
     assert curve.points == _grid(net)
-    [at] = curve.limit_points
-    assert at.flow == A1 + B1
-    assert at.reason is not None
-    assert (at.head, at.converged, at.reason.code, at.reason.component_ids) == (
-        None,
-        False,
-        "not_converged",
-        ("A1", "B1"),
+    switches = [
+        p
+        for p in [*curve.points, *curve.limit_points]
+        if p.reason and p.reason.code == "valve_at_switch"
+    ]
+    assert [p.flow for p in switches] == [A1 + B2]
+    assert _alone(net, A1 + B1).reason == sc.PointReason(
+        "beyond_limit", ("A1", "B2"), limit_flow=A1 + B2, passed_flow=A1 + B2
     )
-    assert at.message == OSCILLATING
-    assert at == _alone(net, A1 + B1)
-    switches = [p for p in [*curve.points, at] if p.reason and p.reason.code == "valve_at_switch"]
-    assert switches == []
-    # What A1 passes held open at the bound, to within the rules' flow tolerance.
     built = build_network(net, fluid_properties(net.fluid))
+    forced = pump_forced(built, "PU")
+    controls = {c.component_id: c for c in initial_controls(built, forced.pumps(0.0)).values()}
+    two_cut = FlowLimit(A1 + B1, ((controls["A1"], A1), (controls["B1"], B1)), 7)
     options = net.settings.solver_options
+
+    def held_open_switch() -> Any:
+        return sc._held_open_switch(
+            built,
+            forced,
+            A1 + B1,
+            two_cut,
+            tolerance=options.tolerance,
+            max_iterations=options.max_iterations,
+            checks=sc._Checks(),
+        )
+
+    assert held_open_switch() is None
+    # What A1 passes held open at the two-cut bound, to within the rules' flow tolerance.
     held = run_outer_loop(
         built,
         tolerance=options.tolerance,
@@ -367,30 +396,46 @@ def test_a_held_open_fcv_above_its_setpoint_is_no_other_valve_s_switch() -> None
     a1 = float(held.gga.flows[held.controls["A1"].link])
     assert abs(a1 - (A1 + B1 - B2)) <= QTOL
     assert a1 > A1 + QTOL
+    monkeypatch.setattr(sc, "_fcv_at_setpoint", lambda *args: True)
+    false = held_open_switch()
+    assert false is not None
+    assert false.reason is not None
+    assert (false.reason.code, false.reason.component_ids) == ("valve_at_switch", ("A2",))
 
 
 def test_at_exactly_the_bound_a_grid_point_is_no_false_switch_either() -> None:
-    """The same at exactly A1 + B1 through ``system_curve_points``: alone from the initial state,
-    and as the last flow of a grid of 0 to A1 + B1, warm from the points before it. A grid flow at
-    such a bound was solved with the cut's FCVs held open before C3's limit points, so this
-    failed on 8535900 (method 1.6.1) too: valve_at_switch for A2, a false vertical. The grid's
-    last point now keeps its own result, as the grid's points before it: warm from the last
-    converged point, the status rules close A1 and B2 (the least cut), and no start finds a
-    steady state."""
+    """The same at exactly a bound through ``system_curve_points``: alone from the initial state,
+    and as the last flow of a grid warm from the points before it. A grid flow at such a bound was
+    solved with the cut's FCVs held open before C3's limit points, so at the two-cut bound A1 + B1
+    8535900 (method 1.6.1) gave valve_at_switch for A2, a false vertical, and 1.6.2 to 1.6.6 said
+    no steady state was found there (the status rules closing A1 and B2, the least cut). Since
+    1.6.7 the limit is that least cut (docs/proposals/solver-limits.md §6.2 B1-1): at A1 + B1,
+    alone and as the grid's last flow, every flowing point beyond A1 + B2 says so, naming A1 and
+    B2 and quoting 0.002 m³/s; and at exactly A1 + B2, the grid's last flow is the switch of the
+    FCV the solve names there, as the point alone is (the true vertical, its foot the open head:
+    ``test_system_curve_bounds.test_the_least_cut_s_point_is_its_fcv_s_switch``)."""
     net = _crossed()
+    beyond = sc.PointReason("beyond_limit", ("A1", "B2"), limit_flow=A1 + B2, passed_flow=A1 + B2)
     alone = _alone(net, A1 + B1)
-    assert alone.reason is not None
-    assert (alone.reason.code, alone.reason.component_ids) == ("not_converged", ("A1", "B1"))
-    assert alone.message == OSCILLATING
+    assert alone.reason == beyond, alone.message
     grid = _grid(net, 0.0, A1 + B1, 5)
     assert grid[-1].flow == A1 + B1
     for p in grid[1:]:
-        assert p.reason is not None
-        assert (p.reason.code, p.reason.component_ids, p.reason.starts_tried) == (
-            "no_steady_state_found",
-            ("A1", "B2"),
-            ("previous_point", "initial", "initial_open"),
-        ), p.message
+        assert p.reason == beyond, p.message
+    grid = _grid(net, 0.0, A1 + B2, 5)
+    assert grid[-1].flow == A1 + B2
+    at = grid[-1]
+    assert at.reason is not None, at.message
+    assert (at.head, at.reason.code, at.reason.open_head_bound) == (
+        None,
+        "valve_at_switch",
+        "lower",
+    )
+    assert at.reason.component_ids in (("A1",), ("B2",))
+    open_head = 10.0 - 2.0 + 3.0 * pipe_loss(A1 + B2, 10.0) + 3.0 * pipe_loss(A1, 10.0)
+    assert at.reason.open_head == pytest.approx(open_head, rel=1e-5)
+    for p in grid[:-1]:
+        assert p.head is not None, p.message
 
 
 def test_the_held_open_fcv_at_its_setpoint_is_at_its_switch() -> None:

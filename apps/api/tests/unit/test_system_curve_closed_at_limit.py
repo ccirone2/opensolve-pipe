@@ -715,13 +715,15 @@ def _floor_at_the_limit() -> Project:
     return make_project(comps, conns, pump_library=library)
 
 
-def test_where_the_floor_is_the_limit_every_head_holds_and_the_head_stays() -> None:
+def test_where_the_floor_is_the_limit_every_head_holds() -> None:
     """At 0.02 m³/s both V1 and CVa pass nothing, each open at zero flow: TS and T1 at the
     reservoirs' 20 m, H = 2 h(0.02, 10 m). Closing V1 lets T1 rise (any higher head), closing
-    CVa lets TS rise (any lower head): every head holds there, which no one-sided bound says, so
-    the point keeps its one head, as on 1.6.2. The case's duty, 0.5 m on LOW_CURVE with CVa shut,
-    is one of those heads: the group system duty check says the station alone sets the level
-    there (1.6.2's words), not that the duty is off a vertical (the first 1.6.3 build)."""
+    CVa lets TS rise (any lower head), each from that one state: every head holds there. 1.6.3 to
+    1.6.6 kept the one head, no one-sided bound saying it; since 1.6.7 the point says so
+    (openHeadBound 'both', docs/proposals/solver-limits.md §6.2 B1-4), naming both. The case's
+    duty, 0.5 m on LOW_CURVE with CVa shut, is one of those heads: the group system duty check
+    agrees, any rise holding, where 1.6.3 to 1.6.6 said the station alone sets the level there.
+    Pinned by /solve at heads on both sides: ``test_system_curve_bounds``."""
     net = _floor_at_the_limit()
     built = build_network(net, fluid_properties(net.fluid))
     limit = flow_limit(built, "PU")
@@ -736,17 +738,27 @@ def test_where_the_floor_is_the_limit_every_head_holds_and_the_head_stays() -> N
     )
     [at] = system_curve(net, "PU").limit_points
     assert at.flow == LIMIT
-    assert at.reason is None, at.message
-    assert at.head == pytest.approx(_open_head(), rel=1e-5)
+    assert (at.head, at.converged) == (None, False)
+    r = at.reason
+    assert r is not None, at.message
+    assert (r.code, set(r.component_ids), r.open_head_bound) == (
+        "valve_at_switch",
+        {"CVa", "V1"},
+        "both",
+    )
+    assert r.open_head == pytest.approx(_open_head(), rel=1e-5)
     group = group_system_curve(net, ["PU"])
     assert group.duty is not None
     assert group.duty.flow == pytest.approx(LIMIT, rel=1e-9)
     assert group.duty.head == pytest.approx(0.5, rel=1e-6)
+    [point] = [p for p in group.system_points if p.is_duty]
+    assert (point.head, point.reason, point.open_head_bound) == (None, "valve_at_switch", "both")
     check = group.system_duty_check
     assert check is not None
-    assert not check.agrees
-    assert "the station alone sets the level there" in check.message
-    assert "vertical part" not in check.message
+    assert check.agrees, check.message
+    assert check.head is None
+    assert "any rise holds there" in check.message
+    assert "the group system curve passes through the duty on its vertical part" in check.message
 
 
 TWO_FLOAT_CURVE = [(0.0, 20.0), (0.02, 15.0), (0.04, 5.0)]
@@ -821,14 +833,18 @@ def _two_floating_head() -> float:
 
 
 def test_a_second_element_passing_nothing_on_the_other_side_keeps_the_head() -> None:
-    """At 0.02 m³/s CO, across the cut, passes nothing; closed, it lets TS fall (any higher
-    head). CD, outside the cut, passes nothing too; closed, it lets TD fall (any lower head):
-    TD then feeds only the PRV, which passes D1's flow at any inlet level above its setting.
-    So heads below the one solved hold as well as heads above (the case's own solve, 15 m on the
-    pump's curve with CD shut and the PRV active, is one), which no one-sided bound says: the
-    point keeps its one head, as on 1.6.2, and the group system duty check says the station
-    alone sets the level there (1.6.2's words), not that the duty is off a vertical (the second
-    1.6.3 build: the floor test saw no floor here)."""
+    """At 0.02 m³/s CO, across the limit's cut, passes nothing; closed, it lets TS fall (any
+    higher head). CD passes nothing too; closed, it lets TD fall (any lower head): TD then feeds
+    only the PRV, which passes D1's flow at any inlet level above its setting. Since 1.6.7 the
+    least cut sees D1's demand behind the PRV, so CD's cut is a floor equal to the limit
+    (docs/proposals/solver-limits.md §6.2 B1-1; the second 1.6.3 build's floor test saw none).
+    Heads below the one solved hold as well as heads above (the case's own solve, 15 m on the
+    pump's curve with CD shut and the PRV active, is one), but the move down meets the PRV active
+    at its setting, its inlet falling, which the move engine takes as one that may change (it
+    opens): no ray is shown that way, and the point keeps its one head, a conservative refusal
+    where 'both' is the truth (the review of B1-4: /solve holds the flow at heads from 1 to 25 m;
+    pinned in ``test_system_curve_bounds``). The group system duty check says the station alone
+    sets the level there (1.6.2's words), not that the duty is off a vertical."""
     net = _two_floating()
     built = build_network(net, fluid_properties(net.fluid))
     limit = flow_limit(built, "PU")
@@ -836,7 +852,11 @@ def test_a_second_element_passing_nothing_on_the_other_side_keeps_the_head() -> 
         LIMIT,
         [("CO", 0.0)],
     )
-    assert limit.floor is None
+    assert limit.floor is not None
+    assert (limit.floor.flow, [(c.component_id, cap) for c, cap in limit.floor.elements]) == (
+        LIMIT,
+        [("CD", 0.0)],
+    )
     at = _alone(net, LIMIT)
     assert at.reason is None, at.message
     assert at.head == pytest.approx(_two_floating_head(), rel=1e-5)
@@ -849,6 +869,7 @@ def test_a_second_element_passing_nothing_on_the_other_side_keeps_the_head() -> 
     assert duty.operating_flow == pytest.approx(LIMIT, rel=1e-9)
     assert duty.operating_head == pytest.approx(15.0, rel=1e-6)
     assert abs(state.valve_results["CD"].flow) <= QTOL
+    assert state.valve_results["PR"].state == "active"
     group = group_system_curve(net, ["PU"])
     check = group.system_duty_check
     assert check is not None
@@ -1190,8 +1211,13 @@ def test_the_reason_states_the_words_that_tell_the_two_cases_apart() -> None:
     schema = app.openapi()["components"]["schemas"]["SystemCurvePoint"]["properties"]["reason"]
     description = schema["description"]
     switch_words, limit_words = "could also hold it throttled", "at this flow, the flow limit, "
+    floor_words, both_words = "at this flow, the floor, ", "at this flow, both the flow limit "
     assert f"'{switch_words}'" in description
     assert f"'is undetermined: {limit_words}'" in description
+    # Since 1.6.7 (docs/proposals/solver-limits.md §6.2 B1-2…B1-4): the floor's mirror and the
+    # two-sided case, each with its own words.
+    assert f"'is undetermined: {floor_words}'" in description
+    assert f"'is undetermined: {both_words}and its floor, '" in description
     assert switch_words in SWITCH
     assert limit_words not in SWITCH
     for message in (
@@ -1202,3 +1228,28 @@ def test_the_reason_states_the_words_that_tell_the_two_cases_apart() -> None:
     ):
         assert f" is undetermined: {limit_words}" in message
         assert switch_words not in message
+        assert floor_words not in message
+    floor = system_curve(_floor_only(), "PU").limit_points[0].message
+    assert f" is undetermined: {floor_words}" in floor
+    assert limit_words not in floor
+    assert switch_words not in floor
+    both = system_curve(_floor_at_the_limit(), "PU").limit_points[0].message
+    assert f" is undetermined: {both_words}" in both
+    assert floor_words not in both
+    assert switch_words not in both
+
+
+def _floor_only() -> Project:
+    """``_standby`` with V1 a check valve feeding R0 (15 m) from T1, an overflow: the pump must
+    pass at least D1's flow (V1 keeps R0 from feeding T1), and nothing bounds it above."""
+    net = _standby(valve("V1", "check"))
+    data = net.model_dump(by_alias=True, mode="json")
+    for conn in data["connections"]:
+        if conn["id"] == "L0":
+            conn["toComponentId"], conn["toPortId"] = "V1", "outlet"
+        elif conn["id"] == "L3":
+            conn["fromComponentId"], conn["fromPortId"] = "V1", "inlet"
+    for comp in data["components"]:
+        if comp["id"] == "R0":
+            comp["liquidLevel"] = 15.0
+    return Project.model_validate(data)

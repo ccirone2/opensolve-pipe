@@ -85,11 +85,13 @@ converged point, with its retries and reasons; the duty's flow is solved first, 
 solve, and the system duty check compares its rise with the duty's. Where a control valve sits
 at its switch at the duty's flow (``valve_at_switch``), the rise is undetermined there and every
 rise on one side of the open valve's holds: the curve is vertical, and the check agrees when the
-duty's rise lies on that side (open-defects-2.md §3 C2). Where the move engine refuses that claim
-(something may bound the pressure the valve frees, so that only a segment of rises may hold, or
-the engine cannot show the move), the point keeps its rise with the valve kept
-(``SystemCurvePointResult.kept_switch``), and a duty beyond it on the valve's side is worded as
-evidence of the segment, not agreeing (solver-limits.md §6.1 B2-5, ``_system_duty_check``).
+duty's rise lies on that side (open-defects-2.md §3 C2), or on any rise where every rise holds
+(openHeadBound 'both', a floor equal to the flow limit: solver-limits.md §6.2). Where the move
+engine refuses that claim (something may bound the pressure the valve frees, so that only a
+segment of rises may hold, or the engine cannot show the move), the point keeps its rise with
+the valve kept (``SystemCurvePointResult.kept_switch``), and a duty beyond it on the valve's side
+is worded as evidence of the segment, not agreeing (solver-limits.md §6.1 B2-5,
+``_system_duty_check``).
 After the grid come the limit points, as each pump's system curve has them
 (``system_curve.limit_flows`` with the station's forced link, open-defects-2.md §3 C3;
 loose-ends.md §2 SC-4): where the range beyond the station's flow limit, or below its floor,
@@ -166,6 +168,7 @@ from .solver.system_curve import (
     SystemCurvePointResult,
     curve_flows,
     first_start,
+    flow_limits,
     limit_flows,
     system_curve_points,
 )
@@ -1843,14 +1846,27 @@ def _on_vertical(
     valve sits at its switch (``valve_at_switch``, D10), with a finite open-valve rise and a
     bound, so every rise on the bound's side of it holds at that flow. The duty's rise is one of
     them when it lies on that side within D6's allowance (0.5 % of the rise or 0.01 m, whichever
-    is looser, as for a rise): the check agrees. Its head stays None, the rise being
-    undetermined there."""
+    is looser, as for a rise): the check agrees. With 'both' (a floor equal to the flow limit,
+    docs/proposals/solver-limits.md §6.2 B1-2, B1-4) every rise holds there, and the duty's is
+    one of them: the check agrees on any rise. Its head stays None, the rise being undetermined
+    there."""
     reason = point.reason
     if point.head is not None or reason is None or reason.code != "valve_at_switch":
         return None
     open_head, bound = reason.open_head, reason.open_head_bound
-    if open_head is None or not math.isfinite(open_head) or bound not in ("lower", "upper"):
+    if open_head is None or not math.isfinite(open_head) or bound not in ("lower", "upper", "both"):
         return None
+    if bound == "both":
+        return PumpGroupSystemDutyCheck(
+            agrees=True,
+            head=None,
+            message=(
+                f"the rest of the network {forced} leaves the rise undetermined at this flow "
+                f"({point.message}): any rise holds there, and the solve's rise {duty.head:.6g} m "
+                "is one of them: the group system curve passes through the duty on its vertical "
+                "part"
+            ),
+        )
     allowance = max(DUTY_RTOL * abs(duty.head), DUTY_HEAD_FLOOR)
     if bound == "lower":
         side, other = "above", "below"
@@ -2130,6 +2146,7 @@ def _default_flow_max(
     )
 
 
+@flow_limits()  # the station's bounds, computed once for every point of the curve
 def group_system_curve(
     project: Project,
     pump_ids: Sequence[str],
@@ -2504,10 +2521,12 @@ def methods_section(
             "order from the network's initial state, each from the last converged point, a "
             "point that does not converge solved again from the initial state, and one without "
             "a rise solved again from it with the control valves open. A flow beyond what every "
-            "way from D back to S can pass (a cut of FCVs at their setpoints and one-way "
-            "elements against the flow, with the assigned flows), or below the least flow the "
-            "assigned flows need through the station, has no steady state and is not solved "
-            "again (Ford and Fulkerson's max-flow min-cut theorem, Gale's condition). A point "
+            "way from D back to S can pass (the least cut of FCVs at their setpoints and one-way "
+            "elements against the flow, with the assigned flows: the most any steady state "
+            "carries, a maximum flow found exactly by blocking flows), or below the least flow "
+            "the assigned flows need through the station, has no steady state and is not solved "
+            "again (Ford and Fulkerson's max-flow min-cut theorem, Gale's condition, Dinic's "
+            "blocking flows). A point "
             "without a rise says why, as each pump's system curve does. Then the limit points, "
             "as each pump's system curve has them: one at that bound and one at that least flow, "
             "where either is positive, lies inside the range and in the window between them, and "
@@ -2519,7 +2538,10 @@ def methods_section(
             "the one solved up, and the curve is vertical at that flow, unless a lower rise may "
             "hold there too (a part of the station's side bounded only by elements passing no "
             "flow that it could leave closed, or the case's own duty at that flow below it), "
-            "where the point keeps the rise solved."
+            "where the point keeps the rise solved; at the least flow, where every element "
+            "across its cut passes no flow, from the one solved down, the mirror (unless a "
+            "higher rise may hold there too); at a least flow equal to the bound, any rise, "
+            "where a ray is shown each way from one state."
         )
         items.append(f"System duty check: {system_check.message}.")
     items.append(
@@ -2556,6 +2578,9 @@ def methods_section(
                 "Journal of Mathematics 8, 1956, 399-404 (max-flow min-cut).",
                 'Gale, D., "A theorem on flows in networks", Pacific Journal of Mathematics '
                 "7(2), 1957, 1073-1082 (fixed supplies and demands).",
+                'Dinic, E. A., "Algorithm for solution of a problem of maximum flow in a network '
+                'with power estimation", Soviet Mathematics Doklady 11, 1970, 1277-1280 (blocking '
+                "flows: the station's flow limit and floor, exactly).",
             ]
             if curve == "system"
             else []

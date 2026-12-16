@@ -1674,7 +1674,9 @@ def test_the_methods_summary_says_what_the_move_test_admits_and_refuses() -> Non
         "setting where that side holds no port of the pump, each set of such valves that may "
         "have reached their settings on the way checked (so every order in which they may "
         "reach them), the elements nearest the pump first, up to "
-        f"{MOVE_CHECKS} moves for a point; where heads below the one solved may hold too, or "
+        f"{MOVE_CHECKS} moves for a point; where heads below the one solved may hold too "
+        "(above it, at the floor: an FCV passing exactly its setpoint is taken as free to "
+        "throttle as the head across it rises), or "  # the review of B-bounds, BB-API-2
         "something may bound that move (only a segment of heads may hold; a closed PRV or PSV "
         "with a forward head, or an open PRV or PSV that is no bridge, inside the part that "
         "moves is taken as one that may change), or showing the move would take more moves "

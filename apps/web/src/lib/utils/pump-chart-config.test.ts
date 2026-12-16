@@ -19,11 +19,22 @@ import {
 	type PumpChartConfig,
 	type PumpChartConfigOptions,
 	pumpGroupConfig,
+	GROUP_SYSTEM_CURVE_LABEL,
+	GROUP_SYSTEM_TAG,
+	type CurveLabelsDrawn,
 	type SystemRayDrawn
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
-import { condenserCase, condenserCaseProject, condenserMembers } from './condenser-charts.testing';
+import {
+	anyHeadCurve,
+	anyRiseSystem,
+	condenserCase,
+	condenserCaseProject,
+	condenserMembers,
+	FAR_OPEN_HEAD
+} from './condenser-charts.testing';
 import { lineupView } from '../testing/curve-family';
+import { notLabelledNote } from './point-labels';
 import {
 	GROUP_AQUA,
 	GROUP_BLUE,
@@ -1763,7 +1774,7 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 		};
 	};
 	/** `config` drawn by Chart.js, its strokes recorded: each path's points, colour and dashes. */
-	const drawn = (config: PumpChartConfig) => {
+	const drawn = (config: PumpChartConfig, width = 800, height = 600) => {
 		const strokes: { points: [number, number][]; color: unknown; dash: number[] }[] = [];
 		let path: [number, number][] = [];
 		let dash: number[] = [];
@@ -1786,7 +1797,7 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 				return true;
 			}
 		});
-		const canvas = { width: 800, height: 600, style: {}, getContext: () => ctx };
+		const canvas = { width, height, style: {}, getContext: () => ctx };
 		ctx.canvas = canvas;
 		const chart = new Chart(
 			canvas as never,
@@ -1886,5 +1897,252 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 				format
 			}).data.datasets.map((s) => s.label)
 		).toContain('System curve');
+	});
+
+	// docs/proposals/solver-limits.md §6.2 B1-3: the floor's vertical, 'upper', drawn down (above,
+	// with the plugin) and said in the tooltip at its foot; the recorded ray turned down, as above.
+	it('says the floor’s range at its foot in the tooltip: at or below', () => {
+		const { data } = single();
+		const d = structuredClone(data);
+		d.systemRays = d.systemRays.map((r) => ({ ...r, bound: 'upper' as const }));
+		d.system = d.system!.map((p) => (p.bound ? { ...p, bound: 'upper' as const } : p));
+		const config = pumpChartConfig(d, [], { speedText: '100 % speed', legendLabels, format });
+		const index = config.data.datasets.findIndex((s) => s.label === 'System curve');
+		const set = config.data.datasets[index]!;
+		const label = (
+			config.options!.plugins!.tooltip as { callbacks: { label: (i: unknown) => string } }
+		).callbacks.label;
+		const foot = (set.data as ChartDatum[]).find((p) => p.bound)!;
+		expect(label({ raw: foot, dataset: set, datasetIndex: index })).toBe(
+			'System curve: 953.9 L/s, head at or below 20.72 m, undetermined'
+		);
+	});
+
+	// docs/proposals/solver-limits.md §6.2 B1-2, B1-4 and the designers' call 2 (§1): where any head
+	// holds at a flow, the vertical runs across the whole plot, from the foot of the head axis to its
+	// top, and its openHead, one state's head of the any that hold, sets no range of the axis. Made
+	// up from single24 (anyHeadCurve), its openHead the corpus's fuzzaf_20590's 14,272.2 m, far
+	// above the pump's 41.15 m shutoff head.
+	it('draws a vertical where any head holds from the foot of the head axis to its top, its openHead setting no range', () => {
+		const c = condenserCase('single24');
+		const project = condenserCaseProject('single24');
+		const data = (curve: ReturnType<typeof anyHeadCurve> | null) =>
+			pumpChartData(
+				c.pumpResults!.P1!,
+				project.settings.units,
+				ratedCurveRange(project, 'P1'),
+				curve,
+				{ project }
+			);
+		const both = data(anyHeadCurve());
+		const told: SystemRayDrawn[][] = [];
+		const options = {
+			speedText: '100 % speed',
+			legendLabels,
+			format,
+			panels: ['head', 'efficiency', 'power'] as const
+		};
+		const { chart, strokes } = drawn(
+			pumpChartConfig(both, [], { ...options, onrays: (r) => told.push(r) })
+		);
+		const bare = drawn(pumpChartConfig(data(null), [], options));
+		try {
+			const ray = both.systemRays[0]!;
+			expect(ray).toMatchObject({ from: FAR_OPEN_HEAD, bound: 'both' });
+			const x = chart.scales.x!.getPixelForValue(ray.x);
+			const head = chart.scales.y!;
+			// The head axis is the chart's without any system curve: openHead takes no part in it.
+			expect([head.min, head.max]).toEqual([bare.chart.scales.y!.min, bare.chart.scales.y!.max]);
+			expect(head.max).toBeLessThan(FAR_OPEN_HEAD / 100);
+			expect(told.at(-1)).toEqual([
+				{
+					label: 'System curve',
+					flow: ray.x,
+					head: FAR_OPEN_HEAD,
+					bound: 'both',
+					x,
+					y1: head.bottom,
+					y2: head.top
+				}
+			]);
+			// Drawn once, from the foot of the head panel to its top, never into the panels below.
+			const stroke = strokes.filter(
+				(s) =>
+					s.points.length === 2 &&
+					s.points.every(([px]) => px === x) &&
+					s.color === CHART_COLORS.system
+			);
+			expect(stroke).toEqual([
+				{
+					points: [
+						[x, head.bottom],
+						[x, head.top]
+					],
+					color: CHART_COLORS.system,
+					dash: []
+				}
+			]);
+			for (const id of ['yEfficiency', 'yPower'])
+				expect(chart.scales[id]!.top, id).toBeGreaterThanOrEqual(head.bottom);
+			const index = chart.data.datasets.findIndex((s) => s.label === 'System curve');
+			chart.setDatasetVisibility(index, false);
+			chart.update();
+			expect(told.at(-1)).toEqual([]);
+		} finally {
+			chart.destroy();
+			bare.chart.destroy();
+		}
+	});
+
+	it('shows a system curve that is only a vertical where any head holds, its point never a bare head in the tooltip', () => {
+		const c = condenserCase('single24');
+		const project = condenserCaseProject('single24');
+		const data = pumpChartData(
+			c.pumpResults!.P1!,
+			project.settings.units,
+			ratedCurveRange(project, 'P1'),
+			anyHeadCurve(),
+			{ project }
+		);
+		expect(data.system!.every((p) => p.y === null)).toBe(true);
+		const config = pumpChartConfig(data, [], { speedText: '100 % speed', legendLabels, format });
+		const index = config.data.datasets.findIndex((s) => s.label === 'System curve');
+		expect(index).toBeGreaterThanOrEqual(0);
+		const set = config.data.datasets[index]!;
+		expect((set as unknown as { rays: unknown }).rays).toEqual(data.systemRays);
+		const label = (
+			config.options!.plugins!.tooltip as { callbacks: { label: (i: unknown) => string } }
+		).callbacks.label;
+		const at = (set.data as ChartDatum[]).find((p) => p.bound === 'both')!;
+		expect(at.y).toBeNull();
+		expect(label({ raw: at, dataset: set, datasetIndex: index })).toBe('');
+		// Another case's dotted curve the same.
+		const [other] = otherCasesData(
+			[
+				{
+					key: 'S1',
+					name: 'One line',
+					result: c.pumpResults!.P1!,
+					stale: false,
+					system: anyHeadCurve()
+				}
+			],
+			project.settings.units,
+			ratedCurveRange(project, 'P1'),
+			1,
+			{ project },
+			{ S1: 1 }
+		);
+		expect(
+			pumpChartConfig(data, [other!], {
+				speedText: '100 % speed',
+				legendLabels,
+				format
+			}).data.datasets.map((s) => s.label)
+		).toContain('System curve, case 1');
+	});
+
+	// The group chart: the base case's group system curve made up as one where any rise holds at
+	// the duty's flow (anyRiseSystem), every other flow below the floor or beyond the limit.
+	it('draws the group system curve’s vertical where any rise holds across the plot, its tag beside its top, clear of it', () => {
+		const project = condenserCaseProject('base');
+		const group = condenserCase('base').groupCurve!;
+		const prefs = project.settings.units;
+		const data = groupChartData(condenserMembers('base'), prefs, group, anyRiseSystem());
+		const bare = groupChartData(condenserMembers('base'), prefs, group, null);
+		expect(data.systemRays).toHaveLength(1);
+		const told: SystemRayDrawn[][] = [];
+		const tags: CurveLabelsDrawn[] = [];
+		const options = { legendLabels, format };
+		const config = pumpGroupConfig(data, {
+			...options,
+			onrays: (r) => told.push(r),
+			onlabels: (l) => tags.push(l)
+		});
+		expect(config.data.datasets.map((s) => s.label)).toContain(GROUP_SYSTEM_CURVE_LABEL);
+		const { chart, strokes } = drawn(config);
+		const without = drawn(pumpGroupConfig(bare, options));
+		try {
+			const ray = data.systemRays[0]!;
+			const x = chart.scales.x!.getPixelForValue(ray.x);
+			const y = chart.scales.y!;
+			expect([y.min, y.max]).toEqual([without.chart.scales.y!.min, without.chart.scales.y!.max]);
+			expect(told.at(-1)).toEqual([
+				{
+					label: GROUP_SYSTEM_CURVE_LABEL,
+					flow: ray.x,
+					head: FAR_OPEN_HEAD,
+					bound: 'both',
+					x,
+					y1: y.bottom,
+					y2: y.top
+				}
+			]);
+			expect(
+				strokes.filter(
+					(s) =>
+						s.points.length === 2 &&
+						s.points.every(([px]) => px === x) &&
+						s.color === CHART_COLORS.system
+				)
+			).toEqual([
+				{
+					points: [
+						[x, y.bottom],
+						[x, y.top]
+					],
+					color: CHART_COLORS.system,
+					dash: []
+				}
+			]);
+			// The curve's tag: its end is the vertical's top, so the tag sits beside it, never across
+			// it; none is left out unsaid.
+			const placed = tags.at(-1)!;
+			expect(placed.tags.map((t) => t.text)).toEqual([GROUP_SYSTEM_TAG]);
+			expect(placed.tagsLeftOut).toEqual([]);
+			const box = placed.tags[0]!.box;
+			expect(box.left > x + 2 || box.right < x - 2).toBe(true);
+			expect(box.top).toBeGreaterThanOrEqual(chart.chartArea.top);
+		} finally {
+			chart.destroy();
+			without.chart.destroy();
+		}
+	});
+
+	// The review of B-bounds' F1: left out, the tag was named with "its end at 5678 L/s and 45 m",
+	// 45 m being only the top of the y axis, no rise of the curve's (any holds there, the duty's
+	// 31.48 m among them): the words give the range, never a head (ui-guide C1).
+	it('names the group system curve’s tag left out beside a vertical where any rise holds by its flow and “any rise”, never a head', () => {
+		const project = condenserCaseProject('base');
+		const group = condenserCase('base').groupCurve!;
+		const data = groupChartData(
+			condenserMembers('base'),
+			project.settings.units,
+			group,
+			anyRiseSystem()
+		);
+		const tags: CurveLabelsDrawn[] = [];
+		const config = pumpGroupConfig(data, { legendLabels, format, onlabels: (l) => tags.push(l) });
+		// A plot narrower than the tag ("Group system curve", 18 characters at 6 px): no spot holds it.
+		const { chart } = drawn(config, 150, 260);
+		try {
+			const ray = data.systemRays[0]!;
+			expect(ray.bound).toBe('both');
+			const placed = tags.at(-1)!;
+			expect(placed.tags).toEqual([]);
+			expect(placed.tagsLeftOut).toEqual([
+				{
+					name: GROUP_SYSTEM_TAG,
+					mark: 'end',
+					flow: `${format(ray.x)} ${data.flowUnit}`,
+					head: 'any rise'
+				}
+			]);
+			expect(notLabelledNote(placed.tagsLeftOut)).toBe(
+				`Not labelled on the chart: ${GROUP_SYSTEM_TAG}, its end at ${format(ray.x)} ${data.flowUnit} and any rise.`
+			);
+		} finally {
+			chart.destroy();
+		}
 	});
 });

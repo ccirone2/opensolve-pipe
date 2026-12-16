@@ -160,12 +160,15 @@ from .solver.status import (
     search_allowance_words,
 )
 from .solver.system_curve import (
+    ANCHOR_SOLVES,
     DEFAULT_RANGE_FACTOR,
     STATION_WORDS,
+    AnchorProbes,
     FlowRangeError,
     Forced,
     KeptSwitch,
     SystemCurvePointResult,
+    anchor_allowance,
     curve_flows,
     first_start,
     flow_limits,
@@ -2147,6 +2150,7 @@ def _default_flow_max(
 
 
 @flow_limits()  # the station's bounds, computed once for every point of the curve
+@anchor_allowance()  # the anchored solves of the curve's probes, one allowance (B-closed)
 def group_system_curve(
     project: Project,
     pump_ids: Sequence[str],
@@ -2206,7 +2210,11 @@ def _group_system_curve(
     # at that flow is read as vertical from a rise above it (loose-ends.md §2 SC-3; D6's
     # allowance, as ``_on_vertical`` takes it).
     known = (duty.flow, duty.head, max(DUTY_RTOL * abs(duty.head), DUTY_HEAD_FLOOR))
-    [at_duty] = system_curve_points(
+    # The points' anchor probes run after every other point of the curve, the limit points
+    # too (``system_curve.AnchorProbes``; docs/proposals/solver-limits.md §6.3 B-closed, the
+    # review's BC-R3), so a probe at the duty's point never delays the grid.
+    probes = AnchorProbes()
+    duty_point = system_curve_points(
         view,
         forced,
         [duty.flow],
@@ -2214,19 +2222,14 @@ def _group_system_curve(
         max_iterations=iters,
         warm=_padded(case.outer, duty.flow),
         known=known,
+        probes=probes,
     )
     grid = system_curve_points(
-        view, forced, flows, tolerance=tol, max_iterations=iters, known=known
+        view, forced, flows, tolerance=tol, max_iterations=iters, known=known, probes=probes
     )
+    [at_duty] = duty_point
     within = low <= duty.flow <= high
     added = within and duty.flow not in flows
-    points = [
-        _system_point_model(at_duty if within and q == duty.flow else p, within and q == duty.flow)
-        for q, p in zip(flows, grid, strict=True)
-    ]
-    if added:
-        points.append(_system_point_model(at_duty, True))
-        points.sort(key=lambda p: p.flow)
     first: str | None = None
     if (
         at_duty.head is not None
@@ -2250,7 +2253,6 @@ def _group_system_curve(
             first = why if head is None else None
         except SolveDeadlineError:
             first = None
-    check = _system_duty_check(duty, at_duty, first)
     # The limit points, as /system-curve's (``system_curve.system_curve``, open-defects-2.md §3
     # C3; loose-ends.md §2 SC-4): where the range beyond the station's flow limit, or below its
     # floor, begins inside the range and the window between them, at no grid flow and not at the
@@ -2258,13 +2260,25 @@ def _group_system_curve(
     # the network's initial state, so every other point and the check are what they were without
     # them.
     shown = [*flows, duty.flow] if within else flows
-    limit_points = [
-        point
-        for q in limit_flows(view, forced, shown, low, high)
-        for point in system_curve_points(
-            view, forced, [q], tolerance=tol, max_iterations=iters, known=known
+    alone = [
+        system_curve_points(
+            view, forced, [q], tolerance=tol, max_iterations=iters, known=known, probes=probes
         )
+        for q in limit_flows(view, forced, shown, low, high)
     ]
+    # Then the probes. A probe acts only at a point with no rise, where the duty's first start
+    # above is never solved, so the check reads the point the probe leaves.
+    probes.run()
+    [at_duty] = duty_point
+    points = [
+        _system_point_model(at_duty if within and q == duty.flow else p, within and q == duty.flow)
+        for q, p in zip(flows, grid, strict=True)
+    ]
+    if added:
+        points.append(_system_point_model(at_duty, True))
+        points.sort(key=lambda p: p.flow)
+    check = _system_duty_check(duty, at_duty, first)
+    limit_points = [point for one in alone for point in one]
     flow_range = FlowRange(min=low, max=high, unit="m³/s")
     return GroupCurve(
         station,
@@ -2541,7 +2555,19 @@ def methods_section(
             "where the point keeps the rise solved; at the least flow, where every element "
             "across its cut passes no flow, from the one solved down, the mirror (unless a "
             "higher rise may hold there too); at a least flow equal to the bound, any rise, "
-            "where a ray is shown each way from one state."
+            "where a ray is shown each way from one state. Where such a point converges from no "
+            "start because the status rules close the cut and nothing fixes the pressure on "
+            "one side of the station, that side is held at fixed levels, as each pump's system "
+            "curve holds its pump's, after every other point of the curve and at most "
+            f"{ANCHOR_SOLVES} such solves for the request, and the rise is undetermined where "
+            "that shows it; no claim is made where a pump's system curve would make none (both "
+            "sides of the station or neither left with no fixed level, a level that ends without "
+            "converging for a cause outside the held side or beside an element the loop closed "
+            "that the held side's own flow would open, no level holding or none failing "
+            "within the span, one failing beyond one that holds, no ray shown, a level tried for "
+            "any rise that does not hold, a one-sided rise at a least flow equal to the bound), "
+            "nor where the duty's own rise lies past the foot, and in the move test an FCV of "
+            "setpoint 0 passes no flow whatever the heads at its ends."
         )
         items.append(f"System duty check: {system_check.message}.")
     items.append(

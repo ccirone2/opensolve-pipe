@@ -605,11 +605,16 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     B-bounds (§6.2) changes the curve's bounds and the points at them: its item says that the
     bounds are the least cuts, what 1.6.2 to 1.6.6 took, the floor's vertical, the new 'both', the
     conservative refusal and the duty check, and since the merge of B-bounds that the state with
-    the FCVs held open is solved only where its point reads it, once. The closing item says that
-    nothing else changes, as the corpus comparison is to confirm (its list of the items that
-    change values names the two items above since B-bounds, whose premise, one system-curve item,
-    changed; its time clause names their move tests, bounds and held-open solves since the merge
-    of B-bounds). The 1.6.6 entry keeps its words."""
+    the FCVs held open is solved only where its point reads it, once. Slice B-closed (§6.3)
+    changes the points at a bound whose cut the rules close from every start: its item says what
+    they said before, how the side is held and what is claimed and refused, the FCV of setpoint 0
+    in the move test, the words, the request's allowance and order, and the corpus's changes, and
+    quotes what of the B-engine item it supersedes. The closing item says that nothing else
+    changes, as the corpus comparison is to confirm (its list of the items that change values
+    names the two items above since B-bounds, the three since B-closed, whose premise, two
+    system-curve items, changed; its time clause names their move tests, bounds and held-open
+    solves since the merge of B-bounds, the system-curve items' since B-closed). The 1.6.6 entry
+    keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
@@ -628,6 +633,7 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         reading,
         verticals,
         bounds,
+        closed,
         unchanged,
     ) = entry["changes"]
     # D2: a slow, steady decline far from the root
@@ -1217,24 +1223,110 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         "ones do not converge and 3 that did not converge move with their bound"
     ) in bounds
     assert "a two-pump station's limit point (fuzzaf_20341, PU1 and PU7) becomes 'upper'" in bounds
+    # Slice B-closed (§6.3): a point at a bound whose cut the rules close from every start, held
+    # (the anchor probe), what it said before, what is claimed and refused, the FCV of setpoint 0
+    # in the move test (BC-R13), the words (BC-R5), the request's allowance (BC-R1), /solve's
+    # curves (BC-R2) and the order (BC-R3), and the corpus's changes
+    assert closed.startswith(
+        "System curves: a point at the flow limit, or its floor, whose cut passes nothing and "
+        "whose solve converges from no start (the status rules close the cut, and nothing fixes "
+        "the pressure on one side of the pump, where the forced and assigned flows meet: the "
+        "skeptics' networks E, J, J2 and G2b) said that it did not converge, on 1.6.6 and in the "
+        "items above."
+    )
+    assert (
+        "That side of the pump is now held at fixed levels as a reservoir would hold it, each a "
+        "solve from the initial state with no search for a first crossing and no run again, a "
+        "level where it passes no flow being a steady state of the network"
+    ) in closed
+    assert "'both' where it shows the other way too and no level tried failed" in closed
+    # the open head in words, no undefined notation (the second review of B-closed, W10: it
+    # said "2 h(0.02 m³/s, 10 m) = 1.2009 m")
+    assert "with the open head twice the loss of one 10 m pipe at 0.02 m³/s, 1.2009 m" in closed
+    assert "h(" not in closed
+    assert "J2 in every component order with either OpenBLAS kernel" in closed
+    assert "found by halving to within 0.5 % of the head or 0.01 m" in closed
+    assert "(G2b at 7.676 m, its closed form" in closed
+    assert "the review's network ORD2" in closed
+    # ... what of the B-engine item it supersedes, quoted from that item
+    for quoted in ("keeps that head", "does not converge in either order, as on 1.6.6"):
+        assert quoted in verticals
+        assert f"'{quoted}'" in closed
+    assert "one-sided at a floor equal to the limit (both sides may move there)" in closed
+    # a level that ends without converging does not fail where the loop closed, beside the held
+    # side's assigned flow, an element that the flow would open
+    # (the second review of B-closed, BC2-A1: the built probe read the loop's own end, an FCV it
+    # closed beside the supply it passes, as a failing level and claimed false feet)
+    assert (
+        "where a level ends without converging for a cause outside the held side, or with an "
+        "element closed between the held side's assigned flow and a fixed level that the flow "
+        "would open (a check or relief valve, a pump, an FCV of a setpoint, a PSV holding its "
+        "inlet or a PRV its outlet on the flow's side)"
+    ) in closed
+    assert "past 64 such solves in a request" in closed  # BC-R1: per request, ANCHOR_SOLVES
+    assert "or in a solve's own system curves, which keep only heads" in closed  # BC-R2
+    assert (  # BC-R3
+        "the held solves of a request run after every other point of it, so their time leaves "
+        "no other point not computed, and a deadline met among them leaves its point not "
+        "converged"
+    ) in closed
+    assert (  # BC-R13: beyond J and J2, and the converged points it turns into 'both'
+        "The move test now takes an FCV of setpoint 0 to pass nothing whatever the heads at its "
+        "ends (closed against a reverse head, active at zero flow against a forward one)"
+    ) in closed
+    assert "in 47 of 5,000 of the review's random networks" in closed
+    # and /solve's own curves lose such a head (the second review of B-closed, BC2-A4)
+    assert (
+        "a solve's own system curve, which keeps only heads, loses such a head where it kept one "
+        "(J and J2 with D1 at 0.024 m³/s, one of its flows, in 3 and 4 of 8 component orders)"
+    ) in closed
+    assert "each with its old head as the open head" in closed
+    assert "The words of a 'both' point name one element as 'it', where they said 'them'." in closed
+    assert (
+        "fuzzaf_20463 PU1 ('lower' at -64.362 m, FCV7), fuzzaf_20664 PU7 ('lower' at 0.0043 m, "
+        "CV5) and fuzzaf_20256 PU12 ('upper' at its floor, -24.896 m, CV6 and PU8) change"
+    ) in closed
+    assert "the one-member pump-group duty checks of 20463 and 20664 now agreeing" in closed
+    assert "and no grid point changes" in closed
+    assert "fuzzaf_20412 PU1, where every head holds but the move test cannot show it" in closed
+    assert "keeps 'not converged'" in closed
+    # every claim certified; the second review's false feet refused (BC2-A1), and what that costs
+    assert (
+        "(246 and 497) and the build's measurement (752) is shown by fixed-level probes and /solve "
+        "pins"
+    ) in closed
+    # ... the 11 found with the default OpenBLAS kernels; with Haswell's one of them, gen_rb 4740,
+    # claims its true foot, 55.1908 m, pinned by /solve (the integration of B-closed: "keep 'not
+    # converged'" said it of all 11 on either kernel)
+    assert (
+        "a second review's 5,000 random networks gave 11 false feet, each a supply passing an FCV "
+        "set to its flow whose held levels the loop ended with that FCV closed: a level so ended "
+        "no longer fails, and those points, with 10 true claims of the reviews' random networks "
+        "whose levels the loop ended so too, keep 'not converged' (with Haswell's OpenBLAS "
+        "kernels one of the 11 claims its true foot instead), every other claim unchanged."
+    ) in closed
     # Nothing else changes: solved values change only as the items above say: for the pumps of
     # slice A's item, the solves of slice C's that converge or read anew, and the system-curve and
-    # pump-group points, bounds and duty checks of slices B-engine's and B-bounds', the two items
-    # above. One assertion holds both sides' opening words (the merge of B-bounds: slices A and C's
-    # list of the items that change values, with B-bounds' "bounds" and "the two items above").
+    # pump-group points, bounds and duty checks of slices B-engine's, B-bounds' and B-closed's,
+    # the three items above. One assertion holds both sides' opening words (the merge of
+    # B-bounds: slices A and C's list of the items that change values, with B-bounds' "bounds");
+    # since B-closed, whose item came between them, "the three items above" where it said "the
+    # two items above" (its premise, two system-curve items, changed: rewritten, every other word
+    # kept).
     assert unchanged.startswith(
         "Apart from the items above that change values (the pumps searched from a first "
         "crossing, the solves that now converge with bridge steps, the check valves whose "
         "cracking head is not a finite number, the plates' readings at a reported flow of 0 "
-        "and the system-curve and pump-group points, bounds and duty checks of the two items "
+        "and the system-curve and pump-group points, bounds and duty checks of the three items "
         "above), words only: where no search finds a crossing from which the solve converges and "
         "no run again with bridge steps stands, no flow, head, pressure, status, flag code or "
         "flag detail of a solve changes, but the NOT_CONVERGED details of a singular step that "
         "names no lost weight,"
     )
     assert (
-        "the system-curve and pump-group points, bounds and duty checks of the two items above)"
+        "the system-curve and pump-group points, bounds and duty checks of the three items above)"
     ) in unchanged
+    assert "of the two items above" not in unchanged
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
     # /system-curve point); its values, reason code and component list do not change, apart from
     # the search its solves take as a solve does, its run again with bridge steps and the
@@ -1252,11 +1344,13 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # since the merge of B-bounds the two items above, B-bounds' floor running the move test too,
     # and so can B-bounds' exact bounds (BB-API-1: the review's /solve of 330 running pumps 3.6 s,
     # 1.2 s on 31c0180) and its held-open solves at a floor equal to the limit, where a curve
-    # reached after the deadline places no limit point (the merge of B-bounds, F-1 and PO-4)
+    # reached after the deadline places no limit point (the merge of B-bounds, F-1 and PO-4); since
+    # B-closed, whose item came between them, "of the system-curve items above" (its own held
+    # solves run last and leave no other point not computed, as its item says)
     assert (
         "except where the time the searches, the runs again with bridge steps or the move tests, "
-        "bounds and held-open solves of the two items above take runs the request out of its "
-        "time budget (a solve then ends with the budget error, a point of a curve is not "
+        "bounds and held-open solves of the system-curve items above take runs the request out of "
+        "its time budget (a solve then ends with the budget error, a point of a curve is not "
         "computed, a curve reached after it places no limit point)"
     ) in unchanged
     assert "whose messages change only as the items above say" in unchanged

@@ -67,7 +67,11 @@ case's code with the ids and numbers the message quotes, built with it, ``PointR
   mirrored, for any lower head (``_closed_at_limit`` with direction −1); and at a floor equal to
   the limit, where from one state the limit's cut shows every higher head holding and the
   floor's every lower one, any head holds (``_both_ways``; docs/proposals/solver-limits.md
-  §6.2);
+  §6.2). Where such a point converges from no start, the cut passing nothing (the status rules
+  close it, and nothing fixes the pressure on one side of the pump, where the forced and
+  assigned flows meet), that side's port is held at fixed levels as a reservoir would hold it,
+  after every other point of the request, and the same is read from a level where it passes no
+  flow (``_anchored_closed_cut``, ``AnchorProbes``; docs/proposals/solver-limits.md §6.3);
 - not converged, with the outer loop's message.
 
 Points not reached before a request's time budget runs out (``budget.py``) have no head
@@ -83,7 +87,7 @@ import heapq
 import math
 import weakref
 from collections import deque
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -101,8 +105,8 @@ from ...models.project import Project
 from ..fluids import fluid_properties
 from .budget import SolveDeadlineError, check_budget
 from .builder import BuiltNetwork, build_network
-from .gga import CONTINUITY_ATOL, CONTINUITY_RTOL, solve_gga
-from .network import CLOSED, NORMAL, LinkMode, LinkState, SolverLink
+from .gga import CONTINUITY_ATOL, CONTINUITY_RTOL, BridgeSteps, solve_gga
+from .network import CLOSED, NORMAL, LinkMode, LinkState, SolverLink, SolverNetwork
 from .npsh import atmospheric_pressure, npsh_available
 from .status import (
     HTOL,
@@ -1458,12 +1462,21 @@ def _link_change(
       its outlet rises; a speed-controlled pump holding its setpoint, 'self' between two parts;
     - open, or at its minimum speed (a NORMAL link): 'self' between two parts; inside one, an
       open PRV whose part rises reaches its setting and turns active, as an open PSV whose part
-      falls does: 'self' (``_drags_freely`` lets such a valve passing flow hold its side)."""
+      falls does: 'self' (``_drags_freely`` lets such a valve passing flow hold its side);
+    - an FCV whose setpoint is zero (``_shut_at_zero``), in any status and move: kept. Its flow
+      never changes: closed against a reverse head it stays closed, and once a forward head
+      would open it, its rule turns it active at once, holding 0 m³/s with any forward head
+      across it (``fcv_status``), so it passes nothing whatever the heads at its ends do
+      (docs/proposals/solver-limits.md §6.3 B-closed: as read before, a closed one reopened as
+      its head rose, refusing the rays of the skeptics' J and J2)."""
     same = a == b
     rises = not same and (a > 0 or b < 0)  # H_inlet − H_outlet rises
     falls = not same and (a < 0 or b > 0)  # ... or falls
     if control is None:
         return None if same else "self"
+    if control.kind == "fcv" and _shut_at_zero(built, control, _flow_tolerance(outer)):
+        return None  # an FCV of setpoint 0 passes nothing whatever the heads (the tolerance, a
+        # max over every flow, read for an FCV only: the second review's BC2-A2)
     status = statuses.get(link.index, control.status)
     kind = control.kind
     heads = outer.gga.heads
@@ -2017,12 +2030,13 @@ def _both_ways(
             open_head=head,
             open_head_bound="both",
         )
+        them = "it" if len(named) == 1 else "them"  # one element both ways: J2 (BC-R5)
         message = (
             f"the {w.head} across the {w.noun} is undetermined: at this flow, both the flow limit "
             f"and its floor, any {w.head} across the {w.noun} holds: {up[1]} could hold any "
             f"{w.head} across the {w.noun} at or above {head:.6g} m, and {down[1]} any at or "
             f"below it ({rules}), and no reservoir or reference node fixes the pressure between "
-            f"them and the {w.noun}"
+            f"{them} and the {w.noun}"
         )
         return _Solved(None, "switch", message, reason=reason)
     return None
@@ -2165,6 +2179,709 @@ def _held_open_switch(
     return None
 
 
+# --------------------------------------------------------------------------- B-closed: anchors
+
+
+ANCHOR_SOLVES = 64
+"""The most anchored solves (``_anchored_closed_cut``) the anchor probes of one API request run
+together (``AnchorAllowance``), past which a probe refuses and its point keeps its result
+(docs/proposals/solver-limits.md §6.3 B-closed, as built; its review's BC-R1: per request, so
+that a /pump-group-curve's duty, grid and limit points share it, not per curve call). Measured:
+a probe that claims needs at most 27 on the build ('lower' 27, 'upper' 22, over the
+measurement's sweeps and the review's 40 networks, both OpenBLAS kernels, after the second
+review's fixes), a 'both' 1 or 2; the prototype v6 needed up to 35 (the review's random closed
+cuts), before a level within Htol of one tried counted as tried (the second review's BC2-A8);
+64 is the next power of two above the most measured, a designers' bound like ``MOVE_CHECKS``
+(reversible under CLAUDE.md D14). At the
+schema's 1,000 components an anchored solve took about 42 to 84 ms (measured), and every one
+checks the request's time budget."""
+
+LEVEL_REACH = 1000.0
+"""m: the farthest a probe's search for a level moves the held port, × max(1, |the level it starts
+from| × ``LEVEL_REACH_RATE``): the level probe's farthest level (TSD §10.4), with which the
+design's level probes certified each claim (docs/proposals/solver-limits.md §6.3)."""
+LEVEL_REACH_RATE = 1.0e-3
+"""Per m: the level probe's span grows with the level it starts from past
+``LEVEL_REACH`` / ``LEVEL_REACH_RATE`` = 10⁶ m (TSD §10.4)."""
+
+
+@dataclass
+class AnchorAllowance:
+    """The anchored solves one API request's anchor probes may still run (``ANCHOR_SOLVES``;
+    ``anchor_allowance``), counted in the order the probes run (``AnchorProbes.run``), so the
+    same request refuses the same probes on every host."""
+
+    solves: int = ANCHOR_SOLVES
+    spent: int = 0
+    """The anchored solves the request's probes have run."""
+
+
+_anchors: ContextVar[AnchorAllowance | None] = ContextVar("anchor_allowance", default=None)
+
+
+@contextmanager
+def anchor_allowance() -> Iterator[AnchorAllowance]:
+    """The anchor probes run inside, one API request's (``workers.run_solve`` enters it beside
+    the request's time budget) or one curve's (``system_curve``,
+    ``pump_groups.group_system_curve``), share one ``AnchorAllowance``; one entered inside
+    another shares the outer one, so that one request is bounded once. Outside any (a bare
+    ``system_curve_points``, scripts) each call's probes get one of their own."""
+    outer = _anchors.get()
+    if outer is not None:
+        yield outer
+        return
+    allowance = AnchorAllowance()
+    token = _anchors.set(allowance)
+    try:
+        yield allowance
+    finally:
+        _anchors.reset(token)
+
+
+@dataclass(frozen=True)
+class _Pinned:
+    """One anchored solve (``_anchored_closed_cut``): the freed port held at a level."""
+
+    t: float
+    """The level in the head's orientation: +level for the discharge, −level for the suction,
+    so that the head across the forced element grows with t one for one."""
+    outer: OuterLoopResult
+    verdict: Literal["holds", "fails", "unknown"]
+    """'holds': converged, the held port passing at most the solve's flow tolerance
+    (``_flow_tolerance``: what the status rules call no flow); 'fails': converged passing more,
+    or ended on an inner solve with no steady state whose cause lies wholly in the freed part
+    (isolated or disconnected nodes, a starved link, an imbalance where nothing fixes the
+    pressure) and the loop closed no element beside it that its own assigned flow would open
+    (``_loop_closed``); 'unknown': ended without converging otherwise."""
+    head: float
+    """EGL(discharge) − EGL(suction), m (nan: not converged)."""
+
+    @property
+    def holds(self) -> bool:
+        return self.verdict == "holds"
+
+
+def _pin(built: BuiltNetwork, node: int, level: float) -> BuiltNetwork:
+    """``built`` with node ``node`` a fixed-head node at ``level`` m, as a reservoir would hold
+    it (a copy of the node list; the links, whose branch laws the solves set, shared)."""
+    net = built.network
+    nodes = list(net.nodes)
+    nodes[node] = dataclasses.replace(nodes[node], fixed_head=level)
+    return dataclasses.replace(
+        built, network=SolverNetwork(nodes, net.links, net.node_index, net.flags)
+    )
+
+
+def _interior(built: BuiltNetwork) -> frozenset[int]:
+    """The nodes every link of which is held closed (``BuiltNetwork.held_closed``): a pump
+    station's own interior in its group system curve's network (CLAUDE.md D21), isolated in every
+    solve whatever the levels (the review of B-closed, BC-R9); none for a pump's."""
+    if not built.held_closed:
+        return frozenset()
+    net = built.network
+    touched: dict[int, bool] = {}
+    for link in net.links:
+        inside = link.index in built.held_closed
+        for v in (link.start, link.end):
+            touched[v] = touched.get(v, True) and inside
+    return frozenset(v for v, inside in touched.items() if inside)
+
+
+def _loop_closed(built: BuiltNetwork, state: OuterLoopResult, nodes: Collection[int]) -> bool:
+    """Whether an anchored solve that ended without converging (``state``) did so because the loop
+    closed an element that its level does not keep closed: a part of its statuses (``_parts``)
+    that no fixed level reaches (``_anchored``), holding one of ``nodes`` (what its last inner
+    solve reports: isolated nodes, disconnected sections, a starved link's ports, undetermined
+    nodes) and taking or giving assigned flow, more than the solve's flow tolerance net, is
+    joined to a part whose level is fixed by a closed element, not one the user closed, a pump
+    station's own link (``BuiltNetwork.held_closed``) nor an FCV of setpoint 0
+    (``_shut_at_zero``), that the part's flow would cross forward and that the part's own
+    pressure, which nothing fixes, would open: a check or relief valve, a pump, an FCV of a
+    setpoint, a PSV holding its inlet or a PRV its outlet inside the part (``fcv_status``,
+    ``psv_status``, ``prv_status``, the check valve's and the pump's rules: each opens once the
+    head across it, inlet to outlet, is forward, the part's side free to move). Such an end is no
+    showing that the level fails: the level is unknown (``_anchored_closed_cut``). An element
+    closed between such a part and another part that nothing fixes either (a pocket that a PSV
+    closed by its rule cuts off in turn) is not counted: what keeps it closed lies beyond it. The
+    second review of B-closed, BC2-A1: with a supply passing an FCV set to its flow into the freed
+    suction side, the loop of 1.6.6 closed the FCV at some levels ("… fix the same flow …", a
+    state that exists, not one that does not), each such level read as failing, and the halving
+    placed false feet, 101.78 m where heads down to 55.3 m held, in a hand-built network and 11
+    of the review's 5,000 random ones; G2b's levels below its foot, where VP, a PSV whose inlet
+    lies on the held side, closes by its rule and cuts off D1, still fail."""
+    net = built.network
+    labels = _parts(built, state.states)
+    fixed = _anchored(built, state.states, labels)
+    tolerance = _flow_tolerance(state)
+    by_link = {c.link: c for c in state.controls.values()}
+    for part in sorted({int(labels[v]) for v in nodes} - fixed):
+        need = math.fsum(node.demand for node in net.nodes if int(labels[node.index]) == part)
+        if abs(need) <= tolerance:
+            continue  # no assigned flow of its own: no flow to open anything
+        for link, mode in zip(net.links, state.states, strict=True):
+            outlet = int(labels[link.end]) == part
+            inlet = int(labels[link.start]) == part
+            if outlet == inlet or mode.mode is not LinkMode.CLOSED:
+                continue
+            if int(labels[link.start if outlet else link.end]) not in fixed:
+                continue  # its other side is free too: what keeps it closed lies beyond it
+            control = by_link.get(link.index)
+            if (
+                control is None
+                or control.fixed
+                or link.index in built.held_closed
+                or _shut_at_zero(built, control, tolerance)
+                or (need > 0.0) != outlet  # the flow would cross it in reverse: kept closed
+            ):
+                continue
+            if control.kind in ("check", "relief", "pump", "fcv") or (
+                control.kind == ("prv" if outlet else "psv")
+            ):
+                return True  # the part's own pressure would open it: the loop's, not the level's
+    return False
+
+
+def _switch_levels(
+    built: BuiltNetwork, forced: Forced, node: int, p: _Pinned, sign: int
+) -> list[tuple[float, str]]:
+    """Levels (in ``t``) at which an element bordering the held node's part in ``p``'s state,
+    its far side in a part whose level is fixed without the hold (``_anchored``), or a PRV or PSV
+    whose held port lies inside it, reaches its switch with the part shifted as a whole: the far
+    side's head reached by the near port; a held port's setting head (``setpoint_head``)
+    reached. With each, the element's id. Each is derived from a setting, an elevation and a
+    solved head; none is typed in."""
+    net = built.network
+    heads, flows = p.outer.gga.heads, p.outer.gga.flows
+    labels = _parts(built, p.outer.states)
+    fixed = _anchored(built, p.outer.states, labels)
+    part = int(labels[node])
+    found: list[tuple[float, str]] = []
+
+    def reach(v: int, target: float, cid: str) -> None:
+        h = float(heads[v])
+        if math.isfinite(h) and math.isfinite(target):
+            found.append((p.t + sign * (target - h), cid))
+
+    for cid, c in sorted(p.outer.controls.items()):
+        if c.link == forced.link_index:
+            continue
+        link = net.links[c.link]
+        a, b = int(labels[link.start]) == part, int(labels[link.end]) == part
+        if not (a or b):
+            continue
+        if c.kind in ("prv", "psv"):
+            data = built.valves[cid]
+            v = net.node_index[data.outlet if c.kind == "prv" else data.inlet]
+            if int(labels[v]) == part:
+                reach(v, setpoint_head(built, data, flows), cid)
+        if a != b:
+            near, far = (link.start, link.end) if a else (link.end, link.start)
+            if int(labels[far]) in fixed:
+                reach(near, float(heads[far]), cid)
+    return found
+
+
+def _held_state(built: BuiltNetwork, state: OuterLoopResult, named: Sequence[Control]) -> str:
+    """How the elements a probe's closed cut names stand in ``state``, the anchored solve it
+    reads (``_anchored_closed_cut``): as ``_closed_state`` words them (open at zero flow, or a
+    PRV or PSV at its setting), or closed by their rules. An FCV of setpoint 0
+    (``_shut_at_zero``) active at it is worded as open at zero flow: its rule turns it active
+    at once where it is open at zero flow (``fcv_status``: Q >= Q_set), it passing nothing
+    either way, so that a point reads the same where the point's own solve converged with it
+    open (``_both_ways``) and where only an anchored one did (the review of B-closed, BC-R7)."""
+    tolerance = _flow_tolerance(state)
+    shut = [c for c in named if c.status is Status.CLOSED]
+    rest = [
+        dataclasses.replace(c, status=Status.OPEN)
+        if c.status is Status.ACTIVE and _shut_at_zero(built, c, tolerance)
+        else c
+        for c in named
+        if c.status is not Status.CLOSED
+    ]
+    if not shut:
+        return _closed_state(rest)
+    rules = "its rule" if len(shut) == 1 else "their rules"
+    if not rest:
+        return f"with {'it' if len(shut) == 1 else 'them'} closed by {rules}"
+    # some closed by their rules and some not: each named, as ``_closed_state`` names a mixed
+    # state (the second review of B-closed, W2: 'with it open at zero flow, and check valve …'
+    # named neither)
+    opened = [c for c in rest if c.status is not Status.ACTIVE]
+    held = [c for c in rest if c.status is Status.ACTIVE]
+    stands = [
+        *([f"{_names(opened)} open at zero flow"] if opened else []),
+        *(
+            [
+                f"{_names(held)} at {'its setting' if len(held) == 1 else 'their settings'}, "
+                "passing no flow"
+            ]
+            if held
+            else []
+        ),
+    ]
+    return f"with {' and '.join(stands)}, and {_names(shut)} closed by {rules}"
+
+
+def _anchored_closed_cut(
+    built: BuiltNetwork,
+    forced: Forced,
+    q: float,
+    bound: FlowLimit,
+    direction: Literal[1, -1],
+    outer: OuterLoopResult,
+    *,
+    tolerance: float,
+    max_iterations: int,
+    checks: _Checks,
+    allowance: AnchorAllowance,
+    floor_too: bool = False,
+    known: tuple[float, float] | None = None,
+) -> _Solved | None:
+    """A point at a bound (the flow limit, ``direction`` +1, or its floor, −1) whose solve
+    converged from no start, where the bound's cut passes nothing: why its head is undetermined,
+    in words and as data, where that is shown, else None, the point keeping its result
+    (docs/proposals/solver-limits.md §6.3 B-closed; CLAUDE.md D10: a claim must be shown). There
+    the status rules close the cut and leave a side of the pump with no fixed pressure, where
+    the forced and assigned flows meet, so no solve converges. With the cut closed in the last
+    solve's statuses (``outer``), exactly one port of the pump must lie in a part that no fixed
+    head reaches (``_anchored``), the other anchored; that port is held at fixed levels as a
+    reservoir would hold it (``_pin``), each a solve of the network with the forced flow from the
+    initial state (``run_outer_loop`` with no search for a first crossing and no run again with
+    bridge steps, ``search=False``, ``bridges``: so a curve's ``status.SearchAllowance`` and the
+    request's ``status.RerunBound`` are neither spent, read nor ended by them, and a level the
+    loop of 1.6.6 cannot settle is no finding). A level holds where the solve converges with the
+    held port passing no flow to within the solve's flow tolerance, Qtol or its resolution
+    (``_flow_tolerance``, what the status rules and ``_passes_nothing`` call no flow): that state
+    is a steady state of the network without the hold. A level fails where the solve converges
+    with the held port passing more, or ends on an inner solve with no steady state whose cause
+    (isolated or disconnected nodes, a starved link, an imbalance where nothing fixes the
+    pressure) lies wholly in the freed part, a pump station's own interior aside (``_interior``),
+    and the loop closed no element between it and a fixed level that its own assigned flow
+    would open (``_loop_closed``; the second review of B-closed, BC2-A1: an FCV the loop closed
+    beside the supply it passes is no such cause); any other end is unknown, and the probe
+    refuses at once.
+
+    The levels tried: the port's own elevation first; then the levels at which an element
+    bordering the held part, or a PRV or PSV inside it, reaches its switch (``_switch_levels``),
+    the median untried one in the bracket first (bisection); where none is left, levels doubling
+    from D6's least allowance, 0.01 m, within the level probe's farthest, ``LEVEL_REACH`` × max(1,
+    |t₀|·``LEVEL_REACH_RATE``) from the port's elevation t₀ (TSD §10.4); a level within Htol of
+    one tried counts as tried. From the first
+    level that holds, the move engine (``_moves_freely``) must show the bound's ray on its cut,
+    closed in that state (each of its elements passing no flow there); where it also shows the
+    other ray, on the same cut, or at a floor equal to the limit on the floor's cut, closed (as
+    ``_both_ways`` reads it), and no level tried failed or ended unknown, any head holds
+    ('both'), its open head the lowest level at which an element named sits at its switch and
+    both rays still show (else the state found). Otherwise, but never at a floor equal to the
+    limit (both ports may move there, so a held level that fails says nothing about the head:
+    the design's gen_floor seed 1025), the foot: the lowest level that holds, found by halving
+    between it and the highest that fails before it (searched for by switch levels, then levels
+    doubling from D6's allowance of the holding head within ``LEVEL_REACH`` × max(1,
+    |head|·``LEVEL_REACH_RATE``)) to within D6's allowance (0.5 % of the head or 0.01 m: in the
+    held port's level, which the head follows one for one while the port passes nothing), the
+    message quoting that gap and what the failing level showed (the flow the port takes and its
+    solve's own head, or that an assigned flow cannot be carried), the bound's ray shown again
+    from the foot's state ('lower' at the limit, 'upper' at the floor). Below the foot nothing
+    holds: at the bound the cut passes nothing out of the freed part, every element bordering it
+    can only pass more into it as its level falls, and every PSV inside it less, so the flow the
+    held port must take only grows past one level that fails; a failing level beyond a holding one
+    (the flow not monotone) refuses. A known steady state at this flow (``known``: a pump group's
+    duty, its rise and its allowance) past the foot refuses too, as ``_closed_at_limit`` refuses it.
+
+    The elements named: the cut's with a port in the freed part, else (a cut element beside a
+    pocket) those with a port in a part nothing fixes, in id order; at a floor equal to the
+    limit, each cut's for its own side. The probe's solves share the request's
+    ``allowance`` (``ANCHOR_SOLVES``) and its time budget, and the moves its rays check the
+    point's ``checks`` (``MOVE_CHECKS``)."""
+    if not bound.elements or any(capacity != 0.0 for _, capacity in bound.elements):
+        return None
+    net = built.network
+    discharge, suction = net.node_index[forced.discharge], net.node_index[forced.suction]
+    trial = list(outer.states)
+    for c, _ in bound.elements:
+        trial[c.link] = CLOSED
+    labels = _parts(built, trial)
+    anchored = _anchored(built, trial, labels)
+    free = [v for v in (discharge, suction) if int(labels[v]) not in anchored]
+    if len(free) != 1:
+        return None  # both ports, or neither, with no fixed level: no single port to hold
+    node = free[0]
+    part = int(labels[node])  # the freed part, in the last solve's statuses with the cut closed
+    sign = 1 if node == discharge else -1  # t = sign·level grows with the head across the pump
+    incident = [link for link in net.links if node in (link.start, link.end)]
+    interior = _interior(built)
+    tried: dict[float, _Pinned] = {}
+    d = direction
+
+    def allowed(h: float) -> float:
+        """D6's allowance on a head (0.5 % of it or 0.01 m)."""
+        return max(D6_RTOL * abs(h), D6_HEAD_FLOOR)
+
+    def near(t: float) -> _Pinned | None:
+        """The level tried within Htol of ``t``, if any."""
+        return next((s for s in tried.values() if abs(s.t - t) <= HTOL), None)
+
+    def at(t: float) -> _Pinned | None:
+        """The network with the port held at level t (in ``t``), solved; None past the
+        request's allowance."""
+        seen = near(t)
+        if seen is not None:
+            return seen
+        if allowance.spent >= allowance.solves:
+            return None
+        allowance.spent += 1
+        held = _pin(built, node, sign * t)
+        state = run_outer_loop(
+            held,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            forced_flows=forced.pumps(q),
+            forced_links=forced.links(q),
+            search=False,
+            bridges=BridgeSteps(take=False),
+        )
+        verdict: Literal["holds", "fails", "unknown"]
+        if state.converged:
+            flows = state.gga.flows
+            x = math.fsum(
+                float(flows[k.index]) if k.end == node else -float(flows[k.index]) for k in incident
+            )
+            verdict = "holds" if abs(x) <= _flow_tolerance(state) else "fails"
+            head = float(state.gga.heads[discharge] - state.gga.heads[suction])
+        else:
+            # no steady state in the statuses the rules reached: a level that does not hold
+            # where what has none lies in the freed part (its balance broken at this level) and
+            # the loop closed no element beside it that its own flow would open
+            # (``_loop_closed``: the second review's BC2-A1), else no finding (elsewhere in the
+            # network no level would help)
+            last = state.residual_solve
+            where = [
+                v
+                for v in (
+                    *last.isolated_nodes,
+                    *(v for section in last.disconnected_sections for v in section),
+                    *(
+                        v
+                        for k in last.starved_links
+                        for v in (net.links[k].start, net.links[k].end)
+                    ),
+                    *(last.undetermined_nodes if last.undetermined_imbalance != 0.0 else []),
+                )
+                if v not in interior
+            ]
+            inside = (
+                bool(where)
+                and all(int(labels[v]) == part for v in where)
+                and not _loop_closed(held, state, where)
+            )
+            verdict, head = ("fails" if inside else "unknown"), math.nan
+        pinned = _Pinned(t, state, verdict, head)
+        tried[t] = pinned
+        return pinned
+
+    def closed(state: OuterLoopResult, cut: FlowLimit) -> _ClosedCut | None:
+        """``state`` with every element of ``cut`` closed, where each passes no flow there
+        and that leaves a port of the pump with no fixed level; ``named`` the elements with a
+        port in such a part, else in a part nothing fixes (a pocket beside it), in id order."""
+        tol = _flow_tolerance(state)
+        across = tuple(state.controls[c.component_id] for c, _ in cut.elements)
+        if not across or any(abs(float(state.gga.flows[c.link])) > tol for c in across):
+            return None
+        tr = list(state.states)
+        for c in across:
+            tr[c.link] = CLOSED
+        lab = _parts(built, tr)
+        fixed = _anchored(built, tr, lab)
+        cut_off = frozenset({int(lab[discharge]), int(lab[suction])} - fixed)
+        if not cut_off:
+            return None
+        ends = {
+            c.component_id: {int(lab[net.links[c.link].start]), int(lab[net.links[c.link].end])}
+            for c in across
+        }
+        ordered = sorted(across, key=_by_id_of)
+        named = tuple(c for c in ordered if ends[c.component_id] & cut_off) or tuple(
+            c for c in ordered if ends[c.component_id] - fixed
+        )
+        return _ClosedCut(tr, lab, cut_off, across, named)
+
+    def rays(p: _Pinned) -> tuple[bool, bool, tuple[Control, ...], tuple[Control, ...]]:
+        """Whether the bound's cut, closed in ``p``'s state, frees the held port's part to move
+        the bound's way, and whether it (at a floor equal to the limit, the floor's cut) frees
+        a part to move the other way, with the elements each names."""
+        state = p.outer
+        mine = closed(state, bound)
+        if mine is None or int(mine.labels[node]) not in mine.cut_off or not mine.named:
+            return False, False, (), ()
+        held = {c.link: Status.CLOSED for c in mine.across}
+        if not _moves_freely(
+            built, state, forced, mine.trial, mine.labels, mine.cut_off, held, d, checks
+        ):
+            return False, False, mine.named, ()
+        if not floor_too:
+            back = _moves_freely(
+                built, state, forced, mine.trial, mine.labels, mine.cut_off, held, -d, checks
+            )
+            return True, back, mine.named, mine.named
+        assert bound.floor is not None
+        other = closed(state, bound.floor)  # the other way is the floor's cut's (``_both_ways``)
+        if other is None or not other.named:
+            return True, False, mine.named, ()
+        held = {c.link: Status.CLOSED for c in other.across}
+        back = _moves_freely(
+            built, state, forced, other.trial, other.labels, other.cut_off, held, -d, checks
+        )
+        return True, back, mine.named, other.named
+
+    def candidates(low: float | None, high: float | None) -> list[float]:
+        """Untried switch levels of every converged state, strictly between ``low`` and
+        ``high`` (in the bound's orientation; None: unbounded), in that order."""
+        found = {
+            t
+            for s in tried.values()
+            if s.outer.converged
+            for t, _ in _switch_levels(built, forced, node, s, sign)
+            if near(t) is None
+            and (low is None or (t - low) * d > 0)
+            and (high is None or (high - t) * d > 0)
+        }
+        return sorted(found, key=lambda t: t * d)
+
+    def bracket() -> tuple[_Pinned | None, _Pinned | None, bool]:
+        """The holding level nearest the other way (``hi``), the failing level nearest it from
+        the other way (``lo``), and whether every failing level lies the other way of every
+        holding one (the held port's flow monotone in its level)."""
+        holds = [s for s in tried.values() if s.holds]
+        fails = [s for s in tried.values() if s.verdict == "fails"]
+        hi = min(holds, key=lambda s: s.t * d) if holds else None
+        lo = max(fails, key=lambda s: s.t * d) if fails else None
+        return hi, lo, hi is None or lo is None or (hi.t - lo.t) * d > 0
+
+    # 1. a level that holds: the port's elevation, then switch levels (bisected) the bound's way,
+    # then levels doubling from D6's least allowance within the level probe's farthest
+    t0 = sign * net.nodes[node].elevation
+    reach = LEVEL_REACH * max(1.0, abs(t0) * LEVEL_REACH_RATE)  # the level probe's (TSD §10.4)
+    k = 0
+    step = at(t0)
+    while True:
+        if step is None or step.verdict == "unknown":
+            return None  # past the allowance, or a level the loop cannot settle
+        hi, lo, monotone = bracket()
+        if not monotone:
+            return None
+        if hi is not None:
+            break
+        ahead = candidates(lo.t if lo is not None else t0, None)
+        if ahead:
+            step = at(ahead[len(ahead) // 2])
+        else:
+            gap = D6_HEAD_FLOOR * 2.0**k
+            if gap > reach:
+                return None  # no level holds within the level probe's span
+            step = at((lo.t if lo is not None else t0) + d * gap)
+            k += 1
+    up, down, named, other = rays(hi)
+    if not up or not named:
+        return None  # no ray the bound's way
+    w = forced.words
+    port = f"the {w.noun}'s {w.outlet if node == discharge else w.inlet}"
+    held_at = f"with {port} held at a fixed level, as a reservoir would hold it"
+    if down:
+        if lo is not None:
+            return None  # a level failed: not every head holds
+        # the witness: the lowest level (the bound's way) at which a named element sits at its
+        # switch, where it holds and shows both rays; else the state found
+        ids = {c.component_id for c in (*named, *other)}
+        for t in sorted(
+            {t for t, cid in _switch_levels(built, forced, node, hi, sign) if cid in ids},
+            key=lambda t: t * d,
+        ):
+            step = at(t)
+            if step is None:
+                break
+            if not step.holds:
+                return None  # a level failed, or ended unknown: not shown that every head holds
+            u2, d2, n2, o2 = rays(step)
+            if u2 and d2 and n2:
+                hi, named, other = step, n2, o2
+                break
+        both = sorted({c.component_id: c for c in (*named, *other)}.values(), key=_by_id_of)
+        kinds = [kind for kind in RULES if any(c.kind == kind for c in both)]
+        rules = "; ".join(RULES[kind] for kind in kinds)
+        them = "it" if len(both) == 1 else "them"
+        state = hi.outer
+        side = (
+            f"closed, {_names(list(named))} (passing no flow, {_held_state(built, state, named)})"
+        )
+        if floor_too:
+            ways = (
+                f"both the flow limit and its floor, any {w.head} across the {w.noun} holds: "
+                f"{side} could hold any {w.head} across the {w.noun} at or above "
+                f"{hi.head:.6g} m, and closed, {_names(list(other))} (passing no flow, "
+                f"{_held_state(built, state, other)}) any at or below it"
+            )
+        else:
+            ways = (
+                f"{'the flow limit' if d == 1 else 'the floor'}, any {w.head} across the "
+                f"{w.noun} holds: {side} could hold any {w.head} across the {w.noun} at or "
+                f"above {hi.head:.6g} m and any at or below it"
+            )
+        message = (
+            f"the {w.head} across the {w.noun} is undetermined: at this flow, {ways} ({rules}), "
+            f"and no reservoir or reference node fixes the pressure between {them} and the "
+            f"{w.noun} (no solve from the network's starts converged here: {held_at}, no flow "
+            f"enters or leaves the network there at a {w.head} across the {w.noun} of "
+            f"{hi.head:.6g} m)"
+        )
+        reason = PointReason(
+            "valve_at_switch",
+            tuple(c.component_id for c in both),
+            open_head=hi.head,
+            open_head_bound="both",
+        )
+        return _Solved(None, "switch", message, reason=reason)
+    if floor_too:
+        return None  # one-sided at a floor equal to the limit: heads the other way may hold
+    # 2. the foot: switch levels bisected the other way, levels doubling from D6's allowance
+    # within the level probe's farthest (TSD §10.4), then halving to D6's allowance at the foot
+    span = LEVEL_REACH * max(1.0, abs(hi.head) * LEVEL_REACH_RATE)
+    start, first = hi.t, allowed(hi.head)
+    k = 0
+    while True:
+        hi, lo, monotone = bracket()
+        assert hi is not None
+        if not monotone:
+            return None
+        between = candidates(lo.t if lo is not None else None, hi.t)
+        if between:
+            step = at(between[len(between) // 2])
+        elif lo is None:
+            gap = first * 2.0**k
+            if gap > span:
+                return None  # no level fails within the level probe's span
+            step = at(start - d * gap)
+            k += 1
+        elif abs(hi.t - lo.t) > allowed(hi.head):
+            step = at(0.5 * (hi.t + lo.t))
+        else:
+            break
+        if step is None or step.verdict == "unknown":
+            return None
+    assert lo is not None
+    up, _, named, _ = rays(hi)
+    if not up or not named:
+        return None  # no ray the bound's way from the foot
+    if known is not None and not (
+        known[0] >= hi.head - known[1] if d == 1 else known[0] <= hi.head + known[1]
+    ):  # a steady state known at this flow lies past the foot: as ``_closed_at_limit``'s test
+        return None
+    kinds = [kind for kind in RULES if any(c.kind == kind for c in named)]
+    rules = "; ".join(RULES[kind] for kind in kinds)
+    verb, it, holds, them = (
+        ("passes", "it", "holds", "it") if len(named) == 1 else ("pass", "they", "hold", "them")
+    )
+    where, side = ("the flow limit", "above") if d == 1 else ("the floor", "below")
+    # the failing level by what its solve showed (the second review of B-closed, BC2-A3 and W1):
+    # the held port's level the halving ends on, within D6's allowance of the foot's (the head
+    # follows the level one for one only while the port passes nothing); converged, the flow
+    # the port takes and that solve's own head, else that an assigned flow cannot be carried
+    gap = sign * (lo.t - hi.t)
+    shown = (
+        f"some does, at a {w.head} across the {w.noun} of {lo.head:.6g} m"
+        if lo.outer.converged
+        else "an assigned flow cannot be carried"
+    )
+    # ``_closed_at_limit``'s sentence but for "so it could also be closed": closed by their
+    # rules here, the elements may already be (G2b's V1 at its foot)
+    message = (
+        f"the {w.head} across the {w.noun} is undetermined: at this flow, {where}, "
+        f"{_names(list(named))} {verb} no flow ({rules}); closed, {it} {holds} any {w.head} "
+        f"across the {w.noun} at or {side} {hi.head:.6g} m, and no reservoir or reference node "
+        f"fixes the pressure between {them} and the {w.noun} (no solve from the network's "
+        f"starts converged here: {held_at}, no flow enters or leaves the network there at a "
+        f"{w.head} across the {w.noun} of {hi.head:.6g} m, and with {port} held "
+        f"{abs(gap):.6g} m {'higher' if gap > 0 else 'lower'}, within {D6_RTOL * 100:g} % or "
+        f"{D6_HEAD_FLOOR:g} m of that {w.head}, {shown})"
+    )
+    reason = PointReason(
+        "valve_at_switch",
+        tuple(c.component_id for c in named),
+        open_head=hi.head,
+        open_head_bound="lower" if d == 1 else "upper",
+    )
+    return _Solved(None, "switch", message, reason=reason)
+
+
+@dataclass(frozen=True)
+class _Probe:
+    """A point's anchor probe, waiting (``AnchorProbes``): the point (``points[index]``) and
+    ``_anchored_closed_cut``'s arguments."""
+
+    points: list["SystemCurvePointResult"]
+    index: int
+    built: BuiltNetwork
+    forced: Forced
+    q: float
+    bound: FlowLimit
+    direction: Literal[1, -1]
+    outer: OuterLoopResult
+    tolerance: float
+    max_iterations: int
+    checks: _Checks
+    floor_too: bool
+    known: tuple[float, float] | None
+
+
+class AnchorProbes:
+    """The anchor probes of one request's curve points (``_anchored_closed_cut``), run after
+    every other point of the request has its result (``run``; the review of B-closed, BC-R3): a
+    probe's anchored solves take time from the request's budget, and run where they are met a
+    probe at a curve's floor or a group's duty point, solved first, could leave the points after
+    it not computed, heads among them. Run last, a probe changes no other point: its solves are
+    never a later point's start, its branch laws never a later solve's, and a deadline met in a
+    probe leaves its point, and the points of the probes after it, as they were solved (not
+    converged)."""
+
+    def __init__(self) -> None:
+        self._waiting: list[_Probe] = []
+
+    def add(self, probe: _Probe) -> None:
+        self._waiting.append(probe)
+
+    def run(self) -> None:
+        """Each waiting probe, in flow order (in the order met at one flow), its point replaced
+        by its finding where it has one, sharing the request's ``AnchorAllowance`` (one of
+        their own outside a request), while the request's time budget lasts: a deadline met
+        in a probe ends the run, every point it has not replaced keeping its result; a client
+        that goes cancels the request (``SolveCancelledError``)."""
+        waiting, self._waiting = sorted(self._waiting, key=lambda p: p.q), []
+        if not waiting:
+            return
+        allowance = _anchors.get() or AnchorAllowance()
+        for probe in waiting:
+            try:
+                solved = _anchored_closed_cut(
+                    probe.built,
+                    probe.forced,
+                    probe.q,
+                    probe.bound,
+                    probe.direction,
+                    probe.outer,
+                    tolerance=probe.tolerance,
+                    max_iterations=probe.max_iterations,
+                    checks=probe.checks,
+                    allowance=allowance,
+                    floor_too=probe.floor_too,
+                    known=probe.known,
+                )
+            except SolveDeadlineError:
+                return  # the request's budget ran out: the points keep their results
+            if solved is not None and solved.reason is not None:
+                probe.points[probe.index] = SystemCurvePointResult(
+                    probe.q, None, False, solved.detail, solved.reason
+                )
+
+
 def _message(
     q: float,
     solved: _Solved,
@@ -2285,6 +3002,8 @@ def system_curve_points(
     warm: OuterLoopResult | None = None,
     p_atm: float | None = None,
     known: tuple[float, float, float] | None = None,
+    probes: AnchorProbes | None = None,
+    anchor: bool = True,
 ) -> list[SystemCurvePointResult]:
     """Solve the network with pump ``element`` (an id) replaced by each fixed flow (module
     docstring), or with a pump station's virtual link carrying it (``Forced``, CLAUDE.md D21).
@@ -2311,7 +3030,15 @@ def system_curve_points(
     continues from the result used (not from a solve with an FCV held open). The outer loop
     applies its own branch laws to the network, so one built network serves every point.
     With ``p_atm`` (Pa absolute) and the fluid's vapor pressure, a point with a head also gets
-    the NPSHa at the pump's suction (``npsh.npsh_available``, as the solve's)."""
+    the NPSHa at the pump's suction (``npsh.npsh_available``, as the solve's).
+
+    A point at the limit, or its floor, that has not converged from any start, where the cut
+    passes nothing, is probed with the pump's freed port held at fixed levels
+    (``_anchored_closed_cut``; docs/proposals/solver-limits.md §6.3 B-closed) after every other
+    point: with ``probes``, after every other point of the caller's request, which runs them
+    (``AnchorProbes.run``); else after this call's own points. ``anchor`` False makes no probe:
+    /solve's own curves (``solve_project``) keep only the points with a head, so a probe's
+    finding would be thrown away and only its time spent (the review of B-closed, BC-R2)."""
     forced = _forced(built, element)
     p_vap = built.fluid.vapor_pressure
     suction_z = built.network.nodes[built.network.node_index[forced.suction]].elevation
@@ -2334,6 +3061,7 @@ def system_curve_points(
         for v in built.valves.values()
     )
     points: list[SystemCurvePointResult] = []
+    waiting = AnchorProbes() if probes is None else probes
     previous = warm
     for i, q in enumerate(flows):
         pumps, links = forced.pumps(float(q)), forced.links(float(q))
@@ -2341,6 +3069,7 @@ def system_curve_points(
             None if previous is None else "solve" if previous is warm else "previous_point"
         )
         opened = False
+        probe: tuple[FlowLimit, Literal[1, -1], bool] | None = None
         checks = _Checks()  # the moves this point's tests may check (MOVE_CHECKS)
         below = _below_floor(float(q), limit)
         beyond = below or _beyond_limit(float(q), limit)  # no steady state carries it
@@ -2421,6 +3150,10 @@ def system_curve_points(
                     checks=checks,
                     held_solves=held,
                 )
+                if switch is None and solved.kind == "not_converged" and anchor:
+                    # converged from no start: the anchor probe, after every other point
+                    floor_too = floor is not None and at is limit and _at_limit(float(q), floor)
+                    probe = (at, 1 if at is limit else -1, floor_too)
                 solved = switch or solved  # the next point continues from ``outer``
             elif at is not None and solved.head is not None:
                 bounds: tuple[tuple[FlowLimit | None, Literal[1, -1]], ...] = (
@@ -2465,6 +3198,27 @@ def system_curve_points(
                 else _beyond_message(limit, words)
             )
             points.append(SystemCurvePointResult(float(q), None, False, message, reason))
+            if probe is not None:
+                cut, way, both_bounds = probe
+                waiting.add(
+                    _Probe(
+                        points,
+                        len(points) - 1,
+                        built,
+                        forced,
+                        float(q),
+                        cut,
+                        way,
+                        outer,
+                        tolerance,
+                        max_iterations,
+                        checks,
+                        both_bounds,
+                        known[1:] if known and _at_limit(known[0], cut) else None,
+                    )
+                )
+    if probes is None:
+        waiting.run()
     return points
 
 
@@ -2528,6 +3282,7 @@ class SystemCurve:
 
 
 @flow_limits()  # the pump's bounds, computed once for the grid and its limit points
+@anchor_allowance()  # the anchored solves of the curve's probes, one allowance (B-closed)
 def system_curve(
     project: Project,
     pump_id: str,
@@ -2540,7 +3295,8 @@ def system_curve(
     points: where the range beyond the flow limit, or below its floor, begins inside the range
     and the window between them, at no grid flow (``limit_flows``), one point each, solved after
     the grid from the network's initial state (no warm start), so every grid point is what the
-    grid alone gives (C3).
+    grid alone gives (C3). A point's anchor probe runs after every grid and limit point
+    (``AnchorProbes``; docs/proposals/solver-limits.md §6.3 B-closed).
 
     Raises ``PumpNotFoundError`` for an unknown pump id (checked first), then ``TopologyError``
     / ``FluidError`` as a solve would, and ``FlowRangeError`` when flow_max <= flow_min."""
@@ -2555,6 +3311,7 @@ def system_curve(
     options = project.settings.solver_options
     flows = curve_flows(flow_min, upper, num_points)
     p_atm = atmospheric_pressure(project)[0]
+    probes = AnchorProbes()  # run after every other point (B-closed, the review's BC-R3)
     with search_allowance(num_points):  # status.SearchAllowance
         points = system_curve_points(
             built,
@@ -2563,17 +3320,20 @@ def system_curve(
             tolerance=options.tolerance,
             max_iterations=options.max_iterations,
             p_atm=p_atm,
+            probes=probes,
         )
-        limit_points = [
-            point
-            for q in limit_flows(built, pump_id, flows, flow_min, upper)
-            for point in system_curve_points(
+        alone = [
+            system_curve_points(
                 built,
                 pump_id,
                 [q],
                 tolerance=options.tolerance,
                 max_iterations=options.max_iterations,
                 p_atm=p_atm,
+                probes=probes,
             )
+            for q in limit_flows(built, pump_id, flows, flow_min, upper)
         ]
+    probes.run()  # its solves search for no first crossing: outside the allowance alike
+    limit_points = [point for one in alone for point in one]
     return SystemCurve(pump_id, points, flow_min, upper, limit_points)

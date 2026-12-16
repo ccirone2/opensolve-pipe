@@ -223,7 +223,18 @@ _REASON_DESCRIPTION = (
     "holds (openHeadBound 'both'; componentIds the elements each side's ray names, the FCV at "
     "its switch or the cut's elements closed that pass no flow, in id order; the "
     "message says 'is undetermined: at this flow, both the flow limit and its floor, ' and that "
-    "any head holds). not_converged: "
+    "any head holds). Where no solve from the network's starts converges at the flow limit or "
+    "its floor, the cut passing nothing (the status rules close it, and nothing fixes the "
+    "pressure on one side of the pump), that side is held at fixed levels as a reservoir would "
+    "hold it, and the same is read from a level where it passes no flow: componentIds are then "
+    "the cut's elements with a port on that side (else beside it), each side's at a floor equal "
+    "to the limit, in id order, passing no flow open, closed or at their settings; openHead is "
+    "the lowest head that holds ('lower', at the limit; the highest, 'upper', at the floor), "
+    "found to within 0.5 % or 0.01 m, or for 'both' the head of the state that shows it, at a "
+    "floor equal to the limit or at the limit or its floor alone (the message says, after its "
+    "words above, that any head holds, or that closed they hold any head at or above openHead "
+    "(at or below), and ends with what the held levels showed: '(no solve from the network's "
+    "starts converged here: …)'). not_converged: "
     "the solve did not converge, and the outer "
     "loop's own words follow 'not converged: ' in message; componentIds are what /solve reports "
     "for that solve as convergence.oscillatingComponents: the controls and branches its message "
@@ -263,10 +274,11 @@ class SystemCurvePoint(OutputModel):
     reason: SystemCurveReason | None = Field(description=_REASON_DESCRIPTION)
     component_ids: list[str] = Field(
         description=(
-            "The pumps and valves the message names, in its order; empty when it names none or "
-            "the point has a head. not_converged: /solve's convergence.oscillatingComponents for "
-            "that solve (see reason), maybe none, and the message may name other elements, in "
-            "its words only"
+            "The pumps and valves the message names, in its order (valve_at_switch at the flow "
+            "limit or its floor: in id order, each once, as the reason says); empty when it names "
+            "none or the point has a head. not_converged: /solve's "
+            "convergence.oscillatingComponents for that solve (see reason), maybe none, and the "
+            "message may name other elements, in its words only"
         )
     )
     assigned_flow_node_ids: list[str] = Field(
@@ -295,15 +307,20 @@ class SystemCurvePoint(OutputModel):
             "of the heads the throttled valve could hold (at the flow limit or its floor with "
             "every element across the cut passing no flow: with them open at zero flow or at "
             "their settings, the bound of the heads they could hold closed; with openHeadBound "
-            "'both': no bound, the head of the state that shows any head holding); null "
-            "otherwise"
+            "'both': no bound, the head of the state that shows any head holding); where no "
+            "solve from the network's starts converged there, the side of the pump the closed "
+            "cut frees held at fixed levels: the lowest head that holds ('lower'; the highest, "
+            "'upper'), found to within 0.5 % or 0.01 m, or with 'both' the head of the state "
+            "that shows any head holding; null otherwise"
         )
     )
     open_head_bound: Literal["lower", "upper", "both"] | None = Field(
         description=(
             "valve_at_switch: 'lower' when any head at or above openHead holds, 'upper' when "
             "any head at or below it does, 'both' when any head holds (at a floor equal to the "
-            "flow limit; openHead is then the head of the state that shows it); null otherwise"
+            "flow limit, or, where no solve from the network's starts converged there, at the "
+            "limit or its floor alone; openHead is then the head of the state that shows it); "
+            "null otherwise"
         )
     )
     starts_tried: list[SystemCurveStart] = Field(
@@ -345,8 +362,13 @@ class SystemCurveResponse(OutputModel):
             "('lower'; a point of points at the limit says the same), unless a lower head may "
             "hold there too, where the point keeps the head solved; at the floor from openHead "
             "down ('upper'), the mirror; at a floor equal to the limit across every head "
-            "('both'), where a ray is shown each way. A limit point whose solve does not "
-            "converge says so. Each is solved alone after points, from the network's initial "
+            "('both'), where a ray is shown each way. Where no solve from the network's starts "
+            "converges at a limit point whose cut passes nothing, the side of the pump the "
+            "closed cut frees is held at fixed levels, after every other point of the request, "
+            "and where a level that holds shows a ray the point is a vertical too ('lower', "
+            "'upper' or 'both', the last at the limit or its floor alone as well; the reason "
+            "says how); a limit point whose solve does not converge and is not so shown says "
+            "so. Each is solved alone after points, from the network's initial "
             "state (no warm start), so points are what they are without it; empty otherwise. Not "
             "counted in converged"
         )

@@ -89,7 +89,15 @@ from .status import (
     SearchTrigger,
     cracking_head_overflows,
 )
-from .system_curve import DEFAULT_RANGE_FACTOR, MOVE_CHECKS
+from .system_curve import (
+    ANCHOR_SOLVES,
+    D6_HEAD_FLOOR,
+    D6_RTOL,
+    DEFAULT_RANGE_FACTOR,
+    LEVEL_REACH,
+    LEVEL_REACH_RATE,
+    MOVE_CHECKS,
+)
 from .valves import IDEAL_CONTROL_VALVE
 from .version import METHOD_VERSION
 
@@ -771,6 +779,44 @@ def _bridge_items(outer: OuterLoopResult) -> list[str]:
     return [f"{BRIDGE_STEPS} {stands}"]
 
 
+def _anchor_probe_words() -> str:
+    """The system-curve item's sentences on a point at a bound whose cut the status rules close
+    from every start (``system_curve._anchored_closed_cut``; docs/proposals/solver-limits.md
+    §6.3 B-closed), its numbers rendered from the constants the probe reads (the second review
+    of B-closed, W5: CLAUDE.md D8, cited, not typed), its spans and refusals as built (W4, and
+    BC2-A1's cut-off flow)."""
+    d6 = f"{D6_RTOL * 100:g} % of the head or {D6_HEAD_FLOOR:g} m"
+    span = f"{LEVEL_REACH:,.0f} m × max(1, |{{}}| × {LEVEL_REACH_RATE:g})"
+    return (
+        "At the limit or its floor, where the cut passes nothing and the point's solve converges "
+        "from no start (the status rules close the cut, and nothing fixes the pressure on one "
+        "side of the pump), that side's port is held at fixed levels as a reservoir would hold "
+        "it, each a solve from the initial state by the outer loop as 1.6.6 ran it (searching no "
+        "pump's head balance for a crossing, running no solve again): its elevation first, then "
+        "the levels at which an element bordering its part, or a PRV or PSV in it, reaches its "
+        f"switch, bisected, then levels doubling from {D6_HEAD_FLOOR:g} m within "
+        f"{span.format('the elevation')}; a level where the held port passes no flow (the "
+        f"status rules' {QTOL:g} m³/s, or the solve's flow resolution) is a steady state of the "
+        "network, and one does not hold where the port passes more, or where the solve ends with "
+        "no steady state on that side. From a level that "
+        "holds, the move test shows the ray the bound's way and, where it shows the other way "
+        "too (at a floor equal to the limit, on the floor's cut) and no level tried failed, any "
+        "head holds; elsewhere the foot is found "
+        "by halving between a level that holds and one that does not (searched by the switch "
+        f"levels below it, then levels doubling from {d6} below it within "
+        f"{span.format('head')}), to within {d6}, the flow the held port takes only growing past "
+        "one that does not, the message quoting what that one showed. No claim is made at a "
+        "floor equal to the limit but any head, where both ports or neither are left with no "
+        "fixed level, where a level ends without converging otherwise, where no level holds, or "
+        "none fails, within those spans, where one fails beyond one that holds, where the move "
+        "test shows no ray from the level found, where a level tried for any head does not hold, "
+        f"where a pump group's duty lies past the foot, or past {ANCHOR_SOLVES} such solves for "
+        "the request, these solves running after every other point of the request (none in a "
+        "solve's own curves). In the move test an FCV of setpoint 0 passes no flow whatever the "
+        "heads at its ends."
+    )
+
+
 def methods_summary(
     built: BuiltNetwork, p_atm_source: str, outer: OuterLoopResult | None = None
 ) -> MethodsSummary:
@@ -876,7 +922,12 @@ def methods_summary(
             "reservoir and reference node from feeding, or a supply on its suction side that one "
             "keeps from draining) has no steady state either and is not solved again, and one at "
             "that floor is solved with each FCV of the cut held open too. A side of the pump "
-            "that reaches only assigned-flow nodes has no point with a head."
+            "that reaches only assigned-flow nodes has no point with a head. Where the pump's "
+            "side is held at fixed levels (above), a level whose solve ends with no steady state "
+            "on that side shows nothing where the status rules closed, between an assigned flow "
+            "there and a fixed level, an element that the flow would open (a check or relief "
+            "valve, a pump, an FCV of a setpoint, a PSV holding its inlet or a PRV its outlet on "
+            "the flow's side), and no claim is made."
         )
     held_items: list[str] = []
     if outer is not None and outer.held_pumps:
@@ -1123,7 +1174,8 @@ def methods_summary(
                     "closed PRV or PSV with a forward head, or an open PRV or PSV that is no "
                     "bridge, inside the part that moves is taken as one that may change), or "
                     "showing the move would take more moves than that, the point keeps the head "
-                    "as solved) or where its solve does not converge; its message says which."
+                    "as solved) or where its solve does not converge; its message says which. "
+                    + _anchor_probe_words()
                     + system_curve_control
                     + system_curve_assigned,
                     *speed_control_items,

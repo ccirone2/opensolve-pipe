@@ -28,7 +28,11 @@
  * could also be closed, any head at or above `openHead` holding (`AT_LIMIT`); at the floor, the
  * same for the floor's cut, any head at or below it holding (`AT_FLOOR`); or, at a floor equal to
  * the limit, the limit's cut and the floor's each holding one side, so any head holds
- * (`AT_BOTH`, 'both'). A sentence in none of their words is kept as the API's.
+ * (`AT_BOTH`, 'both'). A sentence in none of their words is kept as the API's, and so is one
+ * where no solve from the network's starts converged and the side the closed cut frees was held
+ * at fixed levels (since 1.6.7, solver-limits.md §6.3: 'lower', 'upper' or 'both', at a floor
+ * equal to the limit or at the limit or its floor alone, its sentence ending "(no solve from the
+ * network's starts converged here: …)"), whose words none of these tells.
  */
 import type { Component, Project, SystemCurveResponse, UnitPreferences } from '../api/types';
 import { readableText } from './flag-text';

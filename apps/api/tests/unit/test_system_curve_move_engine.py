@@ -1219,24 +1219,33 @@ def _j2(reverse: bool) -> Project:
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_an_fcv_of_setpoint_zero_across_the_cut_claims_no_vertical(reverse: bool) -> None:
+def test_an_fcv_of_setpoint_zero_across_the_cut_claims_no_one_sided_vertical(
+    reverse: bool,
+) -> None:
     """The review's BE-J2, older than B-engine. Where J2's limit point converges (listed in
     reverse here; listed as given on OpenBLAS's Haswell kernels), V1 is open at zero flow, T1 at
     R0's 20 m, the head 2 h(Q, 10 m). Lower heads hold too: an FCV of setpoint 0 that reopens
     turns active at zero flow and holds any forward head across it, passing nothing, so T1 can
     fall below R0. ``_lower_may_hold`` reopened V1 as a join, anchored T1 and claimed 'lower'
-    from that head (pins 0.05 m to 1 m below it hold); it now leaves such an FCV closed, and the
-    point keeps its head (a vertical both ways is B-bounds' 'both'). Listed in reverse it
-    converges on both kernels (measured), so that order is never passed by a point without a
-    head."""
+    from that head (pins 0.05 m to 1 m below it hold); it now leaves such an FCV closed, so no
+    one-sided vertical is claimed. Since B-closed (docs/proposals/solver-limits.md §6.3, the
+    review's BC-R13) the move engine reads such an FCV as passing nothing whatever the heads
+    (``_link_change``), so where the point converges ``_both_ways`` shows a ray each way, and
+    where it converges from no start the anchor probe does: 'both' from 2 h(Q, 10 m) in either
+    order, where BE-J2 kept the head or 'not converged' (this test's premise, no vertical,
+    changed by design: rewritten from ``…_claims_no_vertical``, every pin kept)."""
     net = _j2(reverse)
     at = _limit_point(net)
-    assert at.reason is None or at.reason.code == "not_converged", at.message
-    assert at.head is not None or not reverse, at.message
-    if at.head is not None:
-        assert at.head == pytest.approx(2.0 * h(Q), rel=1e-5)
-        assert _holds(net, Q, at.head - 1.0), "1 m below the head does not hold"
-        assert _holds(net, Q, at.head + 100.0), "100 m above the head does not hold"
+    assert at.head is None, at.message
+    assert at.reason is not None, at.message
+    assert (at.reason.code, at.reason.open_head_bound, at.reason.component_ids) == (
+        "valve_at_switch",
+        "both",
+        ("V1",),
+    ), at.message
+    assert at.reason.open_head == pytest.approx(2.0 * h(Q), rel=1e-5)
+    assert _holds(net, Q, at.reason.open_head - 1.0), "1 m below the head does not hold"
+    assert _holds(net, Q, at.reason.open_head + 100.0), "100 m above the head does not hold"
 
 
 # --------------------------------------------------------------------------- the review: a switch

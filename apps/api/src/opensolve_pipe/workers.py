@@ -14,7 +14,8 @@ is measured inside the worker thread, without the time spent waiting. Each reque
 also share one bound on the runs again with bridge steps (``status.rerun_bound``, method 1.6.7):
 once one ends without a converged answer that stands, the request's later solves take none. A
 request's system-curve bounds are computed once per network and pump
-(``system_curve.flow_limits``).
+(``system_curve.flow_limits``), and its system-curve points' anchor probes share one allowance
+of anchored solves (``system_curve.anchor_allowance``, method 1.6.7).
 
 A goal seek (CLAUDE.md D16) is one request of many solves under the one budget, so it can hold a
 worker for the whole budget: at most MAX_GOAL_SEEKS of them are in the pool at once, counted from
@@ -35,7 +36,7 @@ from typing import Any, Protocol
 
 from .services.solver.budget import Budget, SolveCancelledError, use_budget
 from .services.solver.status import rerun_bound
-from .services.solver.system_curve import flow_limits
+from .services.solver.system_curve import anchor_allowance, flow_limits
 
 SOLVE_WORKERS = 2
 """Threads that run solves (the solver holds the GIL most of the time; two let one solve's
@@ -145,12 +146,13 @@ async def run_solve[T](
         raise ServerBusyError
 
     def timed() -> tuple[T, float]:
-        # Two per-request contexts beside the budget, each its own context variable, neither
-        # reading the other, so their order does not matter.
+        # Three per-request contexts beside the budget, each its own context variable, none
+        # reading another, so their order does not matter.
         with (
             use_budget(budget),
             rerun_bound(),  # status.RerunBound: one per request
             flow_limits(),  # system_curve.flow_limits: one per request
+            anchor_allowance(),  # system_curve.AnchorAllowance: one per request
         ):
             budget.check()  # it may have run out, or the client gone, while queued
             start = time.perf_counter()

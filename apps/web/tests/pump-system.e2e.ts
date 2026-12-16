@@ -2,10 +2,12 @@ import { gzipSync } from 'node:zlib';
 import { expect, test, type Page, type Request } from '@playwright/test';
 import type {
 	ControlValve,
+	Project,
 	SolveRequest,
 	SystemCurveRequest,
 	SystemCurveResponse
 } from '../src/lib/api/types';
+import type { SystemRayDrawn } from '../src/lib/utils/pump-chart-config';
 import { pumpTransferExample } from '../src/lib/utils/examples';
 import { IMPERIAL_UNITS } from '../src/lib/utils/units';
 import {
@@ -403,4 +405,283 @@ test('a system-curve point without a head says why, with names and in the displa
 			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
 		)
 	).toBe(0);
+});
+
+/**
+ * docs/proposals/solver-limits.md §6.2: two of the API's test networks as its unit tests build
+ * them (illustrative test inputs: apps/api/tests/unit/test_system_curve_closed_at_limit.py
+ * `_floor_at_the_limit`, the skeptics' H2, and test_system_curve_bounds.py `_overflow`): 10 m pipes
+ * of 0.1 m bore and 0.045 mm roughness, ideal tees, a liquid of 998 kg/m³ and 1 mPa·s, the pump
+ * PU on a curve of its own (C1).
+ */
+function testNetwork(
+	components: object[],
+	connections: [string, [string, string], [string, string]][],
+	curve: [number, number][]
+): Project {
+	const piping = {
+		pipes: [
+			{
+				materialId: 'custom',
+				schedule: null,
+				nominalSize: null,
+				innerDiameter: 0.1,
+				length: 10,
+				roughness: 4.5e-5
+			}
+		],
+		fittings: []
+	};
+	return {
+		schemaVersion: 1,
+		methodVersion: '',
+		id: 'test',
+		metadata: { name: 'test', description: null, created: '2026-10-21', modified: '2026-10-21' },
+		settings: {
+			units: {
+				length: 'm',
+				diameter: 'mm',
+				pressure: 'kPa',
+				head: 'm',
+				flow: 'L/s',
+				velocity: 'm/s',
+				temperature: 'C',
+				density: 'kg/m3',
+				viscosity: 'mPa.s'
+			},
+			siteElevation: 0,
+			atmosphericPressure: null,
+			solverOptions: { frictionMethod: 'colebrook', maxIterations: 100, tolerance: 1e-9 }
+		},
+		fluid: {
+			kind: 'custom',
+			name: 'test liquid',
+			temperature: null,
+			density: 998,
+			dynamicViscosity: 0.001,
+			vaporPressure: null
+		},
+		components,
+		connections: connections.map(([id, [from, fromPort], [to, toPort]]) => ({
+			id,
+			fromComponentId: from,
+			fromPortId: fromPort,
+			toComponentId: to,
+			toPortId: toPort,
+			piping
+		})),
+		pumpLibrary: [
+			{
+				id: 'C1',
+				name: 'C1',
+				manufacturer: null,
+				model: null,
+				points: curve.map(([flow, head]) => ({ flow, head })),
+				efficiencyCurve: null,
+				npshrCurve: null,
+				allowableOperatingRegion: null,
+				minimumContinuousStableFlow: null,
+				minimumThermalFlow: null,
+				motorRatedPower: null
+			}
+		]
+	} as unknown as Project;
+}
+const port = (id: string) => ({
+	id,
+	nominalSize: 0.1,
+	direction: 'bidirectional',
+	elevation: null
+});
+const base = (id: string, ports: string[]) => ({
+	id,
+	name: id,
+	elevation: 0,
+	ports: ports.map(port)
+});
+const reservoir = (id: string, level: number) => ({
+	...base(id, ['port_1']),
+	type: 'reservoir',
+	liquidLevel: level,
+	surfacePressure: 0
+});
+const check = (id: string) => ({
+	...base(id, ['inlet', 'outlet']),
+	type: 'valve',
+	valveType: 'check',
+	status: 'active',
+	resistance: null,
+	crackingPressure: 0
+});
+const tee = (id: string) => ({
+	...base(id, ['run_inlet', 'run_outlet', 'branch']),
+	type: 'branch',
+	branchType: 'tee',
+	lossModel: 'ideal'
+});
+const assigned = (id: string, flow: number) => ({
+	...base(id, ['port_1']),
+	type: 'assigned_flow',
+	flow
+});
+const PU = {
+	...base('PU', ['suction', 'discharge']),
+	type: 'pump',
+	curveId: 'C1',
+	speed: 1,
+	status: 'on',
+	control: null
+};
+
+/**
+ * H2: S1 supplies 0.02 m³/s into TS, which R1 (20 m) can feed only through check valve CVa; D1
+ * draws 0.02 m³/s from T1, which R0 (20 m) can feed only through check valve V1. The pump passes
+ * at most D1's flow and at least S1's: its floor is its limit, 0.02 m³/s, and any head holds there
+ * (V1 closed lets T1 rise, CVa closed lets TS rise, from one state).
+ */
+const H2 = testNetwork(
+	[
+		reservoir('R1', 20),
+		check('CVa'),
+		tee('TS'),
+		assigned('S1', -0.02),
+		PU,
+		tee('T1'),
+		reservoir('R0', 20),
+		check('V1'),
+		assigned('D1', 0.02)
+	],
+	[
+		['LA', ['R1', 'port_1'], ['CVa', 'inlet']],
+		['LB', ['CVa', 'outlet'], ['TS', 'run_inlet']],
+		['LS', ['S1', 'port_1'], ['TS', 'branch']],
+		['L1', ['TS', 'run_outlet'], ['PU', 'suction']],
+		['L2', ['PU', 'discharge'], ['T1', 'run_inlet']],
+		['L0', ['R0', 'port_1'], ['V1', 'inlet']],
+		['L3', ['V1', 'outlet'], ['T1', 'branch']],
+		['L4', ['T1', 'run_outlet'], ['D1', 'port_1']]
+	],
+	[
+		[0, 10],
+		[0.02, 0.5],
+		[0.03, 0.1]
+	]
+);
+
+/**
+ * The overflow: R1 (20 m) → PU → T1; D1 draws 0.0125 m³/s from T1's branch, and T1 overflows to
+ * R2 (80 m) through check valve CV. The pump passes at least D1's flow (its floor); there CV
+ * passes nothing, and closed it lets T1 fall: every head at or below the open one holds.
+ */
+const OVERFLOW = testNetwork(
+	[reservoir('R1', 20), PU, tee('T1'), assigned('D1', 0.0125), check('CV'), reservoir('R2', 80)],
+	[
+		['L1', ['R1', 'port_1'], ['PU', 'suction']],
+		['L2', ['PU', 'discharge'], ['T1', 'run_inlet']],
+		['L3', ['T1', 'branch'], ['D1', 'port_1']],
+		['L4', ['T1', 'run_outlet'], ['CV', 'inlet']],
+		['L5', ['CV', 'outlet'], ['R2', 'port_1']]
+	],
+	[
+		[0, 45],
+		[0.01, 44],
+		[0.02, 41],
+		[0.03, 35.5],
+		[0.04, 27]
+	]
+);
+
+test('a system curve where any head holds at its flow is drawn across the plot, the floor’s vertical down from its foot, and each says so (solver-limits.md §6.2)', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	const drawn: Record<string, SystemRayDrawn> = {};
+	for (const [name, project, flow, bound] of [
+		['H2', H2, 0.02, 'both'],
+		['overflow', OVERFLOW, 0.0125, 'upper']
+	] as const) {
+		const encoded = gzipSync(Buffer.from(JSON.stringify(project))).toString('base64url');
+		await page.goto(`/p#${encoded}`);
+		// Asked for before the solve: with the Pumps view already shown (the second project), the
+		// chart asks for its curve as the solve's results arrive.
+		const answer = page.waitForResponse((r) => r.url().endsWith('/api/v1/system-curve'));
+		await solveConverged(page);
+		const pumps = await resultsView(page, 'Pumps');
+		const curve = (await (await answer).json()) as SystemCurveResponse;
+		// The API's limit point: no head, the vertical's bound, at the network's own flow.
+		expect(curve.limitPoints, name).toHaveLength(1);
+		const limit = curve.limitPoints[0]!;
+		expect(limit, name).toMatchObject({
+			head: null,
+			reason: 'valve_at_switch',
+			openHeadBound: bound
+		});
+		expect(Math.abs(limit.flow - flow), name).toBeLessThanOrEqual(1e-12);
+		const open = sig4(limit.openHead!);
+		console.log(`${name}: limit point ${limit.flow} m³/s, openHead ${limit.openHead} m, ${bound}`);
+
+		// The canvas draws one vertical at that flow: across the head axis where any head holds,
+		// from the foot down at the floor.
+		const chart = pumps.getByRole('figure', { name: 'Pump and system curves: PU' });
+		const canvas = chart.locator('canvas').first();
+		const rays = async () =>
+			JSON.parse((await canvas.getAttribute('data-system-rays')) ?? '[]') as SystemRayDrawn[];
+		await expect.poll(async () => (await rays()).length, { timeout: 30_000 }).toBe(1);
+		const [ray] = await rays();
+		expect(ray, name).toMatchObject({ label: 'System curve', bound });
+		expect(Math.abs(ray!.flow - limit.flow * 1000), name).toBeLessThanOrEqual(1e-9);
+		expect(ray!.head).toBe(limit.openHead);
+		drawn[name] = ray!;
+
+		// Its words: the chart's name, the readout at the duty, the data table's row.
+		await expect(chart.getByRole('img')).toHaveAccessibleName(
+			bound === 'both'
+				? / and system curve, vertical at 20 L\/s across the whole plot; operating point 20 L\/s at /
+				: new RegExp(
+						` and system curve, vertical at 12\\.5 L/s from ${open.replace('.', '\\.')} m down; operating point 12\\.5 L/s at `
+					)
+		);
+		await expect(chart.locator('[data-pump-readout]')).toContainText(
+			bound === 'both' ? 'System head any' : `System head ≤ ${open} m`
+		);
+		// Shown once, it stays shown for the next project (this browser remembers it).
+		const show = chart.getByRole('button', { name: 'Show data table of the pump chart' });
+		if (name === 'H2') await show.click();
+		else await expect(show).toHaveCount(0);
+		await expect(curveTableFold(chart, 'System curve')).toHaveAttribute('open', '');
+		const table = chart.getByRole('table', { name: 'System curve', exact: true });
+		const row = table
+			.getByRole('row')
+			.filter({ has: page.getByRole('cell', { name: /\(limit point\)$/ }) });
+		await expect(row).toHaveCount(1);
+		await expect(row.getByRole('cell').nth(1)).toHaveText(bound === 'both' ? 'any' : `≤ ${open}`);
+		// Its Why no head, the last column (no NPSHa column here: no point has one).
+		expect(await toldText(row.getByRole('cell').last())).toBe(
+			bound === 'both'
+				? 'The head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: ' +
+						`closed, V1 (passing no flow, with it open at zero flow) could hold any head across the pump at or above ${open} m, ` +
+						'and closed, CVa (passing no flow, with it open at zero flow) any at or below it (a check valve passes no reverse flow), ' +
+						'and no reservoir or reference node fixes the pressure between them and the pump.'
+				: 'The head across the pump is undetermined: at this flow, the floor, CV passes no flow (a check valve passes no reverse flow), ' +
+						`so it could also be closed, with any head across the pump at or below ${open} m (with it open at zero flow), ` +
+						'and no reservoir or reference node fixes the pressure between it and the pump.'
+		);
+		// The method sentence names the limit point by what holds on each side of it.
+		await expect(chart).toContainText(
+			bound === 'both'
+				? 'then by 20 L/s, the flow limit and the flow floor, above and below which no steady state carries the flow'
+				: 'then by 12.5 L/s, the flow floor, below which no steady state carries the flow'
+		);
+		expect(
+			await page.evaluate(
+				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+			)
+		).toBe(0);
+	}
+	// Drawn at one size on one layout, the head axis's foot is the same pixel on both charts: the
+	// vertical where any head holds runs from it to the top, above the floor's foot; the floor's
+	// from its foot down to it.
+	expect(drawn.H2!.y1).toBeCloseTo(drawn.overflow!.y2, 6);
+	expect(drawn.H2!.y2).toBeLessThan(drawn.overflow!.y1);
+	expect(drawn.overflow!.y1).toBeLessThan(drawn.overflow!.y2);
 });

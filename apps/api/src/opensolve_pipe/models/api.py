@@ -215,7 +215,15 @@ _REASON_DESCRIPTION = (
     "any head across the pump at or above openHead, the head as they are (openHeadBound "
     "'lower'), nothing fixing the pressure between them and the pump and nothing that moves with "
     "it changing its status at any higher head (the message says 'is undetermined: at this flow, "
-    "the flow limit, ' and that they pass no flow). not_converged: "
+    "the flow limit, ' and that they pass no flow); or, at its floor, the same for the floor's "
+    "cut, with any head at or below openHead (openHeadBound 'upper'; the message says 'is "
+    "undetermined: at this flow, the floor, '); or, at a floor equal to the flow limit, the "
+    "limit's cut (an FCV of it at its switch, or its elements passing no flow) could hold any "
+    "head at or above openHead and the floor's any at or below it, from one state, so any head "
+    "holds (openHeadBound 'both'; componentIds the elements each side's ray names, the FCV at "
+    "its switch or the cut's elements closed that pass no flow, in id order; the "
+    "message says 'is undetermined: at this flow, both the flow limit and its floor, ' and that "
+    "any head holds). not_converged: "
     "the solve did not converge, and the outer "
     "loop's own words follow 'not converged: ' in message; componentIds are what /solve reports "
     "for that solve as convergence.oscillatingComponents: the controls and branches its message "
@@ -284,15 +292,18 @@ class SystemCurvePoint(OutputModel):
     open_head: float | None = Field(
         description=(
             "m. valve_at_switch: the head across the pump with the valve fully open, the bound "
-            "of the heads the throttled valve could hold (at the flow limit with every element "
-            "across the cut passing no flow: with them open at zero flow or at their settings, "
-            "the bound of the heads they could hold closed); null otherwise"
+            "of the heads the throttled valve could hold (at the flow limit or its floor with "
+            "every element across the cut passing no flow: with them open at zero flow or at "
+            "their settings, the bound of the heads they could hold closed; with openHeadBound "
+            "'both': no bound, the head of the state that shows any head holding); null "
+            "otherwise"
         )
     )
-    open_head_bound: Literal["lower", "upper"] | None = Field(
+    open_head_bound: Literal["lower", "upper", "both"] | None = Field(
         description=(
             "valve_at_switch: 'lower' when any head at or above openHead holds, 'upper' when "
-            "any head at or below it does; null otherwise"
+            "any head at or below it does, 'both' when any head holds (at a floor equal to the "
+            "flow limit; openHead is then the head of the state that shows it); null otherwise"
         )
     )
     starts_tried: list[SystemCurveStart] = Field(
@@ -321,22 +332,23 @@ class SystemCurveResponse(OutputModel):
             "floor, begins (docs/proposals/open-defects-2.md §3 C3), in flow order: the flow "
             "limit, above which no steady state carries the forced flow (every way from the "
             "pump's discharge back to its suction passes a cut of FCVs at their setpoints and "
-            "one-way elements against the flow, with the assigned flows; the beyond_limit "
-            "points' limitFlow), and its floor, below which none does, where assigned flows set "
-            "one (the below_floor points' limitFlow), each where it is positive and finite, lies "
-            "inside (flowMin, flowMax] and inside the window between the floor and the limit, "
-            "and is no requested flow (to within the status rules' and the solver's tolerances, "
-            "where a point of points already stands for it); a floor equal to the limit to within "
-            "those tolerances is one point, at the limit's flow. There an FCV across the cut "
-            "often sits at its switch, or every element across it passes no flow "
-            "(valve_at_switch): the curve is vertical at that flow, from openHead (a point of "
-            "points at the limit says the same), unless a lower head may hold there too, where "
-            "the point keeps the head solved. Each is a bound from one cut, not always reached: "
-            "where the cut is not "
-            "the least, no steady state carries that flow either, and the point has no head and "
-            "says why. Each is solved alone after points, from the network's initial state (no "
-            "warm start), so points are what they are without it; empty otherwise. Not counted "
-            "in converged"
+            "one-way elements against the flow, with the assigned flows; the least such cut, the "
+            "most any steady state carries; the beyond_limit points' limitFlow), and its floor, "
+            "below which none does, where assigned flows set one (the least flow they need "
+            "through the pump; the below_floor points' limitFlow), each where it is positive and "
+            "finite, lies inside (flowMin, flowMax] and inside the window between the floor and "
+            "the limit, and is no requested flow (to within the status rules' and the solver's "
+            "tolerances, where a point of points already stands for it); a floor equal to the "
+            "limit to within those tolerances is one point, at the limit's flow. There an FCV "
+            "across the cut often sits at its switch, or every element across it passes no flow "
+            "(valve_at_switch): the curve is vertical at that flow, from openHead up at the limit "
+            "('lower'; a point of points at the limit says the same), unless a lower head may "
+            "hold there too, where the point keeps the head solved; at the floor from openHead "
+            "down ('upper'), the mirror; at a floor equal to the limit across every head "
+            "('both'), where a ray is shown each way. A limit point whose solve does not "
+            "converge says so. Each is solved alone after points, from the network's initial "
+            "state (no warm start), so points are what they are without it; empty otherwise. Not "
+            "counted in converged"
         )
     )
     scenario: ScenarioResult | None = Field(description=_SCENARIO_RESULT_DESCRIPTION)

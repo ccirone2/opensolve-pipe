@@ -110,6 +110,11 @@ FORD_FULKERSON = (
     "Mathematics 8, 1956, 399-404 (the max-flow min-cut theorem: the flows no state carries "
     "through a pump on its system curve)."
 )
+DINIC = (
+    "Dinic, E. A. Algorithm for solution of a problem of maximum flow in a network with power "
+    "estimation. Soviet Math. Doklady 11, 1970, 1277-1280 (blocking flows: the maximum flow, "
+    "exactly, that bounds the flow through a pump on its system curve)."
+)
 FRITSCH_CARLSON = (
     "Fritsch, F. N., and R. E. Carlson. Monotone piecewise cubic interpolation. SIAM J. Numer. "
     "Anal. 17(2), 1980, 238-246."
@@ -835,8 +840,10 @@ def methods_summary(
                     "keeps its first result) and the next point starting from the result used; "
                     "a flowing point is not solved again when its flow exceeds what every way "
                     "from the pump's discharge back to its suction can pass that way (an FCV at "
-                    "most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: a "
-                    "cut, Ford and Fulkerson), since no steady state carries it, and one whose "
+                    "most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: the "
+                    "least such cut, Ford and Fulkerson, the most any steady state carries, a "
+                    "maximum flow found exactly by blocking flows, Dinic), since no steady state "
+                    "carries it, and one whose "
                     "flow is that limit, where every steady state passes each FCV of the cut at "
                     "its setpoint, is also solved with each such FCV held open, to find whether "
                     "it sits at its switch. A point has no head where no "
@@ -847,7 +854,13 @@ def methods_summary(
                     "suction's), or, at that limit, every element across the cut passing no "
                     "flow, open at zero flow or a PRV or PSV at its setting, which could also be "
                     "closed with any higher head where nothing else fixes the pressure between "
-                    "them and the pump; the last two only where that pressure can move any "
+                    "them and the pump (and, at the floor, where every element across its cut "
+                    "passes no flow, any lower one; at a floor equal to the limit, any head where "
+                    "a ray is shown each way from one state, the limit's cut taking the head up "
+                    "and the floor's down, the point's own solve read first, then one with every "
+                    "FCV of both cuts held open together, each only where no FCV of either cut "
+                    "passes more than its setpoint); the last two only where that pressure can "
+                    "move any "
                     "distance with no element changing its status: a one-way element passing no "
                     "flow bounds the move only where its own rule would change, a part beyond it "
                     "with no fixed level moving with it where it must, and an open PRV or PSV "
@@ -856,7 +869,9 @@ def methods_summary(
                     "that may have reached their settings on the way checked (so every order in "
                     "which they may reach them), the elements nearest the pump first, up to "
                     f"{MOVE_CHECKS} moves for a point; where heads below the one solved may hold "
-                    "too, or something may bound that move (only a segment of heads may hold; a "
+                    "too (above it, at the floor: an FCV passing exactly its setpoint is taken as "
+                    "free to throttle as the head across it rises), or something may bound that "
+                    "move (only a segment of heads may hold; a "
                     "closed PRV or PSV with a forward head, or an open PRV or PSV that is no "
                     "bridge, inside the part that moves is taken as one that may change), or "
                     "showing the move would take more moves than that, the point keeps the head "
@@ -870,6 +885,7 @@ def methods_summary(
                     FRITSCH_BUTLAND,
                     EPANET_STATUS,
                     FORD_FULKERSON,
+                    DINIC,
                     *([GALE] if assigned else []),
                     *speed_control_references,
                     *([PUMP_STATUS_DECISION] if held_items else []),

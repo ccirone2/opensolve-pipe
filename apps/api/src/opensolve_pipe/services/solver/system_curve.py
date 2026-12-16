@@ -29,12 +29,14 @@ can pass that way (``flow_limit``: a cut of FCVs at their setpoints and one-way 
 the flow), which no steady state carries, nor for a point below the least flow that assigned
 flows need through the pump (the limit's floor: a demand on its discharge side that a one-way
 element keeps every fixed head from feeding, or a supply on its suction side that one keeps from
-draining); a point at the limit is also solved with each FCV of the cut held open, to find
-whether it sits at its switch (``_held_open_switch``), and one at the limit with a head, where
-every element across the cut passes nothing that way, is tested for those elements closed
-(``_closed_at_limit``, docs/proposals/loose-ends.md §2 SC-3; ``_close_cut``, ``_moves_freely``).
-A point with no head says which
-case it is and why (``SystemCurvePointResult.message``), and the same as data (``.reason``: the
+draining); both are the least cuts, the true maximum flow (``_least_cuts``,
+docs/proposals/solver-limits.md §6.2 B1-1). A point at the limit is also solved with each FCV of
+the cut held open, to find whether it sits at its switch (``_held_open_switch``), and one at the
+limit (or its floor) with a head, where every element across the cut passes nothing that way, is
+tested for those elements closed (``_closed_at_limit``, docs/proposals/loose-ends.md §2 SC-3;
+``_close_cut``, ``_moves_freely``); one at a floor equal to the limit, first for a ray each way
+(``_both_ways``). A point with no head says which case it is and why
+(``SystemCurvePointResult.message``), and the same as data (``.reason``: the
 case's code with the ids and numbers the message quotes, built with it, ``PointReason``):
 
 - no way through: a side of the pump reaches no reservoir or reference node, nor the pump's
@@ -61,7 +63,11 @@ case's code with the ids and numbers the message quotes, built with it, ``PointR
   its setting where it is a bridge. Where something bounds the move, only a segment of heads
   holds, and where heads below the one solved may hold too (a part of the pump's side bounded
   only by elements passing nothing, ``_lower_may_hold``), heads on both sides do: no one-sided
-  bound says either, and the point keeps the head as solved;
+  bound says either, and the point keeps the head as solved. At the floor the same holds
+  mirrored, for any lower head (``_closed_at_limit`` with direction −1); and at a floor equal to
+  the limit, where from one state the limit's cut shows every higher head holding and the
+  floor's every lower one, any head holds (``_both_ways``; docs/proposals/solver-limits.md
+  §6.2);
 - not converged, with the outer loop's message.
 
 Points not reached before a request's time budget runs out (``budget.py``) have no head
@@ -75,9 +81,13 @@ speed-controlled pump, s is its ``speed`` field, its maximum speed.
 import dataclasses
 import heapq
 import math
+import weakref
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Literal
 
 import numpy as np
@@ -163,11 +173,14 @@ class PointReason:
     together (``_passed``)."""
     open_head: float | None = None
     """m. 'valve_at_switch': the head across the pump with the valve fully open; at the flow
-    limit with every element across the cut passing no flow, the solve's, with them open at zero
-    flow or at their settings (``_closed_at_limit``)."""
-    open_head_bound: Literal["lower", "upper"] | None = None
+    limit or its floor with every element across the cut passing no flow, the solve's, with them
+    open at zero flow or at their settings (``_closed_at_limit``); with 'both', no bound: the head
+    of the state that shows any head holding (``_both_ways``)."""
+    open_head_bound: Literal["lower", "upper", "both"] | None = None
     """'valve_at_switch': 'lower' where the message says 'at or above' the open head, 'upper'
-    where it says 'at or below' (``_head_side``; 'lower' for ``_closed_at_limit``)."""
+    where it says 'at or below' (``_head_side``; ``_closed_at_limit``: 'lower' at the flow limit,
+    'upper' at its floor), 'both' where it says any head holds, at a floor equal to the limit
+    (``_both_ways``; docs/proposals/solver-limits.md §6.2)."""
     starts_tried: tuple[SystemCurveStart, ...] = ()
     """'no_steady_state_found': the starts the message lists, in its order (``_STARTS``)."""
 
@@ -328,11 +341,11 @@ def has_way_through(built: BuiltNetwork, element: "str | Forced") -> bool:
 
 @dataclass(frozen=True)
 class FlowLimit:
-    """An upper bound on the forced flow that any steady state carries (``flow_limit``), with
-    the lower bound that assigned flows can set (``floor``, the same fields)."""
+    """The most forced flow that any steady state carries (``flow_limit``), with the least, where
+    assigned flows set one (``floor``, the same fields)."""
 
     flow: float
-    """m³/s: the capacity of the cut found, with the assigned flows it counts; inf when every
+    """m³/s: the capacity of the least cut, with the assigned flows it counts; inf when every
     way is unlimited. For a floor: the least forced flow, m³/s."""
     elements: tuple[tuple[Control, float], ...]
     """The elements across the cut with what each passes that way, m³/s, in id order: an FCV
@@ -347,19 +360,62 @@ class FlowLimit:
     (``flow_limit``); None otherwise."""
 
 
+_Known = dict[int, tuple["weakref.ref[BuiltNetwork]", dict[Forced, FlowLimit]]]
+"""The bounds a request has computed: by a network's identity, the network (held weakly, so an
+identity a later network reuses is not mistaken for it) and each forced element's bounds."""
+_limits: ContextVar[_Known | None] = ContextVar("flow_limits", default=None)
+
+
+@contextmanager
+def flow_limits() -> Iterator[None]:
+    """Inside, a pump's (or a station's) bounds are computed once per built network and shared
+    (``flow_limit``): one API request's (``workers.run_solve`` enters it with the request's time
+    budget) or one curve's (``system_curve``, ``pump_groups.group_system_curve``), whose grid,
+    limit flows and limit points each ask for them, 2 + k times on the same network
+    (docs/proposals/solver-limits.md §6.2 B1-1: the review's cost of the true maximum flow). One
+    entered inside another shares the outer one. Outside any (a bare ``system_curve_points``,
+    scripts) each call computes them. A network is known by its identity, held weakly: nothing
+    changes a built network's elements, statuses set by the user, setpoints, assigned flows or
+    fixed heads between the calls of a request (a pump station's network, whose fixed heads the
+    group curve sets per rise, is never asked)."""
+    if _limits.get() is not None:
+        yield
+        return
+    token = _limits.set({})
+    try:
+        yield
+    finally:
+        _limits.reset(token)
+
+
 def flow_limit(built: BuiltNetwork, element: "str | Forced") -> FlowLimit:
-    """An upper bound on the forced flow through the pump in any steady state the status rules
-    allow, by the max-flow min-cut theorem (Ford, L. R., and D. R. Fulkerson, "Maximal flow
-    through a network", Canadian Journal of Mathematics 8, 1956, 399-404): the flow from the
-    pump's discharge back to its suction, through the network and the fixed-head nodes (joined
-    in one node: reservoirs and reference nodes supply or take any flow), is at most the
-    capacity of any cut between them. Capacities, from the status rules (``status``): an FCV
-    the rules govern passes at most its setpoint forward and no reverse flow (``fcv_status``:
+    """The most forced flow through the pump in any steady state the status rules allow, and the
+    least where assigned flows set one (``FlowLimit.floor``): ``_bounds``, computed once per
+    network and pump inside ``flow_limits``."""
+    forced = _forced(built, element)
+    cache = _limits.get()
+    if cache is None:
+        return _bounds(built, forced)
+    known = cache.get(id(built))
+    if known is None or known[0]() is not built:
+        known = cache[id(built)] = (weakref.ref(built), {})
+    limit = known[1].get(forced)
+    if limit is None:
+        limit = known[1][forced] = _bounds(built, forced)
+    return limit
+
+
+def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
+    """The most forced flow through the pump in any steady state the status rules allow, by the
+    max-flow min-cut theorem (Ford, L. R., and D. R. Fulkerson, "Maximal flow through a network",
+    Canadian Journal of Mathematics 8, 1956, 399-404): the flow from the pump's discharge back to
+    its suction, through the network and the fixed-head nodes (joined in one node: reservoirs and
+    reference nodes supply or take any flow), is at most the capacity of any cut between them,
+    and the most it can be is the least cut's. Capacities, from the status rules (``status``): an
+    FCV the rules govern passes at most its setpoint forward and no reverse flow (``fcv_status``:
     open below it, active at it, closed on reverse flow); a check valve, PRV, PSV or pump they
     govern passes no reverse flow; a pipe, branch leg, open isolation valve or element a status
-    set by the user holds open passes any flow either way; one it holds closed passes none. The
-    cuts tried are the nodes the discharge reaches through unlimited ways and the nodes that
-    reach the suction so; the smaller is returned.
+    set by the user holds open passes any flow either way; one it holds closed passes none.
 
     Assigned flows (TSD §4.8) are fixed supplies and demands: a flow with them exists only if
     the net supply inside every node set S is at most the capacity leaving S (Gale, D., "A
@@ -370,23 +426,27 @@ def flow_limit(built: BuiltNetwork, element: "str | Forced") -> FlowLimit:
     Σd ≤ capacity out of S. For the suction's side T, with S its complement: Q ≤ capacity into
     T − Σ_{d in T} d + [fixed heads in T] Σd. So a demand on the pump's side of a cut that no
     fixed head reaches takes part of the forced flow, and one beyond it adds to what the cut must
-    pass.
+    pass. The same condition read the other way bounds Q from below (``FlowLimit.floor``): the net
+    supply inside S is also at least minus the capacity entering it. A demand on the discharge's
+    side that a one-way element keeps every fixed head from feeding, or a supply on the suction's
+    side that one keeps from draining, passes only through the pump. Without assigned flows no
+    floor is above zero, and none is computed.
 
-    The same condition read the other way bounds Q from below (``FlowLimit.floor``): the net
-    supply inside S is also at least minus the capacity entering it. The cuts tried are the
-    nodes that reach the discharge through unlimited ways (S: Q ≥ Σ_{d in S} d − [fixed heads in
-    S] Σd − capacity into S) and the nodes the suction reaches so (T: Q ≥ [fixed heads in T] Σd
-    − Σ_{d in T} d − capacity out of T), each with the pump's other port outside it and a
-    limited element across it; the larger is the floor. A demand on the discharge's side that a
-    one-way element keeps every fixed head from feeding, or a supply on the suction's side that
-    one keeps from draining, passes only through the pump. Without assigned flows no floor is
-    above zero, and none is computed.
+    1.6.2 to 1.6.6 tried two cuts only: the nodes the discharge reaches through unlimited ways
+    and the nodes that reach the suction so (the smaller the limit), and for the floor the nodes
+    that reach the discharge so and those the suction reaches (the larger). Those are tried first
+    and kept, object for object, where one of them is the least (``_least_cuts``, exactly); where
+    the least cut lies inside the network (FCVs crossing on parallel paths, a demand behind a PRV
+    whose outlet the discharge does not reach: docs/proposals/solver-limits.md §6.2 B1-1), it is
+    the cut the maximum flow leaves (the nodes its residual network reaches from the source, the
+    least cut nearest it, whatever paths the flow took), with its elements, its nodes and the
+    assigned flows it counts taken as for those two. A least cut with no element across it (set
+    by the assigned flows alone) is not quoted, and the two cuts' bound stands.
 
     For a pump station (``Forced``, CLAUDE.md D21) the station's outlet D and inlet S take the
     discharge's and suction's places, and the links inside it, held closed
     (``BuiltNetwork.held_closed``), pass nothing."""
     net = built.network
-    forced = _forced(built, element)
     controls = {c.link: c for c in initial_controls(built, forced.pumps(0.0)).values()}
     hub = len(net.nodes)  # every reservoir and reference node
     ahead: list[list[int]] = [[] for _ in range(hub + 1)]
@@ -432,10 +492,19 @@ def flow_limit(built: BuiltNetwork, element: "str | Forced") -> FlowLimit:
                     queue.append(v)
         return seen
 
+    def counted(side: set[int]) -> tuple[str, ...]:
+        """The assigned-flow nodes a cut with ``side`` counts, in id order."""
+        return tuple(
+            sorted({net.nodes[v].component_id for v in demands if hub in side or v in side})
+        )
+
     suction, discharge = net.node_index[forced.suction], net.node_index[forced.discharge]
     demands = {node.index: node.demand for node in net.nodes if node.demand != 0.0}
     total = math.fsum(demands.values())
+    everything = set(range(hub + 1))
+    most, least = _least_cuts(hub, ahead, limited, demands, discharge, suction)
     floor: FlowLimit | None = None
+    floor_side: set[int] = set()  # the suction's side of the floor's cut
     if demands:  # the floor (docstring): without assigned flows none is above zero
         feeding = reach(discharge, behind)  # the discharge's side: limited arcs enter it
         fed = reach(suction, ahead)  # the suction's side: limited arcs leave it
@@ -453,22 +522,36 @@ def flow_limit(built: BuiltNetwork, element: "str | Forced") -> FlowLimit:
                 discharge,
             ),
         ):
-            counted = [v for v in demands if hub in side or v in side]
-            if other in side or not across or not counted:
+            if other in side or not across or not counted(side):
                 continue
             inside = math.fsum(d for v, d in demands.items() if v in side)
-            least = sign * (inside - (total if hub in side else 0.0)) - math.fsum(
+            lowest = sign * (inside - (total if hub in side else 0.0)) - math.fsum(
                 cap for cap, _ in across
             )
-            if least > 0.0 and (floor is None or least > floor.flow):
+            if lowest > 0.0 and (floor is None or lowest > floor.flow):
                 elements = tuple(sorted(((c, cap) for cap, c in across), key=_by_id))
-                nodes = tuple(sorted({net.nodes[v].component_id for v in counted}))
-                floor = FlowLimit(least, elements, len(side), nodes)
+                floor = FlowLimit(lowest, elements, len(side), counted(side))
+                floor_side = everything - side if sign == 1 else side
+        if (
+            least is not None
+            and least[0] > 0
+            and (floor is None or least[0] > -_cut_value(floor_side, limited, demands, hub))
+        ):  # the least cut lies inside the network (docstring)
+            side = least[1]
+            across = [(cap, c) for a, b, cap, c in limited if a in side and b not in side]
+            inside = math.fsum(d for v, d in demands.items() if v in side)
+            lowest = -(inside - (total if hub in side else 0.0)) - math.fsum(
+                cap for cap, _ in across
+            )
+            if across and lowest > 0.0:
+                elements = tuple(sorted(((c, cap) for cap, c in across), key=_by_id))
+                floor = FlowLimit(lowest, elements, len(side), counted(side))
     best = FlowLimit(math.inf, (), 0, floor=floor)
     reached = reach(discharge, ahead)  # the discharge's side: limited arcs leave it
     reaching = reach(suction, behind)  # the suction's side: limited arcs enter it
     if suction in reached:
         return best
+    best_side: set[int] = set()  # the discharge's side of the limit's cut
     for side, across, sign in (
         (reached, [(cap, c) for a, b, cap, c in limited if a in reached and b not in reached], 1),
         (
@@ -478,15 +561,239 @@ def flow_limit(built: BuiltNetwork, element: "str | Forced") -> FlowLimit:
         ),
     ):
         capacity = math.fsum(cap for cap, _ in across)
-        counted = [v for v in demands if hub in side or v in side]
-        if counted:  # Gale's condition (docstring)
+        if counted(side):  # Gale's condition (docstring)
             inside = math.fsum(d for v, d in demands.items() if v in side)
             capacity += sign * (inside - (total if hub in side else 0.0))
         if across and capacity < best.flow:
             elements = tuple(sorted(((c, cap) for cap, c in across), key=_by_id))
-            nodes = tuple(sorted({net.nodes[v].component_id for v in counted}))
-            best = FlowLimit(capacity, elements, len(side), nodes, floor)
+            best = FlowLimit(capacity, elements, len(side), counted(side), floor)
+            best_side = side if sign == 1 else everything - side
+    if most is not None and (
+        best.flow == math.inf or most[0] < _cut_value(best_side, limited, demands, hub)
+    ):  # the least cut lies inside the network (docstring)
+        side = most[1]
+        across = [(cap, c) for a, b, cap, c in limited if a in side and b not in side]
+        if across:
+            capacity = math.fsum(cap for cap, _ in across)
+            if counted(side):
+                inside = math.fsum(d for v, d in demands.items() if v in side)
+                capacity += inside - (total if hub in side else 0.0)
+            elements = tuple(sorted(((c, cap) for cap, c in across), key=_by_id))
+            best = FlowLimit(capacity, elements, len(side), counted(side), floor)
     return best
+
+
+def _supplies(demands: Mapping[int, float], hub: int) -> dict[int, Fraction]:
+    """Each node's fixed supply, exactly: an assigned flow d supplies −d at its node, and the
+    joined fixed-head node (``hub``) the net of them all, Σd (``_bounds``)."""
+    supply = {v: -Fraction(d) for v, d in demands.items()}
+    if demands:
+        supply[hub] = sum((Fraction(d) for d in demands.values()), Fraction(0))
+    return supply
+
+
+def _cut_value(
+    side: set[int],
+    limited: Sequence[tuple[int, int, float, Control]],
+    demands: Mapping[int, float],
+    hub: int,
+) -> Fraction:
+    """Exactly, what the cut whose source side is ``side`` bounds the flow through it by: the
+    capacity leaving ``side`` less the supply inside it (Gale's condition, ``_bounds``): the
+    limit, for the discharge's side of a cut, and minus the floor for the suction's."""
+    supply = _supplies(demands, hub)
+    capacity = sum(
+        (Fraction(cap) for a, b, cap, _ in limited if a in side and b not in side), Fraction(0)
+    )
+    return capacity - sum((supply.get(v, Fraction(0)) for v in side), Fraction(0))
+
+
+def _least_cuts(
+    hub: int,
+    ahead: Sequence[Sequence[int]],
+    limited: Sequence[tuple[int, int, float, Control]],
+    demands: Mapping[int, float],
+    discharge: int,
+    suction: int,
+) -> tuple[tuple[Fraction, set[int]] | None, tuple[Fraction, set[int]] | None]:
+    """The most and the least forced flow exactly, each with the source side of its least cut
+    (the nodes, ``hub`` among them, on the discharge's side for the most, on the suction's for the
+    least), or None where unlimited (``_bounds``; docs/proposals/solver-limits.md §6.2 B1-1).
+
+    The fixed supplies go through a super-source and a super-sink (Gale 1957: the source feeds
+    each supply, each demand drains to the sink), the forced flow through an unlimited arc from
+    the source to the discharge and one from the suction to the sink (for the least, the other
+    way round). Every finite cut S between them holds the discharge (the suction) and has
+    capacity P − b(S) + cap_out(S), P the supplies' sum and b(S) the supply inside S; Gale's
+    condition for the forced flow Q, Q + b(S) ≤ cap_out(S) (−Q + b(S) ≤ cap_out(S)), so gives
+    the most Q as the maximum flow less P and the least as P less it. Before it, the arcs
+    unlimited both ways (a pipe, a branch leg, a valve open by a status the user set, a
+    fixed-head node's join), and any cycle of unlimited arcs (the strongly connected parts of the
+    unlimited arcs), are contracted, the supplies netted within each part: a finite cut never
+    crosses an unlimited arc out of its side, so each such part lies on one side of every finite
+    cut (a pump feeding a chain of 497 demands through pipes and tees is then one node with one
+    net demand, where Edmonds–Karp's shortest augmenting paths took one search per demand,
+    1.5 s; the review of B1). The maximum flow on what is left is Dinic's blocking flows
+    (``_max_flow``), in exact arithmetic: every capacity and assigned flow is a binary float, a
+    fraction whose denominator is a power of two, so each is counted in integers of the least
+    common denominator's unit (Python's integers have no bound, so no tolerance decides which cut
+    is least; the review of B-bounds, BB-API-1, measured ``fractions.Fraction`` at about half of
+    the time)."""
+    n = hub + 1
+    rows = np.array([a for a in range(n) for _ in ahead[a]], dtype=np.int64)
+    cols = np.array([b for a in range(n) for b in ahead[a]], dtype=np.int64)
+    graph = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
+    count, labels = connected_components(graph, directed=True, connection="strong")
+    part: list[int] = labels.tolist()
+    arcs: dict[tuple[int, int], Fraction | None] = {}
+    for a in range(n):
+        for b in ahead[a]:
+            if part[a] != part[b]:
+                arcs[(part[a], part[b])] = None
+    for a, b, cap, _ in limited:
+        key = (part[a], part[b])
+        if key[0] == key[1] or cap <= 0.0:
+            continue  # inside a part, or passing nothing that way
+        if key not in arcs:
+            arcs[key] = Fraction(cap)
+        elif (known := arcs[key]) is not None:  # parallel limited arcs add; an unlimited one stays
+            arcs[key] = known + Fraction(cap)
+    net_supply = [Fraction(0)] * count
+    for v, x in _supplies(demands, hub).items():
+        net_supply[part[v]] += x
+    unit = math.lcm(
+        *(c.denominator for c in arcs.values() if c is not None),
+        *(x.denominator for x in net_supply),
+    )  # every value below is a whole number of 1/unit
+
+    def whole(x: Fraction) -> int:
+        return x.numerator * (unit // x.denominator)
+
+    source, sink = count, count + 1
+    base = [(u, v, None if c is None else whole(c)) for (u, v), c in arcs.items()]
+    base += [(source, u, whole(x)) for u, x in enumerate(net_supply) if x > 0]
+    base += [(u, sink, whole(-x)) for u, x in enumerate(net_supply) if x < 0]
+    supplied = sum(whole(x) for x in net_supply if x > 0)
+
+    def nodes(parts: set[int]) -> set[int]:
+        return {v for v in range(n) if part[v] in parts}
+
+    to_suction = [(source, part[discharge], None), (part[suction], sink, None)]
+    most = _max_flow(count + 2, [*base, *to_suction], source, sink)
+    least = None
+    if demands:
+        to_discharge = [(source, part[suction], None), (part[discharge], sink, None)]
+        least = _max_flow(count + 2, [*base, *to_discharge], source, sink)
+    return (
+        None if most is None else (Fraction(most[0] - supplied, unit), nodes(most[1])),
+        None if least is None else (Fraction(supplied - least[0], unit), nodes(least[1])),
+    )
+
+
+def _max_flow(
+    size: int, arcs: Sequence[tuple[int, int, int | None]], source: int, sink: int
+) -> tuple[int, set[int]] | None:
+    """The maximum flow from ``source`` to ``sink`` over ``arcs`` (from, to, capacity in whole
+    units, ``_least_cuts``; None: unlimited), exactly, with the nodes the final residual network
+    reaches from the source (the source side of the least cut nearest it, the same for every
+    maximum flow); None where a way of unlimited arcs joins them.
+
+    Dinic's blocking flows (Dinic, E. A., "Algorithm for solution of a problem of maximum flow in
+    a network with power estimation", Soviet Math. Doklady 11, 1970, 1277-1280): each phase
+    levels the residual network from the source and pushes flow along every shortest augmenting
+    path, each node keeping its place in its arcs between them, and after each path the search
+    goes back only to the first arc it emptied. A path's length counts its limited residual arcs
+    only: an unlimited arc stays unlimited, adds nothing and is never emptied (the levels by a
+    breadth-first search that takes unlimited arcs first, a 0-1 BFS). The unlimited arcs join
+    different strongly connected parts (``_least_cuts``), so those of one level form no cycle and
+    each phase's search ends; a limited arc's reverse is limited too, so no arc a phase adds to
+    the residual network lies on a path as short as its, and each phase lengthens the shortest
+    path, as in Dinic's proof. Counted so, the demands along a chain of one-way elements, each one
+    stage further from the source, lie at one length and cost one phase, where a length in arcs
+    took a phase each (one per stage of a chain of 330 running pumps, about 0.2 s a pump: the
+    review of B-bounds, BB-API-1). The request's budget is checked at every phase and path
+    (``check_budget``: SolveDeadlineError, SolveCancelledError)."""
+    head: list[int] = []
+    room: list[int | None] = []  # residual capacity; None: unlimited
+    out: list[list[int]] = [[] for _ in range(size)]
+    for u, v, capacity in arcs:
+        out[u].append(len(head))
+        head.append(v)
+        room.append(capacity)
+        out[v].append(len(head))  # its reverse, arc ^ 1
+        head.append(u)
+        room.append(0)
+
+    def unlimited_way() -> bool:
+        seen, queue = {source}, deque([source])
+        while queue:
+            for e in out[queue.popleft()]:
+                if room[e] is None and head[e] not in seen:
+                    seen.add(head[e])
+                    queue.append(head[e])
+        return sink in seen
+
+    def levels() -> list[int]:
+        level = [-1] * size
+        level[source] = 0
+        queue = deque([source])
+        while queue:
+            u = queue.popleft()
+            for e in out[u]:
+                r = room[e]
+                if r == 0:
+                    continue
+                v, d = head[e], level[u] + (r is not None)
+                if level[v] < 0 or d < level[v]:
+                    level[v] = d
+                    if r is None:
+                        queue.appendleft(v)
+                    else:
+                        queue.append(v)
+        return level
+
+    if unlimited_way():
+        return None
+    total = 0
+    while True:
+        check_budget()
+        level = levels()
+        if level[sink] < 0:
+            return total, {v for v in range(size) if level[v] >= 0}
+        place = [0] * size
+        path: list[int] = []
+        u = source
+        while True:  # a blocking flow along the levels
+            if u == sink:
+                push = min(r for e in path if (r := room[e]) is not None)
+                for e in path:
+                    r = room[e]
+                    if r is not None:
+                        room[e] = r - push
+                    back = room[e ^ 1]
+                    if back is not None:
+                        room[e ^ 1] = back + push
+                total += push
+                emptied = next(i for i, e in enumerate(path) if room[e] == 0)
+                u = head[path[emptied] ^ 1]  # back to the first arc it emptied
+                del path[emptied:]
+                check_budget()
+                continue
+            while place[u] < len(out[u]):
+                e = out[u][place[u]]
+                r = room[e]
+                if r != 0 and level[head[e]] == level[u] + (r is not None):
+                    break
+                place[u] += 1
+            else:  # a dead end: back up, and never come here again this phase
+                if not path:
+                    break  # no augmenting path left along the levels
+                level[u] = -1
+                u = head[path.pop() ^ 1]
+                place[u] += 1
+                continue
+            path.append(e)
+            u = head[e]
 
 
 def _by_id(element: tuple[Control, float]) -> str:
@@ -1244,11 +1551,20 @@ def _shut_at_zero(built: BuiltNetwork, control: Control, tolerance: float) -> bo
 
 
 def _lower_may_hold(
-    built: BuiltNetwork, outer: OuterLoopResult, forced: Forced, cut: FlowLimit, allowance: float
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    forced: Forced,
+    cut: FlowLimit,
+    allowance: float,
+    direction: Literal[1, -1] = 1,
 ) -> bool:
     """Whether a head across the pump below the solve's may hold at this flow too, every flow as
     solved (``_closed_at_limit``; docs/proposals/loose-ends.md §2 SC-3, the skeptics' second and
-    third reviews of 2026-11-28 and 2026-11-29; solver-limits.md §6.1 B2-3).
+    third reviews of 2026-11-28 and 2026-11-29; solver-limits.md §6.1 B2-3). ``direction``: the
+    claim's, +1 for 'lower' at the flow limit (heads below the solve's are tested, as below); −1
+    for 'upper' at its floor, where every move is mirrored (heads above are tested: the
+    discharge's part rising, the suction's falling; solver-limits.md §6.2 B1-3), the rest as
+    written.
 
     The test starts from a trial of ``outer.states`` in which every element passing no flow
     (``_flow_tolerance``; one whose status the user set keeps it, and links held closed stay
@@ -1272,6 +1588,15 @@ def _lower_may_hold(
     - a PRV active at zero flow whose outlet's part falls against an anchored inlet's part, or
       a PSV whose inlet's part rises against an anchored outlet's, is restored to its held state:
       it would pass flow to hold its setting, and holds its side's level;
+    - an FCV open and passing exactly its setpoint (``_fcv_at_setpoint``: at its switch) starts
+      the trial active, holding its setpoint, so it joins nothing: as the head across it, inlet
+      to outlet, rises, it throttles and holds its flow, leaving the part beyond it where it is
+      (a pocket it feeds, an assigned flow equal to its setpoint). It is rejoined (NORMAL) where
+      the move would lower that head: fully open, it could not pass its setpoint, so the part
+      beyond follows (the mirror of a reopening; the review of B-bounds, BB-API-2:
+      docs/proposals/solver-limits.md §10). Rejoined, it is the join the solve has, so it gives
+      back nothing the solve did not have. An FCV the rules hold active is already held so;
+      none is rejoined (inside its throttling margin heads either way hold);
     - a Crane branch leg passing no flow beside a flow through its branch, closed here too (the
       solver holds such a leg at zero flow anywhere in its zero-flow band, ``status._dead_band``,
       TSD §5.4, so the line beside it may move that far with the far side staying put: the
@@ -1300,7 +1625,8 @@ def _lower_may_hold(
 
     Examples it refuses: a second one-way element at zero flow that closes as the pump's other
     side moves, a pocket with nothing fixing it behind an element of the cut, and a floor equal
-    to the limit that ``flow_limit``'s two cuts do not see. Examples it keeps vertical: a standby
+    to the limit (``_both_ways`` tries it first; to 1.6.6 ``flow_limit``'s two cuts did not see
+    that floor). Examples it keeps vertical: a standby
     fed through a double or triple check valve, by a standby pump with its foot and discharge
     check valves, or through a PRV or a relief valve and a check valve, where an element
     reopens or the PRV is restored; and a duty and a standby pump between the same headers,
@@ -1323,6 +1649,17 @@ def _lower_may_hold(
                 reopening.append(c)
         elif c.status is Status.ACTIVE and c.kind in ("prv", "psv"):
             holding.append(c)
+    throttling: list[Control] = []  # FCVs open at exactly their setpoints: they may throttle
+    for c in outer.controls.values():
+        if c.kind != "fcv" or c.fixed or c.link in built.held_closed:
+            continue
+        if (
+            c.status is Status.OPEN
+            and trial[c.link].mode is LinkMode.NORMAL
+            and _fcv_at_setpoint(built, outer, c)
+        ):
+            trial[c.link] = active_state(built, built.valves[c.component_id])
+            throttling.append(c)
     heads = outer.gga.heads
     banded: list[tuple[SolverLink, float, float]] = []  # legs, their ports' room down and up, m
     for _, tracker in sorted(outer.branches.items()):
@@ -1348,9 +1685,9 @@ def _lower_may_hold(
             return not forced_back  # one part: free, unless a reopening joined it
         move = dict.fromkeys(fixed, 0)
         if down not in fixed:
-            move[down] = -1
+            move[down] = -direction
         if up not in fixed:
-            move[up] = 1
+            move[up] = direction
         opened = []
         for c in reopening:
             link = net.links[c.link]  # inlet -> outlet
@@ -1377,8 +1714,21 @@ def _lower_may_hold(
             a, b = move.get(int(labels[link.start])), move.get(int(labels[link.end]))
             if (c.kind == "prv" and (a, b) == (0, -1)) or (c.kind == "psv" and (a, b) == (1, 0)):
                 restored.append(c)  # it would pass flow to hold its setting
-        if not opened and not restored and not joined:
+        rejoined = []
+        for c in throttling:
+            link = net.links[c.link]  # inlet -> outlet
+            a, b = move.get(int(labels[link.start])), move.get(int(labels[link.end]))
+            if (a is None) != (b is None):  # a pocket on one side: it stays put
+                a, b = a or 0, b or 0
+            if a is not None and b is not None and a < b:  # the head across it would fall
+                rejoined.append(c)  # fully open, it could not pass its setpoint: a join again
+        if not opened and not restored and not joined and not rejoined:
             return True
+        for c in rejoined:  # the solve's own join: nothing given back (``forced_back``)
+            trial[c.link] = NORMAL
+            throttling.remove(c)
+        if not opened and not restored and not joined:
+            continue
         for c in opened:
             trial[c.link] = NORMAL
             reopening.remove(c)
@@ -1399,6 +1749,7 @@ def _closed_at_limit(
     head: float,
     known: tuple[float, float] | None = None,
     checks: "_Checks | None" = None,
+    direction: Literal[1, -1] = 1,
 ) -> tuple[str, PointReason] | None:
     """Why a converged point at the flow limit (``_at_limit``) has an undetermined head, in words
     and as data, where every element across the cut passes nothing that way, else None
@@ -1410,8 +1761,8 @@ def _closed_at_limit(
     its outlet side above that on its inlet side (it passes no reverse flow), its outlet lying on
     the discharge's side of the cut and its inlet on the suction's (``flow_limit``'s arcs run
     outlet to inlet). Every link that can open between the two sides of the cut, the forced one
-    aside, is one of its elements (``flow_limit`` takes each side as what unlimited ways reach),
-    so closing those may leave the pump's side of it with no fixed pressure, where the forced
+    aside, is one of its elements (a finite cut crosses no link that passes flow both ways), so
+    closing those may leave the pump's side of it with no fixed pressure, where the forced
     flow and the assigned flows meet (``_close_cut``). Where it does, and that side can move any
     distance the way that raises the head with no element changing its status (the move engine,
     ``_moves_freely``, direction +1: docs/proposals/solver-limits.md §6.1 B2-2), every head
@@ -1428,50 +1779,216 @@ def _closed_at_limit(
     id order (one its rule already closed stays closed at every higher head). A cut that holds an
     FCV passing its setpoint is ``_at_switch``'s and ``_held_open_switch``'s, not this.
     ``checks``: the moves the point's tests may still check (``MOVE_CHECKS``; a fresh budget
-    where None)."""
+    where None).
+
+    At the floor (``limit`` the floor, ``direction`` −1: docs/proposals/solver-limits.md §6.2
+    B1-3), the mirror: the floor's cut runs from the suction's side to the discharge's, so closed
+    it lets its side move the other way, the discharge's part falling or the suction's rising,
+    and every head at or below ``head`` holds ('upper'), where nothing bounds that move and no
+    higher head may hold (``_lower_may_hold`` mirrored; ``known`` above ``head`` by more than its
+    allowance). The words say 'at this flow, the floor, ' and 'at or below'."""
     cut = _close_cut(built, outer, forced, limit)
     if cut is None:
         return None
-    if known is not None and not known[0] >= head - known[1]:
-        return None  # a lower head holds there: the case's own solve has it
+    if known is not None and not (
+        known[0] >= head - known[1] if direction == 1 else known[0] <= head + known[1]
+    ):  # as the duty check's own test is written (``_on_vertical``), to the last bit
+        return None  # a head on the other side holds there: the case's own solve has it
     allowance = max(D6_RTOL * abs(head), D6_HEAD_FLOOR)
-    if _lower_may_hold(built, outer, forced, limit, allowance):
-        return None  # heads below the solve's may hold too, which no one-sided bound says
+    if _lower_may_hold(built, outer, forced, limit, allowance, direction):
+        return None  # heads on the other side may hold too, which no one-sided bound says
     statuses = {c.link: Status.CLOSED for c in cut.across}
     checks = _Checks() if checks is None else checks
     if not _moves_freely(
-        built, outer, forced, cut.trial, cut.labels, cut.cut_off, statuses, 1, checks
+        built, outer, forced, cut.trial, cut.labels, cut.cut_off, statuses, direction, checks
     ):
         return None  # the move is not shown free: a segment, a conservative refusal or the budget
     named = list(cut.named)
     kinds = [kind for kind in RULES if any(c.kind == kind for c in named)]
     rules = "; ".join(RULES[kind] for kind in kinds)
     verb, it, them = ("passes", "it", "it") if len(named) == 1 else ("pass", "they", "them")
-    opened = [c for c in named if c.status is Status.OPEN]
-    held = [c for c in named if c.status is Status.ACTIVE]
-    setting = "its setting" if len(held) == 1 else "their settings"
-    if not held:
-        state = f"with {them} open at zero flow"
-    elif not opened:
-        state = f"with {them} at {setting}, passing no flow"
-    else:
-        state = (
-            f"with {_names(opened)} open at zero flow and {_names(held)} at {setting}, passing "
-            "no flow"
-        )
     w = forced.words
     reason = PointReason(
         "valve_at_switch",
         tuple(c.component_id for c in named),
         open_head=head,
-        open_head_bound="lower",
+        open_head_bound="lower" if direction == 1 else "upper",
     )
+    where, side = ("the flow limit", "above") if direction == 1 else ("the floor", "below")
     return (
-        f"the {w.head} across the {w.noun} is undetermined: at this flow, the flow limit, "
+        f"the {w.head} across the {w.noun} is undetermined: at this flow, {where}, "
         f"{_names(named)} {verb} no flow ({rules}), so {it} could also be closed, with any "
-        f"{w.head} across the {w.noun} at or above {head:.6g} m ({state}), "
+        f"{w.head} across the {w.noun} at or {side} {head:.6g} m ({_closed_state(named)}), "
         f"and no reservoir or reference node fixes the pressure between {them} and the {w.noun}"
     ), reason
+
+
+def _closed_state(named: Sequence[Control]) -> str:
+    """How the elements a closed cut names stand at the point: open at zero flow, or a PRV or PSV
+    at its setting (``_closed_at_limit``, ``_both_ways``)."""
+    them = "it" if len(named) == 1 else "them"
+    opened = [c for c in named if c.status is Status.OPEN]
+    held = [c for c in named if c.status is Status.ACTIVE]
+    setting = "its setting" if len(held) == 1 else "their settings"
+    if not held:
+        return f"with {them} open at zero flow"
+    if not opened:
+        return f"with {them} at {setting}, passing no flow"
+    return (
+        f"with {_names(opened)} open at zero flow and {_names(held)} at {setting}, passing no flow"
+    )
+
+
+def _fcv_passes_at_most(built: BuiltNetwork, outer: OuterLoopResult, control: Control) -> bool:
+    """Whether an FCV's solved flow is at most its setpoint (``_flow_tolerance``): a state its
+    rule allows, open below its setpoint or at it (``fcv_status``; AC-1, ``_held_open_switch``)."""
+    component = built.valves[control.component_id].component
+    assert isinstance(component, ControlValve)
+    flow = float(outer.gga.flows[control.link])
+    return flow <= component.setpoint + _flow_tolerance(outer)
+
+
+def _side_ray(
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    forced: Forced,
+    cut: FlowLimit,
+    head: float,
+    direction: Literal[1, -1],
+    checks: "_Checks",
+) -> tuple[list[Control], str] | None:
+    """The elements of ``cut`` that show every head across the pump on one side of ``head``
+    holding at this flow in the state ``outer`` (``direction`` +1: at or above it, the limit's cut;
+    −1: at or below it, the floor's), with the words for how (throttled or closed, and how they
+    stand), else None (``_both_ways``; docs/
+    proposals/solver-limits.md §6.2 B1-2, B1-4): an FCV of the cut passing exactly its setpoint,
+    at its switch with its heads on that side (``_switch_message``, the move engine's guard
+    included); or every element of a cut that passes nothing closed, its side free to move that
+    way (``_close_cut``, ``_moves_freely``). Nothing is tested on the other side: the other cut's
+    ray says it."""
+    want = "lower" if direction == 1 else "upper"
+    for c, capacity in cut.elements:
+        if c.kind != "fcv" or capacity <= 0.0:
+            continue
+        control = outer.controls[c.component_id]
+        if control.status is Status.CLOSED or not _fcv_at_setpoint(built, outer, control):
+            continue
+        what = f"FCV '{c.component_id}' passes exactly its setpoint flow"
+        switch = _switch_message(built, outer, forced, control, what, head, checks)
+        if isinstance(switch, tuple) and switch[1].open_head_bound == want:
+            return [
+                control
+            ], f"throttled, FCV '{c.component_id}' (passing exactly its setpoint flow)"
+    closed = _close_cut(built, outer, forced, cut)
+    if closed is None:
+        return None
+    statuses = {c.link: Status.CLOSED for c in closed.across}
+    if not _moves_freely(
+        built,
+        outer,
+        forced,
+        closed.trial,
+        closed.labels,
+        closed.cut_off,
+        statuses,
+        direction,
+        checks,
+    ):
+        return None
+    named = list(closed.named)
+    return named, f"closed, {_names(named)} (passing no flow, {_closed_state(named)})"
+
+
+def _both_ways(
+    built: BuiltNetwork,
+    forced: Forced,
+    q: float,
+    limit: FlowLimit,
+    outer: OuterLoopResult,
+    *,
+    tolerance: float,
+    max_iterations: int,
+    checks: "_Checks",
+) -> "_Solved | None":
+    """Why a point at a floor equal to the flow limit has an undetermined head, any head holding,
+    in words and as data, where that is shown, else None (docs/proposals/solver-limits.md §6.2
+    B1-2, B1-4; CLAUDE.md D10: a claim must be shown). There the limit's cut and the floor's each
+    bound the forced flow, and every steady state at that flow has both at their switches. In one
+    steady state, the limit's cut showing every head at or above its head holding (an FCV of it at
+    its switch, throttled, or its elements passing nothing, closed, ``_side_ray``, direction +1)
+    and the floor's every head at or below it (−1), every head holds: openHeadBound 'both', its
+    openHead that state's head. The states tried: the point's own solve (``outer``, where it
+    converged), and the network with every FCV of both cuts held open together (each FCV of a cut
+    otherwise ends active where the other is, and the forced flow, the other's setpoint and the
+    assigned flows then fix a balance with nothing fixing its pressure: the skeptic of
+    2026-11-26), every other element following its rules from the initial state. A state in
+    which an FCV of either cut passes more than its setpoint is one the rules never reach, and is
+    read for nothing (AC-1 for every FCV held, the review of B1-2). The design's guard on a
+    one-sided switch at such a point (stand only where the other cut cannot move) is not built:
+    it rested on a premise the review's pins refute (§6.2)."""
+    floor = limit.floor
+    assert floor is not None
+    net = built.network
+    suction, discharge = net.node_index[forced.suction], net.node_index[forced.discharge]
+    held = tuple(
+        sorted(
+            {
+                c.component_id
+                for bound in (limit, floor)
+                for c, cap in bound.elements
+                if c.kind == "fcv" and cap > 0.0
+            }
+        )
+    )
+    states = [outer] if outer.converged else []
+    if held:
+        states.append(
+            run_outer_loop(
+                built,
+                tolerance=tolerance,
+                max_iterations=max_iterations,
+                forced_flows=forced.pumps(q),
+                held_open=held,
+                forced_links=forced.links(q),
+            )
+        )
+    for state in states:
+        if not state.converged or forced.link_index in state.gga.starved_links:
+            continue
+        head = float(state.gga.heads[discharge] - state.gga.heads[suction])
+        if not math.isfinite(head):
+            continue
+        if not all(_fcv_passes_at_most(built, state, state.controls[cid]) for cid in held):
+            continue  # a state the rules never reach: no finding (AC-1)
+        up = _side_ray(built, state, forced, limit, head, 1, checks)
+        if up is None:
+            continue
+        down = _side_ray(built, state, forced, floor, head, -1, checks)
+        if down is None:
+            continue
+        named = sorted({c.component_id: c for c in [*up[0], *down[0]]}.values(), key=_by_id_of)
+        kinds = [kind for kind in RULES if any(c.kind == kind for c in named)]
+        rules = "; ".join(RULES[kind] for kind in kinds)
+        w = forced.words
+        reason = PointReason(
+            "valve_at_switch",
+            tuple(c.component_id for c in named),
+            open_head=head,
+            open_head_bound="both",
+        )
+        message = (
+            f"the {w.head} across the {w.noun} is undetermined: at this flow, both the flow limit "
+            f"and its floor, any {w.head} across the {w.noun} holds: {up[1]} could hold any "
+            f"{w.head} across the {w.noun} at or above {head:.6g} m, and {down[1]} any at or "
+            f"below it ({rules}), and no reservoir or reference node fixes the pressure between "
+            f"them and the {w.noun}"
+        )
+        return _Solved(None, "switch", message, reason=reason)
+    return None
+
+
+def _by_id_of(control: Control) -> str:
+    return control.component_id
 
 
 PointKind = Literal["head", "switch", "not_converged", "starved", "free_level", "closed_off"]
@@ -1569,13 +2086,14 @@ def _held_open_switch(
     only a segment of heads holds, or the move takes more than the point's ``checks``;
     docs/proposals/solver-limits.md §6.1 B2-5), that state's head
     is the point's, the FCV kept (``KeptSwitch``): it is a steady state the rules allow, where
-    the point would otherwise keep a result with no head. Where the cut is not the least
-    (``flow_limit`` takes the smaller of two cuts, an upper bound, not the most any steady state
-    carries), a held FCV can pass more than its setpoint, a state the rules never reach: what is
-    read there, another valve at its switch included, is no finding, and the next FCV of the cut
-    is tried (the review of 2026-11-26, AC-1; docs/proposals/open-defects-2.md §7). A network
-    that carries no steady state there even so (a PRV beyond the FCV that passes nothing) keeps
-    its result."""
+    the point would otherwise keep a result with no head. A held FCV can pass more than its
+    setpoint, a state the rules never reach: what is read there, another valve at its switch
+    included, is no finding, and the next FCV of the cut is tried (the review of 2026-11-26,
+    AC-1; docs/proposals/open-defects-2.md §7). To 1.6.6 that arose where the cut was not the
+    least (``flow_limit`` took the smaller of two cuts, an upper bound, not the most any steady
+    state carries); since 1.6.7 the cut is the least (docs/proposals/solver-limits.md §6.2 B1-1),
+    and the guard stays where a parallel element of it closes. A network that carries no steady
+    state there even so (a PRV beyond the FCV that passes nothing) keeps its result."""
     for control, capacity in limit.elements:
         if control.kind != "fcv" or capacity <= 0.0:
             continue
@@ -1760,7 +2278,11 @@ def system_curve_points(
         )
 
     way_through = has_way_through(built, forced)
-    limit = flow_limit(built, forced) if way_through else FlowLimit(math.inf, (), 0)
+    try:  # a curve reached after the request's budget ran out computes nothing, its bounds too
+        check_budget()
+        limit = flow_limit(built, forced) if way_through else FlowLimit(math.inf, (), 0)
+    except SolveDeadlineError as exc:
+        return _not_computed(flows, exc)
     can_open = any(
         isinstance(v.component, ControlValve) and v.component.status == "active"
         for v in built.valves.values()
@@ -1822,8 +2344,25 @@ def system_curve_points(
                 read = _read(built, forced, q, start_open, checks)
                 if read.kind in found:
                     outer, solved, retry = start_open, read, False
-            at = next((b for b in (limit, limit.floor) if b and _at_limit(float(q), b)), None)
-            if retry and at is not None:
+            floor = limit.floor
+            at = next((b for b in (limit, floor) if b and _at_limit(float(q), b)), None)
+            both = (
+                _both_ways(
+                    built,
+                    forced,
+                    float(q),
+                    limit,
+                    outer,
+                    tolerance=tolerance,
+                    max_iterations=max_iterations,
+                    checks=checks,
+                )
+                if floor is not None and at is limit and _at_limit(float(q), floor)
+                else None
+            )
+            if both is not None:  # the next point continues from ``outer``
+                solved = both
+            elif retry and at is not None:
                 switch = _held_open_switch(
                     built,
                     forced,
@@ -1834,19 +2373,25 @@ def system_curve_points(
                     checks=checks,
                 )
                 solved = switch or solved  # the next point continues from ``outer``
-            elif at is limit and solved.head is not None:
-                rise = known[1:] if known and _at_limit(known[0], limit) else None
-                closed = _closed_at_limit(built, outer, forced, limit, solved.head, rise, checks)
-                if closed is not None:  # the next point continues from ``outer``
-                    solved = _Solved(None, "switch", closed[0], reason=closed[1])
+            elif at is not None and solved.head is not None:
+                bounds: tuple[tuple[FlowLimit | None, Literal[1, -1]], ...] = (
+                    (limit, 1),
+                    (floor, -1),  # the floor's mirror (docs/proposals/solver-limits.md §6.2 B1-3)
+                )
+                for bound, direction in bounds:
+                    if bound is None or not _at_limit(float(q), bound):
+                        continue
+                    rise = known[1:] if known and _at_limit(known[0], bound) else None
+                    closed = _closed_at_limit(
+                        built, outer, forced, bound, solved.head, rise, checks, direction
+                    )
+                    if closed is not None:  # the next point continues from ``outer``
+                        solved = _Solved(None, "switch", closed[0], reason=closed[1])
+                        break
         except SolveDeadlineError as exc:
             # The request's time budget ran out: the remaining points are not computed (a
             # client disconnect, SolveCancelledError, stops the whole request instead).
-            skipped = PointReason("not_computed")
-            points += [
-                SystemCurvePointResult(float(r), None, False, f"not computed: {exc}", skipped)
-                for r in flows[i:]
-            ]
+            points += _not_computed(flows[i:], exc)
             break
         if outer.converged:
             previous = outer
@@ -1874,6 +2419,15 @@ def system_curve_points(
     return points
 
 
+def _not_computed(flows: Sequence[float], exc: SolveDeadlineError) -> list[SystemCurvePointResult]:
+    """The points at ``flows`` once the request's time budget has run out (``budget.py``)."""
+    skipped = PointReason("not_computed")
+    return [
+        SystemCurvePointResult(float(q), None, False, f"not computed: {exc}", skipped)
+        for q in flows
+    ]
+
+
 def limit_flows(
     built: BuiltNetwork,
     element: "str | Forced",
@@ -1891,10 +2445,16 @@ def limit_flows(
     a steady state, and a point at either would only repeat the refusal every grid point gives
     (the review of 2026-11-26: 29 of the corpus's 272 limit points so); a floor equal to the
     limit, to within the margin a grid flow is matched by (``_at_limit``, so also where rounding
-    puts them an ulp apart), is one point, at the limit's flow. Empty without a way through."""
+    puts them an ulp apart), is one point, at the limit's flow. Empty without a way through, and
+    where the request's time budget runs out before the bounds are known (``budget.py``: the
+    curve's points not reached say so, and a limit point's flow is a bound, so none is placed;
+    a client disconnect, SolveCancelledError, stops the whole request)."""
     if not has_way_through(built, element):
         return []
-    limit = flow_limit(built, element)
+    try:
+        limit = flow_limit(built, element)
+    except SolveDeadlineError:
+        return []
     found: list[float] = []
     for bound in (limit, limit.floor):
         if bound is None or not (0.0 < bound.flow < math.inf and flow_min < bound.flow <= flow_max):
@@ -1918,6 +2478,7 @@ class SystemCurve:
     solved alone after the grid from the network's initial state (C3); empty otherwise."""
 
 
+@flow_limits()  # the pump's bounds, computed once for the grid and its limit points
 def system_curve(
     project: Project,
     pump_id: str,

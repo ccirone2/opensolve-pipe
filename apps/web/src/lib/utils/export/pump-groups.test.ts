@@ -1190,4 +1190,47 @@ describe('synthetic: cloned, relabelled real responses (c)', () => {
 		expect(m.rows).toHaveLength(r.points.reduce((n, p) => n + p.members.length, 0));
 		expect(readSheet(bundle, 'pump-groups').column('Group system curve')).toEqual([NOT_COMPUTED]);
 	});
+
+	// docs/proposals/solver-limits.md §6.2: a group system curve whose duty's point says any rise
+	// holds ('both', at a floor equal to the limit) and whose limit point is the floor's vertical
+	// ('upper'). fcv-outside's answer, relabelled so (no recorded answer has either): the cells are
+	// the API's values as sent, the reasons the card's data table's.
+	it('a point where any rise holds and one at the floor: the bound as sent, its open rise, no rise, the card’s reason', () => {
+		const c = named('fcv-outside');
+		const system = structuredClone(ready(stateOf(c.systemCurve!)));
+		const duty = system.systemPoints.find((p) => p.isDuty)!;
+		Object.assign(duty, {
+			head: null,
+			converged: false,
+			reason: 'valve_at_switch',
+			componentIds: ['FC'],
+			openHead: 1.2009147309993509,
+			openHeadBound: 'both',
+			message:
+				"the rise across the station is undetermined: at this flow, both the flow limit and its floor, any rise across the station holds: throttled, FCV 'FC' (passing exactly its setpoint flow) could hold any rise across the station at or above 1.20091 m, and throttled, FCV 'FC' (passing exactly its setpoint flow) any at or below it (an FCV passes neither reverse flow nor more than its setpoint), and no reservoir or reference node fixes the pressure between them and the station"
+		});
+		system.limitPoints[0]!.openHeadBound = 'upper';
+		const input = inputOf('fcv-outside', { system: { status: 'ready', response: system } });
+		const y = readSheet(buildExport(input), 'group-system-curves');
+		const points = groupSystemCurvePoints(system);
+		const notes = groupSystemRows(system, SI_BASE_UNITS, {
+			project: input.project,
+			solved: input.project
+		});
+		const rowOf = (p: (typeof points)[number]) => y.rows[points.indexOf(p)]!;
+		const both = rowOf(points.find((p) => p.isDuty)!);
+		expect(y.get(both, 'Open-valve rise bound')).toBe('both');
+		expect(y.get(both, 'Open-valve rise')).toBe(1.2009147309993509);
+		expect(y.get(both, 'Rise')).toBeNull();
+		expect(y.get(both, 'At the duty flow')).toBe(true);
+		const floor = rowOf(points.find((p) => p.atLimit)!);
+		expect(y.get(floor, 'Open-valve rise bound')).toBe('upper');
+		expect(y.get(floor, 'Open-valve rise')).toBe(system.limitPoints[0]!.openHead);
+		expect(y.get(floor, 'Rise')).toBeNull();
+		// The card's own rows: "any" at the duty, "≤" at the floor; the sheet's reasons theirs.
+		expect(notes[points.findIndex((p) => p.isDuty)]!.rise).toBe('any');
+		expect(notes[points.findIndex((p) => p.atLimit)]!.rise).toMatch(/^≤ /);
+		expect(y.column('Reason')).toEqual(notes.map((n) => n.note || null));
+		expect(y.get(both, 'Message (as reported, SI)')).toBe(duty.message);
+	});
 });

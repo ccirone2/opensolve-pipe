@@ -74,7 +74,12 @@
 	} from '$lib/utils/pump-chart';
 	import { mediaQuery } from '$lib/utils/media.svelte';
 	import { scrollRegion } from '$lib/utils/scroll-focus';
-	import { boundWords, verticalSummary } from '$lib/utils/system-curve-line';
+	import {
+		boundWords,
+		lineDrawn,
+		verticalSummary,
+		type RayBound
+	} from '$lib/utils/system-curve-line';
 	import CaseNamed from '$lib/components/ui/CaseNamed.svelte';
 	import CaseTag from '$lib/components/ui/CaseTag.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -492,12 +497,19 @@
 			data.operating?.x ?? 0
 		)
 	);
-	// At a vertical part the system head is a range, never a bare head (open-defects-2.md C1).
-	const rangeMark = (item: { bound?: 'lower' | 'upper' }) =>
-		item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : '';
+	// At a vertical part the system head is a range, never a bare head (open-defects-2.md C1), and
+	// where any head holds "any", never the API's openHead (solver-limits.md §6.2).
+	const readValue = (item: { bound?: RayBound; value: number; unit: string }) =>
+		item.bound === 'both'
+			? 'any'
+			: `${item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : ''}${fmt(item.value)} ${item.unit}`;
 	const readoutText = $derived(
 		readout
-			.map((r) => `${r.label} ${r.bound ? `${boundWords(r.bound)} ` : ''}${fmt(r.value)} ${r.unit}`)
+			.map((r) =>
+				r.bound === 'both'
+					? `${r.label} any`
+					: `${r.label} ${r.bound ? `${boundWords(r.bound)} ` : ''}${fmt(r.value)} ${r.unit}`
+			)
 			.join(', ')
 	);
 	/** The chart drawn on screen (not reactive): the cursor redraws it, the pointer reads it. */
@@ -609,8 +621,9 @@
 		const parts = [
 			`Pump curve of ${name} at ${speedText}${off ? ', for reference: the pump is off' : ''}`
 		];
-		// Drawn where some point is, a vertical part's foot too, each vertical part said (C1).
-		if (data.system?.some((p) => p.y !== null))
+		// Drawn where some point is, a vertical part's foot too, each vertical part said (C1), and a
+		// vertical where any head holds (solver-limits.md §6.2).
+		if (data.system && lineDrawn(data.system))
 			parts.push(`system curve${verticalSummary(data.systemRays, data.flowUnit, data.headUnit)}`);
 		const op = data.operating;
 		const held = data.held;
@@ -1048,8 +1061,7 @@
 								>{#if i}<span class="sr-only">,&nbsp;</span>{/if}<span class="text-slate-600"
 									>{item.label}</span
 								>
-								<span class="font-medium">{rangeMark(item)}{fmt(item.value)} {item.unit}</span
-								></span
+								<span class="font-medium">{readValue(item)}</span></span
 							>{:else}<span>no line is drawn at this flow</span>{/each}
 					</p>
 				{/if}

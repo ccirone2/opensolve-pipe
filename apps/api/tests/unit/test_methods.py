@@ -594,16 +594,19 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     its own head balance at the scanned flows; its item says what it did before, its examples, the
     closed tie's band and CS-2's offset kept, the scan's limit and the fallback. Slice B-engine
     (§6.1) changes system-curve points: its item says what the one move test admits and refuses,
-    what 1.6.6 did, the component-order fix and the duty check's words at a switch it keeps. The
-    closing item says that nothing else changes, as the corpus comparison is to confirm. The 1.6.6
-    entry keeps its words."""
+    what 1.6.6 did, the component-order fix and the duty check's words at a switch it keeps. Slice
+    B-bounds (§6.2) changes the curve's bounds and the points at them: its item says that the
+    bounds are the least cuts, what 1.6.2 to 1.6.6 took, the floor's vertical, the new 'both', the
+    conservative refusal and the duty check. The closing item says that nothing else changes, as
+    the corpus comparison is to confirm (its first words name the items above since B-bounds,
+    whose premise, one system-curve item, changed). The 1.6.6 entry keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
     assert entry["date"] == "2026-12-15"
-    slow, farthest, statuses, prints, dead_head, first_crossing, verticals, unchanged = entry[
-        "changes"
-    ]
+    slow, farthest, statuses, prints, dead_head, first_crossing, verticals, bounds, unchanged = (
+        entry["changes"]
+    )
     # D2: a slow, steady decline far from the root
     assert slow.startswith("A solve that did not converge because an inner solve stopped at")
     assert "slowly and steadily but far from where it converges" in slow
@@ -809,13 +812,82 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         "does not agree (fuzz_2237, unit_seed2237 and fuzz_2970, which agreed on a vertical part "
         "on 1.6.6)"
     ) in verticals
+    # Slice B-bounds (§6.2): the least cuts (B1-1), the floor's vertical (B1-3) and 'both' (B1-2,
+    # B1-4), what each did before, the conservative refusal and the duty check
+    assert bounds.startswith(
+        "System curves: the flow limit is now the least cut, the most flow any steady state "
+        "carries through the pump (a maximum flow on the same capacities, found exactly: the "
+        "network's ways unlimited both ways joined, then Dinic's blocking flows), and its floor "
+        "the least that the assigned flows need through it; 1.6.2 to 1.6.6 tried two cuts, at the "
+        "pump's sides, an upper bound but not the most (a lower bound but not the least)."
+    )
+    assert "Where one of those two cuts is the least the bound is as before." in bounds
+    assert "pass at most 0.002 m³/s, where 1.6.6 quoted 0.011 m³/s" in bounds
+    assert "every head at or above 8.0327 m holding" in bounds
+    assert "a demand behind a PRV or behind a fill check valve now sets a floor" in bounds
+    assert "every head at or below its own holding (openHeadBound 'upper'" in bounds
+    assert "its message says 'at this flow, the floor, '" in bounds
+    assert "/solve's duty, 17 m below it on the overflow's case, lay off the curve" in bounds
+    assert "any head holds: openHeadBound 'both', a new value" in bounds
+    assert "'at this flow, both the flow limit and its floor, '" in bounds
+    assert (
+        "read from the point's own solve and then from one with the FCVs of both cuts held open "
+        "together, each state only where none of those FCVs passes more than its setpoint"
+    ) in bounds  # the point's own solve first (the review of B-bounds, BB-API-3)
+    assert "the skeptics' network H2" in bounds
+    assert "where 1.6.3 to 1.6.6 kept one head or said that the statuses do not converge" in bounds
+    assert "though every head holds there (a true vertical lost" in bounds  # the refusal
+    assert (  # an FCV at its setpoint may throttle (the review of B-bounds, BB-API-2)
+        "An FCV passing exactly its setpoint is taken as free to throttle as the head across it "
+        "rises, so heads on the other side of a one-sided vertical's foot hold too where it "
+        "feeds a fixed demand or a pocket: the point keeps its head"
+    ) in bounds
+    assert "A pump group's system duty check agrees on any rise at a 'both' point" in bounds
+    assert (
+        "and on a floor's vertical where the duty's rise lies at or below its foot, within 0.5 % "
+        "of the rise or 0.01 m, whichever is looser (1.6.2's rule;"
+    ) in bounds
+    assert "The bounds of a pump are computed once per request" in bounds
+    # ... and what each supersedes, quoted from its entry: 1.6.2's words on a cut that is not the
+    # least, and 1.6.3's vertical at the limit alone with its refusal at a floor equal to it
+    earlier = {e["version"]: " ".join(e["changes"]) for e in METHOD_CHANGELOG}
+    superseded_1_6_2 = "where the cut is not the least, no steady state carries that flow either"
+    superseded_1_6_3 = "as where the limit's floor is the same flow"
+    assert superseded_1_6_2 in earlier["1.6.2"]
+    assert superseded_1_6_3 in earlier["1.6.3"]
+    assert f"This supersedes 1.6.2's '{superseded_1_6_2}': the cut is now the least." in bounds
+    assert (
+        "This supersedes 1.6.3's vertical at the flow limit alone ('lower') and its refusal at a "
+        f"floor equal to the limit ('{superseded_1_6_3}'), where the point kept one head."
+    ) in bounds
+    # ... measured over the corpus (the slice's dumps against B-engine's tree)
+    assert (
+        "In the corpus the bounds of 87 of 5,244 pumps tighten (58 limits, 51 of them to zero or "
+        "below, and 40 floors), the reason or message of 2,670 /system-curve grid points changes "
+        "and no head does"
+    ) in bounds
+    assert "13 limit points become 'upper' (12 that had a head), 3 'both'" in bounds
+    assert "1 'lower' (fuzzfc_10693 PU7, at 501,143 m)" in bounds
+    assert "each shown by fixed-level probes" in bounds
+    assert "10 one-member pump-group duty checks that disagreed on 1.6.6 agree" in bounds
+    # ... and over every pump of the corpus (the slice's measurement against B-engine's tree)
+    assert (
+        "Over every pump of the corpus (5,203 projects, 6,185 pumps), the system curves of 97 "
+        "pumps in 77 projects differ, and no grid flow, head or range does"
+    ) in bounds
+    assert (
+        "of their limit points, 7 that found no steady state and 6 that did not converge go, 8 new "
+        "ones do not converge and 3 that did not converge move with their bound"
+    ) in bounds
+    assert "a two-pump station's limit point (fuzzaf_20341, PU1 and PU7) becomes 'upper'" in bounds
     # Nothing else changes: solved values change only for the pumps of slice A's item and the
-    # system-curve and pump-group points and duty checks of slice B-engine's.
+    # system-curve and pump-group points, bounds and duty checks of slices B-engine's and
+    # B-bounds'.
     assert unchanged.startswith(
         "Apart from the pumps searched from their first crossing and the system-curve and "
-        "pump-group points and duty checks of the item above, words only: where no search finds "
-        "a crossing from which the solve converges, no flow, head, pressure, status, flag code "
-        "or flag detail of a solve changes,"
+        "pump-group points, bounds and duty checks of the two items above, words only: where no "
+        "search finds a crossing from which the solve converges, no flow, head, pressure, status, "
+        "flag code or flag detail of a solve changes,"
     )
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
     # /system-curve point); its values, reason code and component list do not change, apart from

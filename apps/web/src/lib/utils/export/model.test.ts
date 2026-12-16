@@ -1036,6 +1036,61 @@ describe('system curves (item 12)', () => {
 		expect(rows[2]!.atLimit).toBe(true);
 		expect(t.column('Reason')).toEqual(rows.map((r) => r.note || null));
 	});
+
+	// docs/proposals/solver-limits.md §6.2: a limit point where any head holds ('both', at a floor
+	// equal to the limit) and one at the floor ('upper'). Synthetic as above: P1's grid with two
+	// limit points between its flows, in the API's words for each (system_curve.py `_both_ways`,
+	// `_closed_at_limit` at the floor), the rest of each made up. Each row: no head, and its reason
+	// the chart's data table's, told with names.
+	it('write a limit point where any head holds, and one at the floor, as rows with the chart’s reasons', () => {
+		const input = fixtureInput('pump-transfer', { units: 'si' });
+		const state = input.cases[0]!.systemCurves.P1!;
+		if (state.status !== 'ready') throw new Error('not ready');
+		const grid = state.curve.points;
+		const at = (i: number) => (grid[i]!.flow + grid[i + 1]!.flow) / 2;
+		const limit = (flow: number, bound: 'both' | 'upper', message: string) => ({
+			...grid[1]!,
+			flow,
+			head: null,
+			converged: false,
+			npshAvailable: null,
+			reason: 'valve_at_switch' as const,
+			componentIds: ['V1'],
+			openHead: 12.5,
+			openHeadBound: bound,
+			message
+		});
+		state.curve.limitPoints = [
+			limit(
+				at(1),
+				'upper',
+				"the head across the pump is undetermined: at this flow, the floor, check valve 'V1' passes no flow (a check valve passes no reverse flow), so it could also be closed, with any head across the pump at or below 12.5 m (with it open at zero flow), and no reservoir or reference node fixes the pressure between it and the pump"
+			),
+			limit(
+				at(2),
+				'both',
+				"the head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: closed, check valve 'V1' (passing no flow, with it open at zero flow) could hold any head across the pump at or above 12.5 m, and closed, check valve 'V1' (passing no flow, with it open at zero flow) any at or below it (a check valve passes no reverse flow), and no reservoir or reference node fixes the pressure between them and the pump"
+			)
+		];
+		const t = readSheet(exportOf(input), 'system-curves');
+		expect(t.rows).toHaveLength(grid.length + 2);
+		const rows = pumpChartData(
+			input.cases[0]!.response!.solvedState.pumpResults.P1!,
+			input.prefs,
+			null,
+			state.curve,
+			{ project: input.project, solved: input.project }
+		).systemRows;
+		const marked = t.rows.filter((r) => t.get(r, 'At a flow limit') === true);
+		expect(marked).toHaveLength(2);
+		for (const row of marked) {
+			expect(t.get(row, 'Head')).toBeNull();
+			expect(t.get(row, 'Reason code')).toBe('valve_at_switch');
+		}
+		// The chart's rows: the floor's "≤ 12.5", the other "any"; the sheet's reasons theirs.
+		expect(rows.filter((r) => r.atLimit).map((r) => r.head)).toEqual(['≤ 12.5', 'any']);
+		expect(t.column('Reason')).toEqual(rows.map((r) => r.note || null));
+	});
 });
 
 describe('scenario changes (item 15)', () => {

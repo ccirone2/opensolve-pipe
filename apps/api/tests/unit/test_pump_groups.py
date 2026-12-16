@@ -1246,9 +1246,13 @@ def test_the_empty_flow_range_message_names_the_rule_used() -> None:
 def test_a_duty_the_case_s_state_leaves_undetermined_says_so() -> None:
     """A pump feeding exactly an assigned demand, a check valve closed on the tee's branch to a
     high reservoir: at the demand's flow the rest leaves the level undetermined from the case's
-    own state (any rise up to the reservoir's holds, the valve closed), and the system curve's
-    point is the state another start finds, the valve open at the reservoir's level. The system
-    duty check says which (CLAUDE.md D13)."""
+    own state (any rise up to the reservoir's holds, the valve closed). That flow is the floor
+    (the valve passes nothing back from the reservoir), and its cut, the valve, passes nothing:
+    open at zero flow the tee is at the reservoir's level, and closed it lets the tee fall, so the
+    system curve's point is vertical there, every rise at or below that one holding (the floor's
+    vertical, docs/proposals/solver-limits.md §6.2 B1-3), and the duty's rise is one of them: the
+    check agrees on the vertical part. 1.6.3 to 1.6.6 gave the point the one rise with the valve
+    open, and the check said the case's state was another (CLAUDE.md D13)."""
     data = _series()
     data["components"] = [c for c in data["components"] if c["id"] not in ("PB", "R2")]
     data["connections"] = [c for c in data["connections"] if c["id"] != "L3"]
@@ -1283,10 +1287,15 @@ def test_a_duty_the_case_s_state_leaves_undetermined_says_so() -> None:
     sc = group_system_curve(project, ["PA"], num_points=5)
     assert sc.duty is not None
     assert sc.duty.flow == pytest.approx(0.02)
+    [point] = [p for p in sc.system_points if p.is_duty]
+    assert (point.head, point.reason, point.component_ids) == (None, "valve_at_switch", ["CV"])
+    assert point.open_head_bound == "upper"
+    assert point.open_head is not None
+    assert point.open_head > 190.0  # the tee at R3's level, the valve open
     check = sc.system_duty_check
     assert check is not None
-    assert not check.agrees
-    assert check.head is not None
-    assert check.head > 190.0  # the tee at R3's level, the valve open
-    assert "solved from the case's own state, leaves the rise undetermined" in check.message
-    assert "another steady state, found from another start" in check.message
+    assert check.agrees, check.message
+    assert check.head is None
+    assert sc.duty.head < point.open_head
+    assert f"any rise at or below {point.open_head:.6g} m holds there" in check.message
+    assert "the group system curve passes through the duty on its vertical part" in check.message

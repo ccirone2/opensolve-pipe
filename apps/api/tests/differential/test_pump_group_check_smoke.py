@@ -29,6 +29,7 @@ other still counts. The full corpus run is the command-line tool."""
 
 import copy
 import dataclasses
+import importlib
 import json
 import math
 from collections import Counter
@@ -1910,3 +1911,33 @@ def test_the_separators_and_excursions_of_a_bypass() -> None:
             assert reading.forward == {"P1", "P2", "P3"}
             assert reading.backward == set()
             assert 1 <= reading.ways < 100
+
+
+@pytest.mark.parametrize(
+    ("network", "bound"),
+    [
+        ("test_system_curve_closed_at_limit:_floor_at_the_limit", "both"),
+        ("test_system_curve_bounds:_overflow", "upper"),
+        ("test_system_curve_bounds:_supply", "upper"),
+    ],
+)
+def test_a_duty_on_a_floor_s_vertical_or_where_any_rise_holds_agrees(
+    network: str, bound: str
+) -> None:
+    """docs/proposals/solver-limits.md §6.2 (B1-3, B1-4): the skeptics' network H2, a floor
+    equal to the limit where any rise holds ('both'), and an overflow check valve beside a fixed
+    demand or a check valve keeping a fixed supply from draining, the floor's vertical ('upper'):
+    the case's duty lies on the vertical part, the check agrees with no rise, and the harness's
+    ``on_vertical`` agrees with it, no violation. On 1.6.6 each kept one rise and disagreed (the
+    station alone sets the level there)."""
+    module, name = network.split(":")
+    net = getattr(importlib.import_module(f"tests.unit.{module}"), name)()
+    case = _case(net.model_dump(by_alias=True, mode="json"))
+    record = check_one(case.project, case.built, case.graph, "PU", lambda: case.state)
+    assert record["violations"] == [], record
+    counts = record["counts"]
+    assert counts["system_agrees_vertical"] == 1, counts
+    assert not any(k.startswith("system_disagrees: ") for k in counts), counts
+    curve = group_system_curve(case.project, ["PU"])
+    [point] = [p for p in curve.system_points if p.is_duty]
+    assert point.open_head_bound == bound

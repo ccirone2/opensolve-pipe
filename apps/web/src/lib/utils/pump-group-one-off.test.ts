@@ -2357,6 +2357,45 @@ describe('a ring on the group system curve’s vertical part (open-defects-2.md 
 		expect(low(1.01 + 1e-9)).toBe('off_vertical');
 	});
 
+	// docs/proposals/solver-limits.md §6.2: where any rise holds at the vertical's flow ('both'),
+	// every rise is on it (pump_groups._on_vertical agrees on any rise), however far from its
+	// openHead: the ring is a point of the curve where the shown case's own check agrees, and
+	// 'vertical' (never 'off_vertical') where it does not. The bound made up at the Base case's
+	// duty point, as above; its openHead the corpus's 14,272.2 m (fuzzaf_20590).
+	it('takes any rise as on a vertical where any rise holds, its openHead however far', () => {
+		const anyRise = structuredClone(system);
+		const at = anyRise.systemPoints.find((p) => p.isDuty)!;
+		at.openHead = 14272.19876615001;
+		at.openHeadBound = 'both';
+		for (const head of [-500, 0, 0.5, duty.head, 14272.19876615001, 1e7])
+			expect(
+				dutyClaim({ shared, duty: { flow: duty.flow, head }, system: anyRise }),
+				String(head)
+			).toBe('on');
+		const notAgreeing = structuredClone(anyRise);
+		notAgreeing.systemDutyCheck = { ...notAgreeing.systemDutyCheck!, agrees: false };
+		expect(dutyClaim({ shared, duty: { flow: duty.flow, head: -500 }, system: notAgreeing })).toBe(
+			'vertical'
+		);
+		// More than the duty check's floor off the vertical's flow: its neighbours decide, as before.
+		expect(
+			dutyClaim({ shared, duty: { flow: duty.flow + 2e-6, head: duty.head }, system: anyRise })
+		).toBe('gap');
+		// Its point is no foot the line is drawn to (no head is drawn there), so a ring between it
+		// and a point with a rise lies on no line: a gap, where a one-sided vertical's foot counts
+		// as a rise (made up: the next point given a rise).
+		const next = structuredClone(anyRise);
+		const after = [...next.systemPoints]
+			.sort((a, b) => a.flow - b.flow)
+			.find((p) => p.flow > at.flow)!;
+		Object.assign(after, { head: duty.head + 1, reason: null, converged: true });
+		const between = { flow: (at.flow + after.flow) / 2, head: duty.head };
+		expect(dutyClaim({ shared, duty: between, system: next })).toBe('gap');
+		const oneSided = structuredClone(next);
+		oneSided.systemPoints.find((p) => p.isDuty)!.openHeadBound = 'lower';
+		expect(dutyClaim({ shared, duty: between, system: oneSided })).toBe('on');
+	});
+
 	it('words the ring so on the Base case’s chart', () => {
 		const tags = caseTags(project);
 		const ringOn = (systemShown: typeof system) =>

@@ -32,7 +32,7 @@ element keeps every fixed head from feeding, or a supply on its suction side tha
 draining); a point at the limit is also solved with each FCV of the cut held open, to find
 whether it sits at its switch (``_held_open_switch``), and one at the limit with a head, where
 every element across the cut passes nothing that way, is tested for those elements closed
-(``_closed_at_limit``, docs/proposals/loose-ends.md §2 SC-3; ``_close_cut``, ``_free_to_move``).
+(``_closed_at_limit``, docs/proposals/loose-ends.md §2 SC-3; ``_close_cut``, ``_moves_freely``).
 A point with no head says which
 case it is and why (``SystemCurvePointResult.message``), and the same as data (``.reason``: the
 case's code with the ids and numbers the message quotes, built with it, ``PointReason``):
@@ -50,12 +50,18 @@ case's code with the ids and numbers the message quotes, built with it, ``PointR
   carrying flow on a free level), or a control valve in series sits at its switch (an FCV
   passing exactly its setpoint, a PRV with its outlet or a PSV with its inlet at its setting,
   within the status rules' tolerances), where it could also hold the flow throttled with any
-  higher head, so nothing fixes the pressure between it and the pump; or, at the flow limit,
-  every element across the cut passes no flow (a check valve, an FCV with nothing to pass, open
-  at zero flow; a PRV or PSV at its setting), where closed it could also hold any higher head,
-  nothing else fixes that pressure and nothing it moves changes its status (where heads below
-  the one solved may hold too, a part of the pump's side bounded only by elements passing
-  nothing, the point keeps the head as solved);
+  higher head, so nothing fixes the pressure between it and the pump and nothing that pressure
+  moves changes its status; or, at the flow limit, every element across the cut passes no flow
+  (a check valve, an FCV with nothing to pass, open at zero flow; a PRV or PSV at its setting),
+  where closed it could also hold any higher head, nothing else fixes that pressure and nothing
+  it moves changes its status. Whether that pressure moves freely is shown by the move engine
+  (``_moves_freely``, docs/proposals/solver-limits.md §6.1): a one-way element passing no flow
+  bounds the move only as its own rule says, a pocket beyond one is dragged along where it
+  must follow, and an open PRV or PSV passing flow inside the moving part holds its far side at
+  its setting where it is a bridge. Where something bounds the move, only a segment of heads
+  holds, and where heads below the one solved may hold too (a part of the pump's side bounded
+  only by elements passing nothing, ``_lower_may_hold``), heads on both sides do: no one-sided
+  bound says either, and the point keeps the head as solved;
 - not converged, with the outer loop's message.
 
 Points not reached before a request's time budget runs out (``budget.py``) have no head
@@ -66,9 +72,11 @@ Default flow range: 0 to 1.2 × the largest flow of the pump curve's points × t
 speed-controlled pump, s is its ``speed`` field, its maximum speed.
 """
 
+import dataclasses
+import heapq
 import math
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -81,10 +89,10 @@ from ...models.api import SystemCurveReason, SystemCurveStart
 from ...models.components import ControlValve, Pump
 from ...models.project import Project
 from ..fluids import fluid_properties
-from .budget import SolveDeadlineError
+from .budget import SolveDeadlineError, check_budget
 from .builder import BuiltNetwork, build_network
 from .gga import CONTINUITY_ATOL, CONTINUITY_RTOL, solve_gga
-from .network import CLOSED, NORMAL, LinkMode, LinkState
+from .network import CLOSED, NORMAL, LinkMode, LinkState, SolverLink
 from .npsh import atmospheric_pressure, npsh_available
 from .status import (
     HTOL,
@@ -92,9 +100,11 @@ from .status import (
     QTOL,
     RULES,
     Control,
+    ControlKind,
     OuterLoopResult,
     Status,
     _closed_bound,
+    _dead_band,
     active_state,
     closed_off_sections,
     initial_controls,
@@ -102,6 +112,12 @@ from .status import (
     search_allowance,
     setpoint_head,
 )
+
+D6_RTOL = 0.005
+"""D6's relative allowance on a head (0.5 %, CLAUDE.md D6): a vertical's foot within it of the
+lowest head that holds is the same answer (D13; ``_lower_may_hold``)."""
+D6_HEAD_FLOOR = 0.01
+"""m: D6's absolute floor on a head's allowance (CLAUDE.md D6; ``_lower_may_hold``)."""
 
 DEFAULT_RANGE_FACTOR = 1.2
 """The default system curve spans 0 to this × the pump curve's largest flow × s (design §13)."""
@@ -158,6 +174,24 @@ class PointReason:
 
 
 @dataclass(frozen=True)
+class KeptSwitch:
+    """A control valve in series at its switch at a point that keeps its head
+    (docs/proposals/solver-limits.md §6.1 B2-5): throttled, the valve could also hold the flow
+    with heads across the pump on ``side`` of the point's, but the move engine did not show that
+    every one of them holds (``_moves_freely``: something may bound the pressure the valve frees,
+    so that only a segment of them may hold, which no one-sided bound says; or an element is
+    taken as one that may change, or the move takes more than ``MOVE_CHECKS``, where a true
+    vertical is lost), and the point keeps the head as solved, with the valve open
+    (``_switch_message``)."""
+
+    component_id: str
+    kind: ControlKind
+    side: Literal["above", "below"]
+    """'above': the heads the valve throttled could hold lie above the point's (as at a
+    'lower' bound); 'below': below it (``_head_side``)."""
+
+
+@dataclass(frozen=True)
 class SystemCurvePointResult:
     flow: float
     """m³/s through the pump, suction -> discharge."""
@@ -173,6 +207,12 @@ class SystemCurvePointResult:
     """NPSHa at the pump's suction at this flow, m (``npsh.npsh_available`` of the point's
     suction EGL, as the solve's own NPSHa); None without a head, a vapor pressure or the
     atmospheric pressure, or where the suction's pressure level is undetermined."""
+    kept_switch: KeptSwitch | None = None
+    """Where the point has a head with a control valve in series at its switch whose claim the
+    move engine refused, that valve (``KeptSwitch``); None otherwise. Not in the API, where a
+    point with a head has no message: a pump group's system duty check reads it, where a duty
+    that holds above the kept head is evidence of the segment, not of a disagreement
+    (``pump_groups._system_duty_check``)."""
 
 
 def find_pump(project: Project, pump_id: str) -> Pump:
@@ -601,7 +641,8 @@ def _switch_message(
     control: Control,
     what: str,
     head: float,
-) -> tuple[str, PointReason] | None:
+    checks: "_Checks",
+) -> tuple[str, PointReason] | KeptSwitch | None:
     """Why the head is undetermined, in words and as data, if nothing fixes the pressure
     between this open valve at its switch and the pump: the inner solve's test with the valve
     active (``GgaResult.undetermined_links``, as ``status._over_controlled`` makes it).
@@ -609,13 +650,33 @@ def _switch_message(
     when the valve draws from the part of the network the discharge is in or delivers into the
     suction's (as a valve in series does), a lower one when it delivers into the discharge's
     part or draws from the suction's (a valve beside the pump feeding an assigned flow there,
-    ``_head_side``)."""
+    ``_head_side``).
+
+    A claim must be shown (docs/proposals/solver-limits.md §6.1 B2-5; CLAUDE.md D10): every head
+    on that side holds only where the pressure the valve frees can move any distance with no
+    element changing its status, the parts of the pump's ports that the valve held active leaves
+    with no fixed level moving that way (``_moves_freely``; +1 for heads above, −1 below). Where
+    the engine cannot show that (something may bound that move, as a PRV passing an assigned
+    supply into the part that rises, which turns active at its setting and holds it, so that
+    only a segment of heads holds; or the move takes more than the point's ``checks``), the
+    valve is returned as kept (``KeptSwitch``), and the point keeps the head as solved, where
+    1.1.0 to 1.6.6 claimed the vertical; None where the inner solve's test fixes the pressure."""
     trial = list(outer.states)
     trial[control.link] = active_state(built, built.valves[control.component_id])
     check = solve_gga(built.network, trial, tolerance=1.0, max_iterations=0)
     if not {control.link, forced.link_index} <= set(check.undetermined_links):
         return None
-    side = _head_side(built, trial, forced, control)
+    net = built.network
+    labels = _parts(built, trial)
+    side = _head_side(built, labels, forced, control)
+    pump_side = {int(labels[net.node_index[k]]) for k in (forced.suction, forced.discharge)}
+    cut_off = frozenset(pump_side - _anchored(built, trial, labels))
+    statuses = {control.link: Status.ACTIVE}
+    direction: Literal[1, -1] = 1 if side == "above" else -1
+    if not cut_off or not _moves_freely(
+        built, outer, forced, trial, labels, cut_off, statuses, direction, checks
+    ):
+        return KeptSwitch(control.component_id, control.kind, side)
     reason = PointReason(
         "valve_at_switch",
         (control.component_id,),
@@ -646,13 +707,12 @@ def _parts(built: BuiltNetwork, trial: Sequence[LinkState]) -> NDArray[np.int32]
 
 
 def _head_side(
-    built: BuiltNetwork, trial: Sequence[LinkState], forced: Forced, control: Control
+    built: BuiltNetwork, labels: NDArray[np.int32], forced: Forced, control: Control
 ) -> Literal["below", "above"]:
     """'below' when the valve delivers into the part of the network the pump's discharge is in,
-    or draws from the suction's (the parts joined by NORMAL links in ``trial``), else 'above'
-    (``_switch_message``)."""
+    or draws from the suction's (``labels``: the parts joined by NORMAL links in the trial with
+    the valve active, ``_parts``), else 'above' (``_switch_message``)."""
     net = built.network
-    labels = _parts(built, trial)
     link = net.links[control.link]  # inlet -> outlet
     inlet, outlet = int(labels[link.start]), int(labels[link.end])
     discharge = int(labels[net.node_index[forced.discharge]])
@@ -661,18 +721,26 @@ def _head_side(
 
 
 def _at_switch(
-    built: BuiltNetwork, outer: OuterLoopResult, forced: Forced, q: float, head: float
-) -> tuple[str, PointReason] | None:
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    forced: Forced,
+    q: float,
+    head: float,
+    checks: "_Checks",
+) -> tuple[str, PointReason] | KeptSwitch | None:
     """Why a converged point's head is undetermined, in words and as data, if a control valve in
-    series sits at its switch (module docstring), else None. An open FCV whose flow is its setpoint
+    series sits at its switch (module docstring), else the first such valve whose claim the move
+    engine refused (``KeptSwitch``), else None. An open FCV whose flow is its setpoint
     (``_fcv_at_setpoint``), an open PRV whose outlet EGL is its setpoint head, or an open PSV
     whose inlet EGL is (within Htol: the rules then hold for the active state too) passes the
-    same flow when active, throttled, with any head across the pump at or above this one
-    (``_switch_message``)."""
+    same flow when active, throttled, with any head across the pump at or above this one where
+    nothing bounds the pressure it frees (``_switch_message``; the valves in id order, their
+    tests sharing the point's ``checks``)."""
     if q == 0.0:  # a zero forced flow supplies nothing: no pressure between it and a valve
         return None
     flows, heads = outer.gga.flows, outer.gga.heads
     net = built.network
+    kept: KeptSwitch | None = None
     for cid, control in sorted(outer.controls.items()):
         if control.fixed or control.status is not Status.OPEN:
             continue
@@ -689,10 +757,12 @@ def _at_switch(
             where = "outlet" if control.kind == "prv" else "inlet"
             what = f"{KIND_NAMES[control.kind]} '{cid}' has its {where} at its setting"
         if edge:
-            switch = _switch_message(built, outer, forced, control, what, head)
-            if switch is not None:
+            switch = _switch_message(built, outer, forced, control, what, head, checks)
+            if isinstance(switch, KeptSwitch):
+                kept = kept or switch
+            elif switch is not None:
                 return switch
-    return None
+    return kept
 
 
 def _passes_nothing(outer: OuterLoopResult, control: Control, tolerance: float) -> bool:
@@ -714,7 +784,7 @@ class _ClosedCut:
     labels: NDArray[np.int32]
     """The part each node is in, the parts joined by NORMAL links in ``trial`` (``_parts``)."""
     cut_off: frozenset[int]
-    """The parts of the pump's suction and discharge that no reservoir or reference node is in."""
+    """The parts of the pump's suction and discharge whose level nothing fixes (``_anchored``)."""
     across: tuple[Control, ...]
     named: tuple[Control, ...]
     """Those of ``across`` passing no flow open or at their setting, with a port in ``cut_off``,
@@ -726,9 +796,13 @@ def _close_cut(
 ) -> _ClosedCut | None:
     """The solve's state with every element across ``cut`` closed, where each of them passes
     nothing that way (``flow_limit``'s capacity 0) and no flow (``_passes_nothing``) and that
-    leaves the forced link where its flow and the assigned flows meet with no fixed pressure (the
-    inner solve's test, ``GgaResult.undetermined_links``, as for a valve at its switch,
-    ``_switch_message``), with an element to name; else None."""
+    leaves a port of the pump in a part of the network whose level nothing fixes (``_anchored``,
+    decided from the trial's parts, as ``_lower_may_hold`` and the switch's guard decide:
+    docs/proposals/solver-limits.md §6.1 B2-4), with an element to name; else None. The inner
+    solve's topology check, which this read before, stops at the first problem in link order and
+    can list another control: an active PRV in a part the cut also frees, listed before the
+    pump, hid the forced link, so that the same network gave one head or a vertical by the order
+    of its components (the review's network ORD2)."""
     if not cut.elements or any(capacity != 0.0 for _, capacity in cut.elements):
         return None
     tolerance = _flow_tolerance(outer)
@@ -738,14 +812,12 @@ def _close_cut(
     trial = list(outer.states)
     for c in across:
         trial[c.link] = CLOSED
-    check = solve_gga(built.network, trial, tolerance=1.0, max_iterations=0)
-    if forced.link_index not in check.undetermined_links:
-        return None
     net = built.network
     labels = _parts(built, trial)
-    fixed = {int(labels[node.index]) for node in net.nodes if node.fixed_head is not None}
     pump_side = {int(labels[net.node_index[k]]) for k in (forced.suction, forced.discharge)}
-    cut_off = frozenset(pump_side - fixed)
+    cut_off = frozenset(pump_side - _anchored(built, trial, labels))
+    if not cut_off:
+        return None
     named = tuple(
         c
         for c in across
@@ -757,90 +829,371 @@ def _close_cut(
     return _ClosedCut(trial, labels, cut_off, across, named)
 
 
-def _free_to_move(
-    built: BuiltNetwork, outer: OuterLoopResult, forced: Forced, cut: _ClosedCut
+def _moves_freely(
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    forced: Forced,
+    trial: Sequence[LinkState],
+    labels: NDArray[np.int32],
+    cut_off: frozenset[int],
+    statuses: Mapping[int, Status],
+    direction: Literal[1, -1],
+    checks: "_Checks",
 ) -> bool:
-    """Whether, with the elements across the cut closed (``_close_cut``), each part it closes off
-    can move any distance the way that raises the head across the pump (the discharge's part up,
-    the suction's down) with every element's status rule (``status``, EPANET 2.2's on EGL,
-    CLAUDE.md D9) keeping its status, so that every head at or above the solve's holds
-    (docs/proposals/loose-ends.md §2 SC-3; the skeptics' review of 2026-11-28). Flows stay as
-    solved (each part's are set by the forced and assigned flows), and a link with both ports in
-    one part keeps the head across it. So the rules that can change are those of a PRV with its
-    outlet in a rising part (open, it turns active at its setting) or a PSV with its inlet in a
-    falling one, and of an element between two parts whose rule the move takes towards its
-    switch: closed, one that opens once the head across it, inlet to outlet, rises (a check or
-    relief valve, an FCV, or a pump as its gain falls; for a PRV or PSV, ``_closed_bound``'s
-    bound on the side that moves); active, an FCV once that head falls, a PRV once its inlet falls
-    and a PSV once its outlet rises; a speed-controlled pump holding its setpoint, either way.
-    One that holds a part's level (an active PRV's outlet, an active PSV's inlet), a dead branch
-    leg between two parts, or heads that are not known are taken as changing too: then
-    only some of those heads hold (a segment, not a ray), and no one-sided bound says so. A
-    status the user set never changes. The forced link and links held closed are no element's."""
+    """Whether every head across the pump from the solve's on, the way ``direction`` takes it
+    (+1: each higher, the discharge's side rising or the suction's falling; −1: each lower),
+    holds at this flow with every element's status rule (``status``, EPANET 2.2's on EGL,
+    CLAUDE.md D9) keeping its status, once ``trial`` frees the parts ``cut_off`` of the pump's
+    ports (``labels``, ``_parts``): the solve's state with the elements across a cut closed
+    (``_close_cut``) or a valve at its switch held active (``_switch_message``), ``statuses``
+    holding their statuses in it (docs/proposals/solver-limits.md §6.1 B2-2, the move engine;
+    loose-ends.md §2 SC-3: a claim must be shown).
+
+    Flows stay as solved (each part's are set by the forced and assigned flows), and a link with
+    both ports in one part keeps the head across it. Every one-way element passing no flow
+    (``_REOPENING``: a check or relief valve, an FCV, a PRV, a PSV or a pump, to within
+    ``_flow_tolerance``) is a constraint between the parts on its two sides, not a join: open at
+    zero flow it sits at its switch, closed with no margin, so the part on one side may be left
+    behind (``_link_change``). Only a part of a pump port that the trial frees moves, one at a
+    time, the other port's part staying put: the discharge's the way of ``direction``, or the
+    suction's the other way. A part with neither port nor a fixed level (a pocket) stays where
+    it is unless an element between it and the moving part would change its status, and is then
+    dragged along (``_drags_freely``, which takes the links nearest the moving port first,
+    ``_order``). A move holds where no element changes its status but an open PRV (PSV) passing
+    flow inside the rising (falling) part, which turns active at its setting where it is a
+    bridge and its outlet's (inlet's) side stays there while the rest moves on, once everything
+    has been shown to move together up to that setting. The move is refused where an anchored
+    part (``_anchored``), the other port's part or the moving part itself bounds it, so that only
+    some of those heads may hold (a segment, not a ray), which no one-sided bound says; where an
+    element is taken as one that may change though it need not (a closed PRV or PSV with a
+    forward head, or an open PRV or PSV that is no bridge, inside the moving part: a true
+    vertical refused, docs/roadmap.md §2); and where showing the move takes more moves than the
+    point's ``checks`` have left (``MOVE_CHECKS``). A status the user set never changes. The
+    forced link and links held closed are no element's."""
     net = built.network
-    labels = cut.labels
     discharge = int(labels[net.node_index[forced.discharge]])
     suction = int(labels[net.node_index[forced.suction]])
     if discharge == suction:
         return False
-    sign = {part: 1 if part == discharge else -1 for part in cut.cut_off}
-    heads, flows = outer.gga.heads, outer.gga.flows
-    controls = {c.link: c for c in outer.controls.values()}
-    across = {c.link for c in cut.across}
+    tolerance = _flow_tolerance(outer)
+    flows = outer.gga.flows
+    split = list(trial)
+    held = dict(statuses)
+    for c in outer.controls.values():
+        if c.fixed or c.link in built.held_closed or c.kind not in _REOPENING:
+            continue
+        if split[c.link].mode is LinkMode.NORMAL and abs(float(flows[c.link])) <= tolerance:
+            split[c.link] = CLOSED  # at zero flow: a constraint, not a join
+            held.setdefault(c.link, Status.CLOSED)
+    parts = _parts(built, split)
+    anchored = _anchored(built, split, parts)
+    down = int(parts[net.node_index[forced.discharge]])
+    up = int(parts[net.node_index[forced.suction]])
+    if down == up:
+        return False
+    for part, other, move, port, freed in (
+        (down, up, direction, forced.discharge, discharge),
+        (up, down, -direction, forced.suction, suction),
+    ):
+        if part in anchored or freed not in cut_off:
+            continue  # only a part the cut (or the valve held active) frees moves
+        if not checks.take():
+            return False
+        at = net.node_index[port]
+        if _drags_freely(
+            built,
+            outer,
+            forced,
+            _Move(split, parts, {part: move}, anchored | {other}),
+            held,
+            at,
+            _order(built, at),
+            checks,
+        ):
+            return True
+    return False
+
+
+MOVE_CHECKS = 256
+"""The most moves the tests of one point check (each a call of ``_drags_freely``, a phase-1
+check included, ``_Checks``), past which they refuse (docs/proposals/solver-limits.md §6.1
+B2-2, as built; the review of B-engine). With n open PRVs or PSVs passing flow that may turn
+active on the way, each set of them that may have reached its setting on the way is a move to
+check (so every order in which they may reach their settings is checked): n PRV zones off one
+header take 2^n moves (2^8 = 256), k zones of m in series (m + 1)^k, n PRVs in series n + 1,
+the one nearest the pump first (``_order``), however the project lists them. The budget bounds
+the moves; what bounds the time is that one move checks each link a bounded number of times
+(``_drags_freely``) and that every move checks the request's time budget (``_Checks.take``):
+at the schema's 1,000 components (8 zones and 965 pockets, 256 moves at a point) /solve took
+3.8 s, where B-engine's rescan took 240.8 s (measured). The
+design's 1,500 random networks need at most 3 moves and the corpus's system curves 2
+(measured). A refusal keeps the head as solved: 1.6.6's answer at the flow limit, but at a
+control valve's switch, which 1.1.0 to 1.6.6 claimed, a vertical withdrawn, true where nothing
+else bounds the move (``test_a_switch_past_the_move_budget_keeps_its_head``)."""
+
+
+@dataclass
+class _Checks:
+    """The moves one point's tests may still check (``MOVE_CHECKS``): ``_closed_at_limit``'s,
+    each of ``_at_switch``'s valves' and each of ``_held_open_switch``'s FCVs' share them."""
+
+    left: int = MOVE_CHECKS
+
+    def take(self) -> bool:
+        """Whether one more move may be checked, counting it. The engine runs between solves,
+        so each move first checks the request's time budget (``budget.check_budget``): a
+        deadline that passes raises ``SolveDeadlineError`` (the point is not computed) and a
+        client that goes ``SolveCancelledError``, as in a solve (the review's BE-COST)."""
+        check_budget()
+        if self.left == 0:
+            return False
+        self.left -= 1
+        return True
+
+
+@dataclass(frozen=True)
+class _Order:
+    """The order ``_drags_freely`` takes links in for a move from one pump port (``_order``)."""
+
+    links: tuple[int, ...]
+    """The link indices, nearest the port first."""
+    rank: tuple[int, ...]
+    """Each link's place in ``links``, by link index."""
+    incident: tuple[tuple[int, ...], ...]
+    """The links each node is a port of, by node index."""
+
+
+def _order(built: BuiltNetwork, port: int) -> _Order:
+    """The links by their hop distance from the pump's ``port`` (the nearer of a link's ports;
+    every link counts as a hop, the forced one too), their keys (component and connection ids,
+    which a project's elements do not share) breaking ties: an order that does not depend on
+    the order in which the project lists its components and connections, which the solver
+    network's link indices follow (the review's BE-ORDER). Taken nearest first, n open PRVs in
+    series take n + 1 moves listed either way, where in link order, listed from the far end,
+    they took 2^n (``MOVE_CHECKS``)."""
+    net = built.network
+    incident: list[list[int]] = [[] for _ in net.nodes]
     for link in net.links:
-        a = sign.get(int(labels[link.start]), 0)  # how the inlet's part moves
-        b = sign.get(int(labels[link.end]), 0)  # how the outlet's part moves
-        if (a, b) == (0, 0) or link.index == forced.link_index or link.index in built.held_closed:
+        incident[link.start].append(link.index)
+        incident[link.end].append(link.index)
+    hops = {port: 0}
+    queue = deque([port])
+    while queue:
+        v = queue.popleft()
+        for k in incident[v]:
+            for w in (net.links[k].start, net.links[k].end):
+                if w not in hops:
+                    hops[w] = hops[v] + 1
+                    queue.append(w)
+    far = len(net.nodes)  # past every reachable node
+    links = sorted(
+        net.links,
+        key=lambda link: (
+            min(hops.get(link.start, far), hops.get(link.end, far)),
+            link.key,
+            link.kind.value,
+        ),
+    )
+    rank = [0] * len(net.links)
+    for place, link in enumerate(links):
+        rank[link.index] = place
+    return _Order(
+        tuple(link.index for link in links), tuple(rank), tuple(tuple(k) for k in incident)
+    )
+
+
+@dataclass(frozen=True)
+class _Move:
+    """A move of ``_drags_freely``: the trial's links (``trial``) and its parts (``labels``),
+    how each part moves (``moves``: +1 up, −1 down; a part absent stays put) and the parts that
+    may not follow (``fixed``: the anchored ones, the other pump port's and a held side)."""
+
+    trial: Sequence[LinkState]
+    labels: NDArray[np.int32]
+    moves: dict[int, int]
+    fixed: set[int]
+
+
+def _members(labels: NDArray[np.int32]) -> dict[int, list[int]]:
+    """The nodes of each part (``labels``, ``_parts``)."""
+    members: dict[int, list[int]] = {}
+    for v, part in enumerate(labels.tolist()):
+        members.setdefault(part, []).append(v)
+    return members
+
+
+def _drags_freely(
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    forced: Forced,
+    move: _Move,
+    statuses: Mapping[int, Status],
+    port: int,
+    order: _Order,
+    checks: _Checks,
+    skip: frozenset[int] = frozenset(),
+) -> bool:
+    """Whether ``move`` holds with every status rule keeping its status, the parts it drags
+    along included (``_moves_freely``): each link whose ports' parts move is tested
+    (``_link_change``). A link that would change unless the part that stays put follows drags
+    that part along, unless the part may not follow (``move.fixed``); one that would change
+    whatever follows refuses the move, but for an open PRV (PSV) passing flow inside a rising
+    (falling) part. That valve turns active at its setting and holds its outlet's (inlet's)
+    side, which stays there while the rest moves on, where the valve is a bridge (closed, it
+    splits its part) and that side holds no pump port moving (``port``): first everything
+    moving, the held side with it, is shown to move up to that setting (``skip``: that valve's
+    own rule left out, as for each valve so detached on the way), and then the held side stays
+    put. Without that first step the design's prototype drew a vertical where only a segment
+    holds, by the order of two open PRVs in series (the review of 2026-12-15, its network DET).
+    After it the move starts again from its own parts, the held side fixed: a pocket dragged
+    along only because the held side moved stays put with it (the review of B-engine, BE-ORDER:
+    kept moving, it 'opened' a check valve into the held side, and a true vertical was refused
+    or admitted by the order the project listed them in). ``statuses``: the trial's, where they
+    differ from the solve's. Each phase-1 check is a move ``checks`` counts, and the move is
+    refused once ``MOVE_CHECKS`` have been checked.
+
+    The links are taken in ``order`` (``_order``), each time the first whose rule would change,
+    from a queue: every link at the start and again after a detach, and after a drag only the
+    links of the part that starts moving, since a link's rule depends only on how its ports'
+    parts move and on what a detach changes. So one move checks each link at most about three
+    times, plus three times per detach (itself a move), where B-engine scanned every link again
+    after each drag (O(pockets × links) a move: the review's BE-COST)."""
+    net = built.network
+    controls = {c.link: c for c in outer.controls.values()}
+    trial, labels, fixed = move.trial, move.labels, set(move.fixed)
+    moves = dict(move.moves)
+    held = dict(statuses)
+    members = _members(labels)
+    queue = list(range(len(order.links)))  # every link, by its place in ``order``: a heap
+    while queue:
+        link = net.links[order.links[heapq.heappop(queue)]]
+        a = moves.get(int(labels[link.start]), 0)  # how the inlet's part moves
+        b = moves.get(int(labels[link.end]), 0)  # how the outlet's part moves
+        if (a, b) == (0, 0) or link.index == forced.link_index:
             continue
         control = controls.get(link.index)
-        if control is not None and control.fixed:
+        if link.index in built.held_closed or (control is not None and control.fixed):
             continue
-        same = a == b  # one part (the discharge's and the suction's move opposite ways)
-        rises = not same and (a > 0 or b < 0)  # H_inlet − H_outlet may rise
-        falls = not same and (a < 0 or b > 0)  # ... or fall
-        if control is None:
-            if same:
-                continue  # a pipe or branch leg inside one part
-            return False  # a dead branch leg between two parts
-        status = Status.CLOSED if link.index in across else control.status
-        kind = control.kind
-        if status is Status.CLOSED and kind in ("prv", "psv"):
-            data = built.valves[control.component_id]
-            h1, h2 = float(heads[link.start]), float(heads[link.end])
-            if same:
-                if not h1 - h2 <= HTOL:  # opens, or turns active, at some level
-                    return False
-                continue
-            if a != 0 and b != 0:
-                return False
-            unknown: Literal["inlet", "outlet"] = "inlet" if a != 0 else "outlet"
-            known = h2 if a != 0 else h1
-            hset = setpoint_head(built, data, flows)
-            if not (math.isfinite(known) and math.isfinite(hset)):
-                return False
-            bound = _closed_bound(kind, unknown, known, hset)
-            moves = a if a != 0 else b
-            if bound is not None and (bound[0] == "upper") == (moves > 0):
-                return False
-        elif status is Status.CLOSED:
-            if rises:  # check, relief, FCV: H1 − H2 rising; a pump: its gain falling
-                return False
-        elif status is Status.ACTIVE:
-            if kind == "fcv" and falls:
-                return False
-            if kind == "prv" and (b != 0 or a < 0):
-                return False
-            if kind == "psv" and (a != 0 or b > 0):
-                return False
-            if kind == "pump" and not same:
-                return False
-        elif not same:
-            return False  # open, or at its minimum speed: a NORMAL link, inside one part
-        elif kind == "prv" and status is Status.OPEN and a > 0:
-            return False  # its outlet rises to its setting
-        elif kind == "psv" and status is Status.OPEN and a < 0:
-            return False  # its inlet falls to its setting
+        change = _link_change(built, outer, link, control, a, b, held)
+        if change is None or (change == "self" and link.index in skip):
+            continue
+        if (
+            change == "self"
+            and control is not None
+            and a == b
+            and held.get(link.index, control.status) is Status.OPEN
+            and ((control.kind == "prv" and a > 0) or (control.kind == "psv" and a < 0))
+        ):
+            # It turns active at its setting and holds its outlet's (inlet's) side there.
+            split = list(trial)
+            split[link.index] = CLOSED
+            parts = _parts(built, split)
+            kept, feed = (link.end, link.start) if control.kind == "prv" else (link.start, link.end)
+            if int(parts[kept]) in (int(parts[feed]), int(parts[port])):
+                return False  # no bridge, or the pump's own side would be held
+            here = _Move(trial, labels, moves, fixed)
+            if not checks.take():
+                return False  # more moves to check than MOVE_CHECKS: refused
+            if not _drags_freely(
+                built, outer, forced, here, held, port, order, checks, skip | {link.index}
+            ):
+                return False  # up to the setting, something else changes first
+            fixed = {int(parts[v]) for v in range(len(net.nodes)) if int(labels[v]) in fixed}
+            fixed.add(int(parts[kept]))
+            moves = {}  # the move's own parts move again; the drags are made afresh
+            for v in range(len(net.nodes)):
+                way = move.moves.get(int(move.labels[v]), 0)
+                if way and int(parts[v]) not in fixed:
+                    moves[int(parts[v])] = way
+            trial, labels = split, parts
+            held[link.index] = Status.ACTIVE
+            members = _members(labels)
+            queue = list(range(len(order.links)))
+            continue
+        if change == "self" or (a != 0 and b != 0):
+            return False
+        other = int(labels[link.end] if a != 0 else labels[link.start])
+        if other in fixed:
+            return False  # the part that would have to follow may not
+        moves[other] = a if a != 0 else b
+        for v in members[other]:  # only the links of the part that starts moving change
+            for k in order.incident[v]:
+                heapq.heappush(queue, order.rank[k])
     return True
+
+
+def _link_change(
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    link: SolverLink,
+    control: Control | None,
+    a: int,
+    b: int,
+    statuses: Mapping[int, Status],
+) -> Literal["drag", "self"] | None:
+    """How a link's status rule meets a move of its inlet's part by ``a`` and its outlet's by
+    ``b`` (+1 up, −1 down, 0 staying put; not both 0): None where it keeps its status, 'drag'
+    where it changes unless the part that stays put follows the moving one, 'self' where it
+    changes whatever follows (``_drags_freely``). ``statuses``: the trial's, where they differ
+    from the solve's. With the head across it, inlet to outlet, rising (``a`` above ``b``) or
+    falling:
+
+    - a pipe or branch leg: kept inside one part; between two (a dead leg), 'self';
+    - closed (``_REOPENING``'s kinds but a PRV or PSV): one that opens once that head rises (a
+      check or relief valve, an FCV, or a pump as its gain falls), 'drag' as it rises;
+    - a closed PRV or PSV: kept as its inlet falls or its outlet rises; as the other side moves
+      alone, 'drag' where ``_closed_bound`` bounds that side the way it moves; with both sides in
+      one part, 'self' where the head across it is forward by more than Htol (it opens, or turns
+      active, at some level), kept where it is not or is unknown (a closed-off pocket dragged
+      along, placed with no forward head across it); both sides moving apart, 'self';
+    - active: an FCV, 'drag' as that head falls (it opens); a PRV, 'self' where its outlet moves
+      or its inlet falls (it holds its outlet, or opens); a PSV, 'self' where its inlet moves or
+      its outlet rises; a speed-controlled pump holding its setpoint, 'self' between two parts;
+    - open, or at its minimum speed (a NORMAL link): 'self' between two parts; inside one, an
+      open PRV whose part rises reaches its setting and turns active, as an open PSV whose part
+      falls does: 'self' (``_drags_freely`` lets such a valve passing flow hold its side)."""
+    same = a == b
+    rises = not same and (a > 0 or b < 0)  # H_inlet − H_outlet rises
+    falls = not same and (a < 0 or b > 0)  # ... or falls
+    if control is None:
+        return None if same else "self"
+    status = statuses.get(link.index, control.status)
+    kind = control.kind
+    heads = outer.gga.heads
+    if status is Status.CLOSED and kind in ("prv", "psv"):
+        h1, h2 = float(heads[link.start]), float(heads[link.end])
+        if same:
+            if not (math.isfinite(h1) and math.isfinite(h2)):
+                return None  # a dragged closed-off pocket: placed with no forward head across
+            return None if h1 - h2 <= HTOL else "self"
+        if a != 0 and b != 0:
+            return "self"
+        if falls:
+            return None  # its inlet falls or its outlet rises: a closed PRV or PSV stays closed
+        unknown: Literal["inlet", "outlet"] = "inlet" if a != 0 else "outlet"
+        known = h2 if a != 0 else h1
+        hset = setpoint_head(built, built.valves[control.component_id], outer.gga.flows)
+        if not (math.isfinite(known) and math.isfinite(hset)):
+            return "drag"
+        bound = _closed_bound(kind, unknown, known, hset)
+        if bound is not None and (bound[0] == "upper") == ((a if a != 0 else b) > 0):
+            return "drag"
+        return None
+    if status is Status.CLOSED:
+        return "drag" if rises else None
+    if status is Status.ACTIVE:
+        if kind == "fcv":
+            return "drag" if falls else None
+        if kind == "prv":
+            return "self" if b != 0 or a < 0 else None
+        if kind == "psv":
+            return "self" if a != 0 or b > 0 else None
+        return None if same else "self"  # a speed-controlled pump holding its setpoint
+    if not same:
+        return "self"
+    if status is Status.OPEN and ((kind == "prv" and a > 0) or (kind == "psv" and a < 0)):
+        return "self"
+    return None
 
 
 def _anchored(
@@ -868,73 +1221,124 @@ def _anchored(
     return anchored
 
 
-_REOPENING = ("check", "fcv", "pump", "prv", "psv")
-"""The kinds whose rule, open at zero flow, a lower head across the pump can only reopen by
-moving their outlet down or their inlet up relative to the other (``_lower_may_hold``): a check
-valve and an FCV pass forward flow, a pump delivers once its gain falls below its shutoff, an
-open PRV or PSV passes flow from inlet to outlet. A relief valve, and a PRV or PSV active at its
-setting, hold an absolute pressure; they are not reopened."""
+_REOPENING = ("check", "relief", "fcv", "pump", "prv", "psv")
+"""The one-way kinds, whose rules pass no reverse flow: at zero flow each sits where it would pass
+flow once the head across it, inlet to outlet, rises (a check valve; a relief valve, whose rule
+is the check valve's on the EGL difference with its set pressure's head h_set as the cracking
+head, ``status``: relative, check-like with h_set, not an absolute pressure; an FCV; a pump, as
+its gain falls below its shutoff; an open PRV or PSV), and it passes nothing while that head
+falls. ``_lower_may_hold`` reopens one open at zero flow where a lower head across the pump
+would raise the head across it, and ``_moves_freely`` takes each at zero flow as a constraint
+between the parts it joins, not a join (docs/proposals/solver-limits.md §6.1 B2-2, B2-3). Of
+these, only a PRV or PSV active at its setting holds an absolute pressure at zero flow."""
+
+
+def _shut_at_zero(built: BuiltNetwork, control: Control, tolerance: float) -> bool:
+    """Whether ``control`` is an FCV whose setpoint is zero (to within ``tolerance``): open at
+    zero flow, it holds any forward head across it once active, passing nothing
+    (``_lower_may_hold``)."""
+    if control.kind != "fcv":
+        return False
+    component = built.valves[control.component_id].component
+    assert isinstance(component, ControlValve)
+    return abs(component.setpoint) <= tolerance
 
 
 def _lower_may_hold(
-    built: BuiltNetwork, outer: OuterLoopResult, forced: Forced, cut: FlowLimit
+    built: BuiltNetwork, outer: OuterLoopResult, forced: Forced, cut: FlowLimit, allowance: float
 ) -> bool:
     """Whether a head across the pump below the solve's may hold at this flow too, every flow as
     solved (``_closed_at_limit``; docs/proposals/loose-ends.md §2 SC-3, the skeptics' second and
-    third reviews of 2026-11-28 and 2026-11-29).
+    third reviews of 2026-11-28 and 2026-11-29; solver-limits.md §6.1 B2-3).
 
-    The test starts from a trial of ``outer.states``. The elements across ``cut`` that pass no
-    flow are held open at zero flow (NORMAL: a level on one side is then the level on the
-    other, so each blocks the move that would make it pass flow, unless its far side can
-    follow). Every other element that passes no flow is closed (``_flow_tolerance``; one whose
-    status the user set keeps it, and links held closed stay closed). If a port of the pump then
-    lies in a part whose level nothing fixes (``_anchored``: decided from the trial's parts, not
-    from the inner solve's topology check, which stops at the first problem in link order and
-    can list another valve; the skeptics' fourth review, 2026-11-29), that part is bounded only
-    by elements that pass nothing, or by control valves holding a flow.
+    The test starts from a trial of ``outer.states`` in which every element passing no flow
+    (``_flow_tolerance``; one whose status the user set keeps it, and links held closed stay
+    closed) is closed, the elements across ``cut`` among them (one its rule closed stays so: it
+    may move away from its far side). If a port of the pump then lies in a part whose level
+    nothing fixes (``_anchored``: decided from the trial's parts, not from the inner solve's
+    topology check, which stops at the first problem in link order and can list another valve;
+    the skeptics' fourth review, 2026-11-29), that part is bounded only by elements that pass
+    nothing, or by control valves holding a flow.
 
     That part could move: the discharge's part down, the suction's part up, which lowers the
     head. An anchored part (a reservoir, a reference node, or a head an active PRV or PSV holds
-    against an anchored part) stays where it is. An element this trial closed that was open at
-    zero flow, of a kind in ``_REOPENING``, is reopened (NORMAL) where that move would raise the
-    head across it, inlet to outlet: it would pass flow, so it blocks the move. The test repeats
-    until both ports' parts are anchored (no lower head holds, as far as such moves go) or
-    nothing more reopens (a lower head may hold).
+    against an anchored part) stays where it is, and so does a pocket (a part with neither a
+    fixed level nor a port of the pump) unless an element at its switch drags it. The trial
+    gives back only what that move forces:
+    - an element closed here that was open at zero flow, of a kind in ``_REOPENING`` (a relief
+      valve too, whose rule is relative), is reopened (NORMAL) where the move would raise the
+      head across it, inlet to outlet: it would pass flow, so it joins the moving part to the
+      part on its far side, which then holds it where that part is anchored, or is dragged
+      along where it is a pocket;
+    - a PRV active at zero flow whose outlet's part falls against an anchored inlet's part, or
+      a PSV whose inlet's part rises against an anchored outlet's, is restored to its held state:
+      it would pass flow to hold its setting, and holds its side's level;
+    - a Crane branch leg passing no flow beside a flow through its branch, closed here too (the
+      solver holds such a leg at zero flow anywhere in its zero-flow band, ``status._dead_band``,
+      TSD §5.4, so the line beside it may move that far with the far side staying put: the
+      adversarial review's BE-ADV-2), is reopened where the move takes its port past the band's
+      end within ``allowance`` of where it lies: D6's allowance on the head
+      (``_closed_at_limit``), spent leg by leg (the legs by branch id, an order the project's
+      listing does not set), so that a foot claimed so lies within D6 of the lowest head that
+      holds (the same answer, CLAUDE.md D13).
+    The test repeats until both ports' parts are anchored (no lower head holds, as far as such
+    moves go), or a reopening the move forced joins them into one part (the two moves
+    contradict, so none holds), or nothing more is given back (a lower head may hold). Where the
+    trial itself leaves both ports in one part that nothing fixes, before any move, the test
+    refuses.
 
-    Four conservative choices refuse some verticals that hold only upward (a refusal keeps the
+    Two conservative choices refuse some verticals that hold only upward (a refusal keeps the
     head as solved, 1.6.2's answer):
-    - an element touching a part with neither of the pump's ports (a pocket, free to move
-      either way) is left closed;
-    - an element closed by its rule with some margin is left closed;
-    - an element of a kind outside ``_REOPENING`` is left closed;
-    - where the cut's elements, held open, join both of the pump's ports into one part that
-      nothing fixes, the test refuses without reopening anything: the two moves contradict.
-      A duty and a standby pump between the same headers, fed by an assigned supply, whose
-      discharge's level is held only through a PSV and a check valve that pass nothing, loses
-      a true vertical so (the anchor check of 2026-11-29).
+    - an element closed by its rule with some margin is left closed, so lower heads within the
+      margin count as holding (a relief valve closed with a margin across a standby: heads within
+      it hold);
+    - an element of a kind outside ``_REOPENING`` is left closed.
+    An FCV whose setpoint is zero (to within ``_flow_tolerance``) is left closed too: reopened, it
+    turns active at zero flow and holds any forward head across it, passing nothing, so it joins
+    nothing, and lower heads hold (the skeptics' network J2, its FCV of setpoint 0 across the
+    cut open at zero flow, claimed 'lower' where heads 1 m below hold: the review of B-engine,
+    BE-J2, older than 1.6.7).
 
     Examples it refuses: a second one-way element at zero flow that closes as the pump's other
     side moves, a pocket with nothing fixing it behind an element of the cut, and a floor equal
     to the limit that ``flow_limit``'s two cuts do not see. Examples it keeps vertical: a standby
-    fed through a double check valve, or by a standby pump with its discharge check, where the
-    second element reopens."""
+    fed through a double or triple check valve, by a standby pump with its foot and discharge
+    check valves, or through a PRV or a relief valve and a check valve, where an element
+    reopens or the PRV is restored; and a duty and a standby pump between the same headers,
+    where the standby, reopening, joins the two ports' parts."""
     tolerance = _flow_tolerance(outer)
     flows = outer.gga.flows
     net = built.network
     across = {c.component_id for c, _ in cut.elements}
     trial = list(outer.states)
     reopening: list[Control] = []
+    holding: list[Control] = []  # PRVs and PSVs active at their settings, passing no flow
     for c in outer.controls.values():
         if c.fixed or c.link in built.held_closed or abs(float(flows[c.link])) > tolerance:
             continue
-        if c.component_id in across:
-            if c.status is not Status.CLOSED:  # one its rule closed may move away from its far side
-                trial[c.link] = NORMAL
-        else:
-            trial[c.link] = CLOSED
-            if c.status is Status.OPEN and c.kind in _REOPENING:
+        if c.component_id in across and c.status is Status.CLOSED:
+            continue  # one its rule closed may move away from its far side
+        trial[c.link] = CLOSED
+        if c.status is Status.OPEN and (c.component_id in across or c.kind in _REOPENING):
+            if not _shut_at_zero(built, c, tolerance):
                 reopening.append(c)
+        elif c.status is Status.ACTIVE and c.kind in ("prv", "psv"):
+            holding.append(c)
+    heads = outer.gga.heads
+    banded: list[tuple[SolverLink, float, float]] = []  # legs, their ports' room down and up, m
+    for _, tracker in sorted(outer.branches.items()):
+        for port, k in tracker.geometry.legs.items():
+            if trial[k].mode is not LinkMode.NORMAL or abs(float(flows[k])) > tolerance:
+                continue
+            band = _dead_band(built, dataclasses.replace(tracker, dead_leg=port), flows, heads)
+            if band is None:
+                continue  # no flow through the branch, or no cited correlation: no band
+            low, high = band.limits
+            at = float(heads[net.links[k].end])
+            trial[k] = CLOSED
+            banded.append((net.links[k], at - low, high - at))
     discharge, suction = net.node_index[forced.discharge], net.node_index[forced.suction]
+    forced_back = False  # a reopening or a restoring the move forced
     while True:
         labels = _parts(built, trial)
         fixed = _anchored(built, trial, labels)
@@ -942,7 +1346,7 @@ def _lower_may_hold(
         if down in fixed and up in fixed:
             return False  # the head across the pump is fixed
         if down == up:
-            return True  # one part: taken as able to move
+            return not forced_back  # one part: free, unless a reopening joined it
         move = dict.fromkeys(fixed, 0)
         if down not in fixed:
             move[down] = -1
@@ -952,13 +1356,40 @@ def _lower_may_hold(
         for c in reopening:
             link = net.links[c.link]  # inlet -> outlet
             a, b = move.get(int(labels[link.start])), move.get(int(labels[link.end]))
+            if (a is None) != (b is None):  # a pocket on one side: it stays put
+                a, b = a or 0, b or 0
             if a is not None and b is not None and a > b:  # the head across it would rise
                 opened.append(c)
-        if not opened:
+        joined = []
+        for item in banded:
+            leg = item[0]  # centre -> port
+            a, b = move.get(int(labels[leg.start])), move.get(int(labels[leg.end]))
+            if (a is None) != (b is None):  # a pocket on one side: it stays put
+                a, b = a or 0, b or 0
+            if a is None or b is None or a == b:
+                continue
+            room = item[1] if a > b else item[2]  # how far its port may go inside the band
+            if room <= allowance:  # it leaves the band within D6: it would pass flow
+                allowance -= room
+                joined.append(item)
+        restored = []
+        for c in holding:
+            link = net.links[c.link]
+            a, b = move.get(int(labels[link.start])), move.get(int(labels[link.end]))
+            if (c.kind == "prv" and (a, b) == (0, -1)) or (c.kind == "psv" and (a, b) == (1, 0)):
+                restored.append(c)  # it would pass flow to hold its setting
+        if not opened and not restored and not joined:
             return True
         for c in opened:
             trial[c.link] = NORMAL
             reopening.remove(c)
+        for item in joined:
+            trial[item[0].index] = NORMAL
+            banded.remove(item)
+        for c in restored:
+            trial[c.link] = outer.states[c.link]
+            holding.remove(c)
+        forced_back = True
 
 
 def _closed_at_limit(
@@ -968,6 +1399,7 @@ def _closed_at_limit(
     limit: FlowLimit,
     head: float,
     known: tuple[float, float] | None = None,
+    checks: "_Checks | None" = None,
 ) -> tuple[str, PointReason] | None:
     """Why a converged point at the flow limit (``_at_limit``) has an undetermined head, in words
     and as data, where every element across the cut passes nothing that way, else None
@@ -982,11 +1414,12 @@ def _closed_at_limit(
     aside, is one of its elements (``flow_limit`` takes each side as what unlimited ways reach),
     so closing those may leave the pump's side of it with no fixed pressure, where the forced
     flow and the assigned flows meet (``_close_cut``). Where it does, and that side can move any
-    distance the way that raises the head with no element changing its status
-    (``_free_to_move``), every head across the pump at or above ``head`` holds too, so the bound
-    is 'lower', as at a series FCV's switch. There is no finding where something else fixes that
-    pressure, where some element bounds the move (a PRV passing an assigned supply into the
-    discharge's side: only a segment of heads holds), or where heads below ``head`` may hold too
+    distance the way that raises the head with no element changing its status (the move engine,
+    ``_moves_freely``, direction +1: docs/proposals/solver-limits.md §6.1 B2-2), every head
+    across the pump at or above ``head`` holds too, so the bound is 'lower', as at a series
+    FCV's switch. There is no finding where something else fixes that pressure, where some
+    element bounds the move (a PRV passing an assigned supply into the discharge's side: only a
+    segment of heads holds), or where heads below ``head`` may hold too
     (``_lower_may_hold``: a part of the pump's side bounded only by elements passing nothing, a
     floor equal to the limit among them; or ``known``, a head and D6's allowance that a steady
     state at this flow is known to have, below ``head`` by more than the allowance, the duty
@@ -994,16 +1427,23 @@ def _closed_at_limit(
     which no one-sided bound says (the skeptics' reviews of 2026-11-28). The elements named are
     those passing no flow open or at their setting with a port on the pump's side so cut off, in
     id order (one its rule already closed stays closed at every higher head). A cut that holds an
-    FCV passing its setpoint is ``_at_switch``'s and ``_held_open_switch``'s, not this."""
+    FCV passing its setpoint is ``_at_switch``'s and ``_held_open_switch``'s, not this.
+    ``checks``: the moves the point's tests may still check (``MOVE_CHECKS``; a fresh budget
+    where None)."""
     cut = _close_cut(built, outer, forced, limit)
     if cut is None:
         return None
     if known is not None and not known[0] >= head - known[1]:
         return None  # a lower head holds there: the case's own solve has it
-    if _lower_may_hold(built, outer, forced, limit):
+    allowance = max(D6_RTOL * abs(head), D6_HEAD_FLOOR)
+    if _lower_may_hold(built, outer, forced, limit, allowance):
         return None  # heads below the solve's may hold too, which no one-sided bound says
-    if not _free_to_move(built, outer, forced, cut):
-        return None
+    statuses = {c.link: Status.CLOSED for c in cut.across}
+    checks = _Checks() if checks is None else checks
+    if not _moves_freely(
+        built, outer, forced, cut.trial, cut.labels, cut.cut_off, statuses, 1, checks
+    ):
+        return None  # the move is not shown free: a segment, a conservative refusal or the budget
     named = list(cut.named)
     kinds = [kind for kind in RULES if any(c.kind == kind for c in named)]
     rules = "; ".join(RULES[kind] for kind in kinds)
@@ -1060,11 +1500,21 @@ class _Solved:
     suction_egl: float | None = None
     """'head': EGL at the suction, m, where its level is determined (not on a floating
     section, not closed off); None otherwise."""
+    kept_switch: KeptSwitch | None = None
+    """'head': a control valve in series at its switch whose claim the move engine refused
+    (``_at_switch``, ``KeptSwitch``)."""
 
 
-def _read(built: BuiltNetwork, forced: Forced, q: float, outer: OuterLoopResult) -> _Solved:
+def _read(
+    built: BuiltNetwork,
+    forced: Forced,
+    q: float,
+    outer: OuterLoopResult,
+    checks: "_Checks | None" = None,
+) -> _Solved:
     """The head of the point at flow q from one solve with the forced element carrying q, or
-    why it has none (module docstring)."""
+    why it has none (module docstring). ``checks``: the moves the point's tests may still check
+    (``MOVE_CHECKS``; a fresh budget where None)."""
     net = built.network
     suction, discharge = net.node_index[forced.suction], net.node_index[forced.discharge]
     if not outer.converged:
@@ -1084,11 +1534,11 @@ def _read(built: BuiltNetwork, forced: Forced, q: float, outer: OuterLoopResult)
         if suction in section and section[suction] == section.get(discharge):
             head = shift[discharge] - shift[suction]
     if not starved and not free_level and math.isfinite(head):
-        switch = _at_switch(built, outer, forced, q, head)
-        if switch is None:
+        switch = _at_switch(built, outer, forced, q, head, _Checks() if checks is None else checks)
+        if switch is None or isinstance(switch, KeptSwitch):
             h_s = float(gga.heads[suction])
             level = math.isfinite(h_s) and suction not in floating
-            return _Solved(head, "head", suction_egl=h_s if level else None)
+            return _Solved(head, "head", suction_egl=h_s if level else None, kept_switch=switch)
         return _Solved(None, "switch", switch[0], reason=switch[1])
     closing = tuple(_closing(built, outer, forced))
     if starved:
@@ -1104,6 +1554,7 @@ def _held_open_switch(
     *,
     tolerance: float,
     max_iterations: int,
+    checks: "_Checks",
 ) -> _Solved | None:
     """A point at the limit, or at its floor (``_at_limit``), whose FCV across the cut sits at
     its switch, else None. Where the cut is the least, every steady state there passes each FCV
@@ -1115,12 +1566,17 @@ def _held_open_switch(
     while the FCV passes its setpoint (``_fcv_at_setpoint``), with a determined head or another
     valve at its switch (``_read``), that state is one the rules allow, and the FCV is at its
     switch where nothing fixes the pressure between it and the pump (``_switch_message``). Where
-    the cut is not the least (``flow_limit`` takes the smaller of two cuts, an upper bound, not
-    the most any steady state carries), a held FCV can pass more than its setpoint, a state the
-    rules never reach: what is read there, another valve at its switch included, is no finding,
-    and the next FCV of the cut is tried (the review of 2026-11-26, AC-1; docs/proposals/
-    open-defects-2.md §7). A network that carries no steady state there even so (a PRV beyond
-    the FCV that passes nothing) keeps its result."""
+    the move engine refuses that claim (something may bound the pressure the FCV frees, so that
+    only a segment of heads holds, or the move takes more than the point's ``checks``;
+    docs/proposals/solver-limits.md §6.1 B2-5), that state's head
+    is the point's, the FCV kept (``KeptSwitch``): it is a steady state the rules allow, where
+    the point would otherwise keep a result with no head. Where the cut is not the least
+    (``flow_limit`` takes the smaller of two cuts, an upper bound, not the most any steady state
+    carries), a held FCV can pass more than its setpoint, a state the rules never reach: what is
+    read there, another valve at its switch included, is no finding, and the next FCV of the cut
+    is tried (the review of 2026-11-26, AC-1; docs/proposals/open-defects-2.md §7). A network
+    that carries no steady state there even so (a PRV beyond the FCV that passes nothing) keeps
+    its result."""
     for control, capacity in limit.elements:
         if control.kind != "fcv" or capacity <= 0.0:
             continue
@@ -1132,13 +1588,15 @@ def _held_open_switch(
             held_open=(control.component_id,),
             forced_links=forced.links(q),
         )
-        read = _read(built, forced, q, held)
+        read = _read(built, forced, q, held, checks)
         if read.kind not in ("head", "switch") or not _fcv_at_setpoint(built, held, control):
             continue  # no steady state, or the held FCV open above its setpoint: none to read
         if read.head is None:  # 'switch': another valve at its switch in a state the rules allow
             return read
         what = f"FCV '{control.component_id}' passes exactly its setpoint flow"
-        switch = _switch_message(built, held, forced, control, what, read.head)
+        switch = _switch_message(built, held, forced, control, what, read.head, checks)
+        if isinstance(switch, KeptSwitch):
+            return dataclasses.replace(read, kept_switch=switch)
         if switch is not None:
             return _Solved(None, "switch", switch[0], reason=switch[1])
     return None
@@ -1316,6 +1774,7 @@ def system_curve_points(
             None if previous is None else "solve" if previous is warm else "previous_point"
         )
         opened = False
+        checks = _Checks()  # the moves this point's tests may check (MOVE_CHECKS)
         below = _below_floor(float(q), limit)
         beyond = below or _beyond_limit(float(q), limit)  # no steady state carries it
         try:
@@ -1337,7 +1796,7 @@ def system_curve_points(
                     forced_links=links,
                 )
                 cold = True
-            solved = _read(built, forced, q, outer)
+            solved = _read(built, forced, q, outer, checks)
             found = ("head", "switch")  # a head, or the finding that it is undetermined
             retry = way_through and not beyond and solved.kind not in found
             if retry and not cold:
@@ -1348,7 +1807,7 @@ def system_curve_points(
                     forced_flows=pumps,
                     forced_links=links,
                 )
-                read = _read(built, forced, q, again)
+                read = _read(built, forced, q, again, checks)
                 if read.kind in found:
                     outer, solved, retry = again, read, False
             if retry and can_open:
@@ -1361,7 +1820,7 @@ def system_curve_points(
                     forced_links=links,
                 )
                 opened = True
-                read = _read(built, forced, q, start_open)
+                read = _read(built, forced, q, start_open, checks)
                 if read.kind in found:
                     outer, solved, retry = start_open, read, False
             at = next((b for b in (limit, limit.floor) if b and _at_limit(float(q), b)), None)
@@ -1373,11 +1832,12 @@ def system_curve_points(
                     at,
                     tolerance=tolerance,
                     max_iterations=max_iterations,
+                    checks=checks,
                 )
                 solved = switch or solved  # the next point continues from ``outer``
             elif at is limit and solved.head is not None:
                 rise = known[1:] if known and _at_limit(known[0], limit) else None
-                closed = _closed_at_limit(built, outer, forced, limit, solved.head, rise)
+                closed = _closed_at_limit(built, outer, forced, limit, solved.head, rise, checks)
                 if closed is not None:  # the next point continues from ``outer``
                     solved = _Solved(None, "switch", closed[0], reason=closed[1])
         except SolveDeadlineError as exc:
@@ -1394,7 +1854,12 @@ def system_curve_points(
         if solved.head is not None:
             points.append(
                 SystemCurvePointResult(
-                    float(q), solved.head, True, "", npsh_available=npsha(solved)
+                    float(q),
+                    solved.head,
+                    True,
+                    "",
+                    npsh_available=npsha(solved),
+                    kept_switch=solved.kept_switch,
                 )
             )
         else:

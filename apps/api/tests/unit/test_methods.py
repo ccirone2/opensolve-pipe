@@ -14,6 +14,7 @@ from opensolve_pipe.models.results import MethodsSummary
 from opensolve_pipe.services.solver import METHOD_CHANGELOG, METHOD_VERSION, solve_project
 from opensolve_pipe.services.solver.gga import CONTINUITY_RTOL, ENERGY_TOL
 from opensolve_pipe.services.solver.status import HTOL, MAX_OUTER_ITERATIONS, QTOL
+from opensolve_pipe.services.solver.system_curve import MOVE_CHECKS
 
 from .helpers import make_project, two_reservoirs
 
@@ -598,9 +599,11 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     of a plain singular step (SB-2), a check valve whose cracking head is not a finite number
     (SB-3), an active PRV or PSV whose held head overflows (SB-4) and a plate's reading at a
     reported flow of 0 (OP-1/OP-2); each item says what it did before, with its measured
-    examples and counts, what still fails, and the deadline's price. The closing item says that
-    nothing else changes, as the corpus comparison is to confirm. The 1.6.6 entry keeps its
-    words."""
+    examples and counts, what still fails, and the deadline's price. Slice B-engine (§6.1)
+    changes system-curve points: its item says what the one move test admits and refuses, what
+    1.6.6 did, the component-order fix and the duty check's words at a switch it keeps. The
+    closing item says that nothing else changes, as the corpus comparison is to confirm. The
+    1.6.6 entry keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
@@ -617,6 +620,7 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         cracking,
         held,
         reading,
+        verticals,
         unchanged,
     ) = entry["changes"]
     # D2: a slow, steady decline far from the root
@@ -1018,20 +1022,137 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     for item in (bridges, plain_singular, cracking, held, reading):
         # no text prints inf or nan (CLAUDE.md D10)
         assert not re.search(r"\b(inf|nan|infinity)\b", item, re.IGNORECASE), item
-    # Nothing else changes: solved values change only as the items above say.
+    # Slice B-engine (§6.1): one move test for every vertical, worded as the review asks (a
+    # control valve of any of the three kinds, claimed only where nothing bounds the move); the
+    # layouts it admits; the move budget, per point, the moves counted as sets (the review of
+    # B-engine, F4), their cost and the request's budget (BE-COST), the order nearest the pump
+    # first (BE-ORDER, F1) and a switch withdrawn past it (BE-ADV-3); the Crane band
+    # (BE-ADV-2) and the FCV of setpoint 0 (BE-J2); the component-order fix, where it shows
+    # (F5); what it refuses, measured, the over-claim apart (F4); the switch's history (F3);
+    # and the duty check's words at a switch it keeps
+    assert verticals.startswith(
+        "System curves: one move test now decides every vertical, every head on one side of a "
+        "point's holding at its flow. A control valve (FCV, PRV or PSV) at its switch is "
+        "claimed only where nothing bounds the move: where the pressure it frees, held active, "
+        "can move any distance with no element changing its status; at the flow limit, so are "
+        "the elements across the cut, closed."
+    )
+    assert "bounds the move only where its own rule would change" in verticals
+    assert "(on 1.6.6 such a part counted as fixed)" in verticals
+    assert "only the parts of the pump's ports that the cut or the valve frees move" in verticals
+    assert "once everything has been shown to move up to that setting" in verticals
+    assert "after which a part dragged along only by that side stays put with it" in verticals
+    assert (
+        "The elements nearest the pump are met first, whatever order the project lists them in, "
+        "and each set of such valves that may have reached its setting on the way is checked (so "
+        "every order in which they may reach their settings is), up to "
+        f"{MOVE_CHECKS} moves for a point: n PRVs in series take n + 1, n zones of one off a "
+        "header 2^n and k zones of m in series (m + 1)^k; past that the move counts as bounded "
+        "and the point keeps its head"
+    ) in verticals
+    assert (
+        "(at a control valve's switch, which 1.1.0 to 1.6.6 claimed, a true vertical is withdrawn "
+        "so: 9 zones of one behind an FCV)"
+    ) in verticals
+    assert (
+        "Each move checks each link a bounded number of times and checks the request's time "
+        "budget, so a point whose budget runs out in the test is not computed"
+    ) in verticals
+    assert "each order in which such valves may reach their settings" not in verticals
+    for layout in (
+        "pockets (a dead end behind a PRV open at zero flow)",
+        "PRVs or PSVs held at their setting (a standby fed through a PRV and a check valve)",
+        "relief valves at their set difference (a relief valve and a check valve",
+        "standby pumps between the same headers as the duty",
+        "open PRVs or PSVs that turn active on the far side",
+        "a triple check valve",
+        "a standby pump with its foot and discharge check valves",
+    ):
+        assert layout in verticals
+    assert "so it reopens against a lower head as a check valve does" in verticals
+    assert "where 1.6.6 left it closed" in verticals
+    assert "each of which kept one head on 1.6.6" in verticals
+    assert "in the design's 1,500 random networks, 30 limit points became verticals" in verticals
+    assert (
+        "(heads 0.05, 1, 10, 100 and 1,000 m above holding, scaled for heads above 1,000 m, none "
+        "0.05 m or 1 m below)"
+    ) in verticals
+    assert "every head from 0.05 m to 1,000 m above holding" not in verticals
+    assert "none of the 146 verticals claimed there is false" in verticals
+    # BE-ADV-2: a Crane leg at zero flow holds the line within its band
+    assert (
+        "The test of heads below now takes a tee's or wye's branch leg that passes no flow "
+        "beside a flow through its branch (Crane's loss model, a tee's default) to hold the line "
+        "anywhere in its zero-flow band"
+    ) in verticals
+    assert "a foot is claimed only where the line leaves every such band within D6" in verticals
+    assert "Random seed 20707's limit point" in verticals
+    assert "unit_network_b's and unit_network_c's PU9" in verticals
+    assert "keep their heads so, as do their one-member groups' limit points" in verticals
+    # BE-J2
+    assert (
+        "An FCV of setpoint 0 open at zero flow across the cut is no longer taken to reopen "
+        "against a lower head"
+    ) in verticals
+    assert "the skeptics' network J2" in verticals
+    assert (
+        "(its limit point solved alone, where the limit lies between those flows, does not "
+        "converge in either order, as on 1.6.6)"
+    ) in verticals
+    assert "gives the vertical in either order" in verticals  # B2-4: the order dependence fixed
+    assert "(the review's network ORD2:" in verticals
+    assert "a network whose point at the flow limit, where that is one of the curve's" in verticals
+    assert "about 7.9 m in the skeptics' network Q3" in verticals
+    assert "where 1.1.0 to 1.6.6 claimed every higher head (at a limit point from 1.6.2)" in (
+        verticals
+    )
+    assert "where 1.6.2 to 1.6.6 claimed" not in verticals
+    assert "at an FCV of the cut held open at the limit, that state's head" in verticals
+    assert "2 limit points of the 1,500 random networks" in verticals
+    assert (
+        "1 /system-curve point of 253,833 (fuzzfc_10640 PU11's limit point, and its one-member "
+        "group's) and 2 one-member pump-group duty points (fuzz_2237 and its copy unit_seed2237); "
+        "fuzz_2970's duty point, an over-claim, is withdrawn (a head 17.95 m above it does not "
+        "hold)"
+    ) in verticals
+    assert (
+        "'a control at its switch: heads from the curve's up to at least the duty's hold'"
+    ) in verticals
+    assert "(down to, where the valve's heads lie below)" in verticals
+    assert (
+        "does not agree (fuzz_2237, unit_seed2237 and fuzz_2970, which agreed on a vertical part "
+        "on 1.6.6)"
+    ) in verticals
+    # The merge of B-engine with slices A, C and F4 (solver-limits.md §10): a check the kept
+    # switch words solves no first start, so the allowance and the bound count only the solves
+    # the curve's points use (test_system_curve_move_engine.py).
+    assert (
+        "the duty's first start alone, from the case's own state, which words only a "
+        "disagreement with no valve kept, is then not solved, so that the curve's search "
+        "allowance and the request's bound on the run again, and their methods items, count "
+        "only the solves its points use"
+    ) in verticals
+    # Nothing else changes: solved values change only as the items above say: for the pumps of
+    # slice A's item, the solves of slice C's that converge or read anew, and the system-curve and
+    # pump-group points and duty checks of slice B-engine's, the item above.
     assert unchanged.startswith(
         "Apart from the items above that change values (the pumps searched from a first "
         "crossing, the solves that now converge with bridge steps, the check valves whose "
-        "cracking head is not a finite number and the plates' readings at a reported flow of 0), "
+        "cracking head is not a finite number, the plates' readings at a reported flow of 0 "
+        "and the system-curve and pump-group points and duty checks of the item above), "
         "words only: where no search finds a crossing from which the solve converges and no run "
         "again with bridge steps stands, no flow, head, pressure, status, flag code or flag "
         "detail of a solve changes, but the NOT_CONVERGED details of a singular step that names "
         "no lost weight,"
     )
+    assert "the system-curve and pump-group points and duty checks of the item above)" in (
+        unchanged
+    )
     # A system-curve or group-curve point's words follow the items above (D4b, measured on one
     # /system-curve point); its values, reason code and component list do not change, apart from
-    # the search its solves take as a solve does.
-    assert "nor any value, reason code or component list of a point" in unchanged
+    # the search its solves take as a solve does, its run again with bridge steps and the
+    # verticals of the item above.
+    assert "nor any value, reason code or component list of another point" in unchanged
     assert (
         "(whose solves at each flow search such a pump, up to the curve's allowance, and run "
         "again with bridge steps, up to the request's bound, as a solve does)"
@@ -1039,11 +1160,12 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # ... but the searches' time can run a request out of its budget (ADVERSARIAL-2), and so can
     # the runs again's (slice C, SB-1: a failed one costs up to about 3.6 s, the request's bound
     # stops later ones only after it, and runs again that converge are not bounded; the merge of
-    # slices A and C)
+    # slices A and C), and so can the move tests' of slice B-engine's item (BE-COST: a /solve of
+    # 8 PRV zones and 965 pockets 3.8 s, 2.3 s on bcdc71d; the merge of B-engine, its integrator)
     assert (
-        "except where the time the searches or the runs again with bridge steps take runs the "
-        "request out of its time budget (a solve then ends with the budget error, a point of a "
-        "curve is not computed)"
+        "except where the time the searches, the runs again with bridge steps or the move tests "
+        "of the item above take runs the request out of its time budget (a solve then ends with "
+        "the budget error, a point of a curve is not computed)"
     ) in unchanged
     assert "whose messages change only as the items above say" in unchanged
     # ... and a run from a crossing replaced adds its own counts (TRACEABILITY-2)

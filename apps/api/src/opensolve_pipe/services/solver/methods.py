@@ -88,6 +88,7 @@ from .status import (
     SearchMiss,
     SearchTrigger,
     cracking_head_overflows,
+    rerun_bound_reason,
 )
 from .system_curve import DEFAULT_RANGE_FACTOR, MOVE_CHECKS
 from .valves import IDEAL_CONTROL_VALVE
@@ -719,9 +720,9 @@ def _unresolved_words(rules: Sequence[UnresolvedRule]) -> str:
 def _bridge_items(outer: OuterLoopResult) -> list[str]:
     """The methods item of a solve run again with bridge steps (``status.run_outer_loop``, step
     4; ``OuterLoopResult.bridge_rerun``), saying what triggered it and which answer stands and
-    why, or, where the request's bound kept it from running again, that it did not and why
-    (``status.RerunBound``; the slice's review, F4); none otherwise (the slice's review, W1 and
-    W4)."""
+    why, or, where the bound of its request or call kept it from running again, that it did not
+    and why (``status.RerunBound``, ``status.rerun_bound_reason``; the slice's review, F4, and
+    F4-F1); none otherwise (the slice's review, W1 and W4)."""
     if outer.bridge_rerun is None:
         return []
     again = (
@@ -731,6 +732,11 @@ def _bridge_items(outer: OuterLoopResult) -> list[str]:
     both = f"the iterations of {runs_counted(outer)} counted."
     unresolved = (
         _unresolved_words(outer.bridge_unresolved) if outer.bridge_rerun == "unresolved" else ""
+    )
+    left_out = (
+        rerun_bound_reason(*outer.left_out_by, owner="this")
+        if outer.left_out_by is not None
+        else rerun_bound_reason("request", None, owner="this")
     )
     stands = {
         "converged": (
@@ -762,10 +768,8 @@ def _bridge_items(outer: OuterLoopResult) -> list[str]:
         ),
         "left_out": (
             "Its first run did not converge and met a singular Newton step on which a bridge "
-            "step was available; it was not run again taking bridge steps: an earlier solve of "
-            "this request ran again without a converged answer that stands, after which no solve "
-            "of the request runs again (status.rerun_bound), and the first run's answer stands as "
-            "it was."
+            f"step was available; it was not run again taking bridge steps: {left_out}, and the "
+            "first run's answer stands as it was."
         ),
     }[outer.bridge_rerun]
     return [f"{BRIDGE_STEPS} {stands}"]
@@ -871,7 +875,7 @@ def methods_summary(
             " With assigned-flow nodes, the cut counts their flows as fixed demands and supplies "
             "(Gale): a demand on the pump's side of the cut takes part of the forced flow, and "
             "one beyond it adds to what the cut must pass. Read the other way, the cut bounds the "
-            "flow from below: a flowing point below the least flow that assigned flows need "
+            "flow from below: a point below the least flow that assigned flows need "
             "through the pump (a demand on its discharge side that a one-way element keeps every "
             "reservoir and reference node from feeding, or a supply on its suction side that one "
             "keeps from draining) has no steady state either and is not solved again, and one at "

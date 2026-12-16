@@ -123,12 +123,16 @@ runs above end not converged and an inner solve met such a step on which a bridg
 available (``gga.bridge_step``: every dangling bridge cut, its far part's flow from its own
 continuity and its head from the bridge's own law), they run again taking bridge steps; that
 answer stands where it converges, or where the first ended on a singular step and it ends for
-another reason; otherwise the first stands (``run_outer_loop``). Within one API request, once a
-run again has ended without a converged answer that stands, the request's later solves take none
-and keep their first run's answer (``rerun_bound``; the slice's review, F4). Where the answer
-that stands did not converge, an active PRV or PSV whose active solve diverged on its held head,
-or on a balance at it, and which the loop left out of that state is named before the message
-(SB-4, ``_held_head_note``).
+another reason; otherwise the first stands (``run_outer_loop``). Within one API request (or one
+call outside a request), once its runs again without a converged answer that stands outnumber
+those that converged by two, its later solves take none and keep their first run's answer
+(``rerun_bound``; the slice's review, F4, and F4-F1); a system curve's point outside the window
+between its floor and its flow limit takes none at all, a solve read for a finding takes one
+whenever it is due, and a group system curve's case and duty solves and a point's held-open
+solves after one that failed so are not counted (``RerunRole``; the review of F4-F1). Where the
+answer that stands did not converge, an active PRV or PSV whose active solve diverged on its
+held head, or on a balance at it, and which the loop left out of that state is named before the
+message (SB-4, ``_held_head_note``).
 """
 
 import itertools
@@ -2412,52 +2416,133 @@ first's, where theirs would stand but rests on a status rule decided within the 
 the EGLs at its element's ends (``gga.BridgeSteps.unresolved``); 'overflow', the first's, where
 they converged with EGLs whose pressures are not finite numbers (``_pressures_finite``);
 'out_of_time', the first's, the request's deadline reached during them; 'left_out', the
-first's, not run again: an earlier solve of the request ran again without a converged answer
-that stands (``RerunBound``)."""
+first's, not run again: the bound's runs again without a converged answer that stands had come
+to outnumber those that converged by two, or one had run out of the request's time budget
+(``RerunBound``)."""
+
+RerunRole = Literal["answer", "outside", "finding", "aside"]
+"""What a solve is to the bound on the run again with bridge steps (``run_outer_loop``'s
+``rerun``; F4-F1, docs/proposals/solver-limits.md §10, decided on the design's measurement, and
+the review of F4-F1):
+- 'answer': its answer is an answer reported, or the state one is read from, or the next solve's
+  start (a solve, a curve point's solve from a neighbour or the initial state inside the window
+  and its retries, a pump group's group-curve case and rises, a goal seek's trial): it runs again
+  where step 4 says, unless the bound has ended, and counts against the bound;
+- 'outside': a system curve point's solve below the floor or beyond the flow limit, by more than
+  the margin (``system_curve._below_floor``, ``_beyond_limit``), which no steady state carries
+  (B-bounds' least cuts) and whose answer the refusal replaces unless it converges at a switch:
+  it never runs again (of 10,643 such runs again in the bare runs of the merge of B-bounds' 167
+  meeting networks, 5,322 with SkylakeX's OpenBLAS kernel and 5,321 with Haswell's, none
+  converged, nor 29 in the corpus), and counts for nothing;
+- 'finding': a solve read for a claim, for words or, where the move engine keeps a held-open FCV
+  at its switch (``system_curve.KeptSwitch``), for the point's head, never as the next solve's
+  start (a point's states with FCVs held open at a limit or floor, until one of them has run
+  again without a converged answer that stands, ``system_curve._held_solve``; a group system
+  curve's first start at its duty, ``system_curve.first_start``): it runs again wherever step 4
+  says, the bound ended or not, and counts for nothing;
+- 'aside': a solve the bound does not count but does stop: it runs again where step 4 says unless
+  the bound has ended ('left_out'), and counts for nothing. A group system curve's case solve and
+  its duty's point (``pump_groups.group_system_curve``), which its pump's own /system-curve does
+  not solve: not counted, its grid starts from the bound the pump's own curve starts from, so
+  that a station of one pump gives its pump's /system-curve bit for bit (CLAUDE.md D21; the
+  review of F4-F1, F-1: counted, a converged run again of the case kept the group's grid running
+  again where the pump's own curve had ended its bound, 9 of 11 points apart on F4's comb of 20
+  gates before a plug); the case's solve comes first in its request or call, and before the
+  duty's point only the group curve's rises that set a default flowMax run (counted, so they can
+  end the bound there; for a station of one pump none ran again in the measured sets, and with
+  flowMax given none run). And a point's held-open states after one of them has run again without
+  a converged answer that stands (``system_curve._held_solve``; F-2: 20 FCVs across a cut beside
+  F4's failing comb, each such state running again and failing, took the whole 45 s budget with
+  Haswell's kernel, the limit point not computed)."""
+
+RerunScope = Literal["request", "call"]
+"""Whose bound it is (``rerun_bound``): an API request's (``workers.run_solve``), or, outside any
+request, one call's of ``solve_project``, ``system_curve``, ``pump_groups.group_curve``,
+``pump_groups.group_system_curve`` or ``goal_seek.goal_seek_case``."""
 
 
 @dataclass
 class RerunBound:
-    """The runs again with bridge steps (``run_outer_loop``, step 4) of one API request's solves
-    (``rerun_bound``; the slice's review, F4, decided at the merge of slices A and C as an
-    engineering bound, like a curve's ``SearchAllowance``, a designers' choice reversible under
-    CLAUDE.md D14). A request that solves many times (a system curve's points, a pump group's
-    curves, a goal seek's trials, /solve's own system curves) runs again at every solve that ends
-    not converged on a bridgeable singular step; where those runs again fail, each costs what it
-    costs once: the review's comb of 100 nearly closed gates behind one, whose /system-curve took
-    0.38 s on 1.6.6, ran again at every one of its 41 points (about 2.8 s each with SkylakeX's
-    OpenBLAS kernel) and ran out of the 45 s budget with 25 or 26 points not computed. Once a run
-    again of the request has ended without a converged answer that stands (any ``BridgeRerun``
-    but 'converged': its own reason, the first's message, round-off, overflow or the deadline),
-    the request's later solves take none and keep their first run's answer ('left_out'); a run
-    again that converges stops none. Counted in the order the request's solves run, so the same
-    request leaves out the same runs on every host. Its price is a later solve whose own run
-    again would have converged: where a curve point's run again from the neighbouring point's
-    answer fails and the one from the initial state would converge, the comb with plugs in place
-    of the assigned flow keeps 1 or 2 heads of its 41 points (proposal solver-limits.md §10, slice
-    C, F4; a finer bound is §7, Later)."""
+    """The runs again with bridge steps (``run_outer_loop``, step 4) of one API request's solves,
+    or of one call's outside a request (``rerun_bound``; the slice's review, F4, decided at the
+    merge of slices A and C, and F4-F1, as an engineering bound, like a curve's
+    ``SearchAllowance``, a designers' choice reversible under CLAUDE.md D14). A request that
+    solves many times (a system curve's points, a pump group's curves, a goal seek's trials,
+    /solve's own system curves) runs again at every solve that ends not converged on a bridgeable
+    singular step; where those runs again fail, each costs what it costs once: the review's comb
+    of 100 nearly closed gates behind one, whose /system-curve took 0.38 s on 1.6.6, ran again at
+    every one of its 41 points (about 2.8 s each with SkylakeX's OpenBLAS kernel) and ran out of
+    the 45 s budget with 25 or 26 points not computed.
 
+    Its 'answer' solves (``RerunRole``) count: once those whose run again ended without a
+    converged answer that stands (any ``BridgeRerun`` but 'converged': its own reason, the first's
+    message, round-off or overflow) outnumber those that converged by two (``failed >
+    converged + 1``), or at once where one ran out of the request's time budget ('out_of_time',
+    after which nothing can be computed anyway), the bound has ended: the later 'answer' solves
+    take none and keep their first run's answer ('left_out'). 'outside' solves never run again,
+    'finding' solves always may, and 'aside' solves may until the bound has ended; none of them
+    counts. Counted in the order the solves run, so the same request leaves out the same runs on
+    every host.
+
+    F4 ended the bound at the first failed run again. A request's first failing run again is most
+    often its q = 0 point's (the zero-flow tie, slice C's round-off guard) or a limit point's own
+    status-logic case, and in the measured sets the next one converges and carries the curve
+    (F4-F1's design: slice A's family networks beside a plugged gate, 1,564 to 1,604 points
+    recovered of 15,662; F4's combs, every head that running again everywhere gives). Its price:
+    where every run again fails, two are paid instead of one (the comb of 100 gates); where they
+    alternate, failing and converging, every one runs, and a request can reach its 45 s budget
+    where F4 answered fewer points sooner (Haswell's kernel: a comb of 3 nearly closed gates
+    before an assigned flow, 15 components, about 30 s a request where F4 took 1 s; a comb of 2
+    gates beside a chain of 600 open valves, the whole 45 s); a point's held-open states, which
+    the bound does not count, run again until one of them fails so once the bound has ended,
+    and each of them before (one per held set: each FCV across the cut, and both cuts' together);
+    and a later solve whose own run again would converge keeps its first run's answer where,
+    before it, the failures outnumbered the convergences by two (one point of slice A's family
+    networks beside a plugged gate; F4's combs before a plug where two failing points come before
+    the first converging one, a bare call keeping none of the heads it kept unbounded: the review
+    of F4-F1, F-1; docs/proposals/solver-limits.md §7 and §10, F4-F1)."""
+
+    scope: RerunScope = "request"
+    """An API request's bound, or one call's outside any (``RerunScope``); the words say which."""
     ended: BridgeRerun | None = None
-    """How the request's first run again without a converged answer that stands ended; None
-    while none has."""
+    """How the run again that ended the bound ended; None while it has not ended."""
+    failed: int = 0
+    """The 'answer' solves whose run again ended without a converged answer that stands."""
+    converged: int = 0
+    """The 'answer' solves whose run again converged, its answer standing."""
     left_out: int = 0
-    """The solves of the request that took no run again because ``ended`` was set."""
+    """The 'answer' and 'aside' solves that took no run again because ``ended`` was set."""
+
+    def count(self, outcome: BridgeRerun) -> None:
+        """An 'answer' solve's run again ended so: counted, ending the bound where its failures
+        now outnumber its convergences by two, or at once where it ran out of time."""
+        if outcome == "converged":
+            self.converged += 1
+            return
+        self.failed += 1
+        if self.ended is None and (outcome == "out_of_time" or self.failed > self.converged + 1):
+            self.ended = outcome
 
 
 _reruns: ContextVar[RerunBound | None] = ContextVar("rerun_bound", default=None)
 
 
 @contextmanager
-def rerun_bound() -> Iterator[RerunBound]:
-    """The solves run inside, one API request's (``workers.run_solve`` enters it once per request,
-    beside its time budget), share one ``RerunBound``; a bound entered inside another shares the
-    outer one, so that one request is bounded once. Outside any (a bare ``solve_project`` or
-    ``system_curve``, scripts, the corpus comparison) every solve runs again where step 4 says."""
+def rerun_bound(scope: RerunScope = "request") -> Iterator[RerunBound]:
+    """The solves run inside share one ``RerunBound``: an API request's (``workers.run_solve``
+    enters it once per request, beside its time budget), or, outside any, one call's
+    (``solve_project``, ``system_curve``, ``pump_groups.group_curve``,
+    ``pump_groups.group_system_curve`` and ``goal_seek.goal_seek_case`` enter it as ``scope``
+    'call', F4-F1: slice C and F4 set none there, so that a bare curve ran again at every failing
+    point, fuzzaf_20279's corpus dump 13.9 s against 3.0 s on ``bcdc71d``). A bound entered inside
+    another shares the outer one, so that one request or call is bounded once and a bare call
+    answers as the app does. Outside any (a bare ``system_curve_points`` or ``run_outer_loop``)
+    every solve runs again where step 4 says."""
     outer = _reruns.get()
     if outer is not None:
         yield outer
         return
-    bound = RerunBound()
+    bound = RerunBound(scope)
     token = _reruns.set(bound)
     try:
         yield bound
@@ -2466,20 +2551,46 @@ def rerun_bound() -> Iterator[RerunBound]:
 
 
 def current_rerun_bound() -> RerunBound | None:
-    """The request's ``RerunBound``; None outside a request."""
+    """The ``RerunBound`` of the request or call the caller runs in; None outside any."""
     return _reruns.get()
 
 
-def rerun_bound_words(left_out: int, solves: str) -> str:
-    """CLAUDE.md D10: where a request's ``rerun_bound`` left the run again out of ``left_out`` of
-    the solves of ``solves`` (words naming their owners: 'its points'), and why. "Without a
-    converged answer that stands", as ``RerunBound`` ends: a run again that converged and does
-    not stand ('unresolved', 'overflow') ends it too, so "did not converge" would be false."""
+def rerun_bound_reason(
+    scope: RerunScope, ended: BridgeRerun | None, owner: str = "the", curves: bool = True
+) -> str:
+    """CLAUDE.md D10: why a bound of ``scope`` that ended so leaves a solve's run again out, from
+    ``owner`` ('the', or 'this' in a solve's own methods item) to the code that does it: "the
+    request's runs again without a converged answer that stands had come to outnumber those that
+    converged by two, after which no solve of the request runs again but …", the solves that
+    still may ('finding', ``RerunRole``), named only where the solves of ``scope`` can hold them
+    (``curves``: a goal seek's trials solve no system curve, the review of F4-F1, RB-9). "Without a
+    converged answer that stands": a run again that converged and does not stand ('unresolved',
+    'overflow') counts as a failure, so "did not converge" would be false."""
+    if ended == "out_of_time":
+        why = f"a run again of {owner} {scope} ran out of its time budget"
+    else:
+        why = (
+            f"{owner} {scope}'s runs again without a converged answer that stands had come to "
+            "outnumber those that converged by two"
+        )
+    still = (
+        " but, at a point of a system curve's flow limit or floor, its solves with FCVs held open "
+        "until one of them has run again without a converged answer that stands, and a group "
+        "system curve's first start at its duty"
+        if curves
+        else ""
+    )
+    return f"{why}, after which no solve of the {scope} runs again{still} (status.rerun_bound)"
+
+
+def rerun_bound_words(bound: RerunBound, left_out: int, solves: str, curves: bool = True) -> str:
+    """CLAUDE.md D10: where ``bound`` left the run again out of ``left_out`` of the solves of
+    ``solves`` (words naming their owners: 'its points'), and why (``rerun_bound_reason``;
+    ``curves`` as there)."""
+    why = rerun_bound_reason(bound.scope, bound.ended, curves=curves)
     return (
         f"the run again with bridge steps (method 1.6.7) was left out of {left_out} of {solves}' "
-        "solves, each keeping its first run's answer: an earlier solve of the request ran again "
-        "without a converged answer that stands, after which no solve of the request runs again "
-        "(status.rerun_bound)"
+        f"solves, each keeping its first run's answer: {why}"
     )
 
 
@@ -2536,7 +2647,12 @@ class OuterLoopResult:
     bridge_rerun: "BridgeRerun | None" = None
     """Where the runs were due to run again with bridge steps (``run_outer_loop``, step 4;
     proposal solver-limits.md §5 SB-1), which answer stands and why, 'left_out' where the
-    request's ``RerunBound`` kept them from it; None where they were not due to."""
+    ``RerunBound`` kept them from it; None where they were not due to (a system curve's point
+    outside the window, ``RerunRole`` 'outside', never is)."""
+    left_out_by: "tuple[RerunScope, BridgeRerun] | None" = None
+    """Where ``bridge_rerun`` is 'left_out', the scope of the bound that left it out and how the
+    run again that ended that bound ended, for the words (``rerun_bound_reason``); None
+    otherwise."""
     bridge_steps: int = 0
     """The bridge steps taken by the inner solves of the run whose answer stands
     (``gga.BridgeSteps.taken``)."""
@@ -2601,6 +2717,7 @@ def run_outer_loop(
     forced_links: Mapping[int, float] | None = None,
     search: bool = True,
     bridges: BridgeSteps | None = None,
+    rerun: RerunRole = "answer",
 ) -> OuterLoopResult:
     """The outer loop (module docstring). ``forced_flows``: pump id -> flow, m³/s, for a
     system-curve solve: each such pump is replaced by a fixed flow (design §13) and takes no
@@ -2634,9 +2751,15 @@ def run_outer_loop(
        steps (``_bridge_rerun``). Last, so that steps 1 to 3 without it are the path of every
        solve that converges without it, bit for bit, and it runs only where they fail; around
        all three, so that the search and 1.6.6's and 1.6.5's fallbacks act on the network with
-       its bridges solved, as on any other. Not inside an API request whose ``RerunBound`` an
-       earlier run again ended without a converged answer that stands: there the answer of
-       steps 1 to 3 stands, its ``bridge_rerun`` 'left_out' (the slice's review, F4).
+       its bridges solved, as on any other. Not where ``rerun`` is 'outside' (a system curve's
+       point below the floor or beyond the limit, which no steady state carries: the answer of
+       steps 1 to 3 stands, ``bridge_rerun`` None, F4-F1); nor, for an 'answer' solve, inside a
+       ``RerunBound`` that has ended (its runs again without a converged answer that stands
+       outnumbering those that converged by two, or one out of time): there the answer of steps
+       1 to 3 stands, its ``bridge_rerun`` 'left_out' (the slice's review, F4, and F4-F1), nor,
+       there, for an 'aside' one (a group system curve's case and duty solves, a point's held-open
+       solves after one that failed so: the review of F4-F1). A 'finding' solve runs again
+       whatever the bound, and only an 'answer' solve counts (``RerunRole``).
     A run in which no search found a crossing is the 1.6.6 loop's own (its forced solves leave
     nothing behind but their counts, the bridge steps' counts among them: since the merge review of
     slices A and C, finding 2, no round-off record), so step 2 is taken only after one that did.
@@ -2650,7 +2773,8 @@ def run_outer_loop(
 
     Inside a curve's ``search_allowance`` whose solves at fixed flows are spent, the run takes no
     search (``search`` False), counted in the allowance's ``left_out``; read once per call, so that
-    a step 4 searches as the run it repeats did."""
+    a step 4 searches as the run it repeats did. ``rerun``: what the solve is to the bound on the
+    run again (``RerunRole``), given at each call site."""
     allowance = _allowance.get()
     if search and allowance is not None and allowance.spent >= allowance.solves:
         allowance.left_out += 1
@@ -2714,15 +2838,16 @@ def run_outer_loop(
         return runs(bridges, (0, 0))
     first_steps = BridgeSteps(take=False)
     first = runs(first_steps, (0, 0))
-    if first.converged or not first_steps.available:
+    if first.converged or not first_steps.available or rerun == "outside":
         return _held_head_note(built, first)
     bound = _reruns.get()
-    if bound is not None and bound.ended is not None:
+    if bound is not None and bound.ended is not None and rerun in ("answer", "aside"):
         bound.left_out += 1
-        return _held_head_note(built, replace(first, bridge_rerun="left_out"))
+        by = (bound.scope, bound.ended)
+        return _held_head_note(built, replace(first, bridge_rerun="left_out", left_out_by=by))
     outcome = _bridge_rerun(built, first, runs)
-    if bound is not None and outcome.bridge_rerun != "converged":
-        bound.ended = outcome.bridge_rerun
+    if bound is not None and rerun == "answer" and outcome.bridge_rerun is not None:
+        bound.count(outcome.bridge_rerun)
     return _held_head_note(built, outcome)
 
 
@@ -2774,13 +2899,14 @@ def _bridge_rerun(
     solve's own result is unchanged. Its time still comes out of the request's budget, so later
     work of the same request (a system curve's further points, a goal seek's further trials, a
     pump group's further curves) can reach the deadline sooner and be reported as not computed,
-    as any work past the deadline is. Within one API request, solves run again only until a run
-    again ends without a converged answer that stands (``RerunBound``; the slice's review, F4: a
-    comb of 100 nearly closed gates behind one, 306 components, ran again at each of its
+    as any work past the deadline is. Within one API request (or one call outside a request),
+    solves run again only until its runs again without a converged answer that stands outnumber
+    those that converged by two, or one runs out of time (``RerunBound``; the slice's review, F4:
+    a comb of 100 nearly closed gates behind one, 306 components, ran again at each of its
     /system-curve's 41 points, 0.38 s on 1.6.6, and ran out of the whole 45 s, 25 or 26 of its
-    points not computed). Only failing solves with a bridgeable singular step re-run (6 of the 9,000
-    fuzz seeds with SkylakeX's OpenBLAS kernel, 5 with Haswell's, in the measurement); a client
-    that has gone still cancels it (SolveCancelledError is not caught)."""
+    points not computed; F4-F1). Only failing solves with a bridgeable singular step re-run (6 of
+    the 9,000 fuzz seeds with SkylakeX's OpenBLAS kernel, 5 with Haswell's, in the measurement);
+    a client that has gone still cancels it (SolveCancelledError is not caught)."""
     steps = BridgeSteps(take=True)
     try:
         again = runs(steps, (first.outer_iterations, first.inner_iterations))

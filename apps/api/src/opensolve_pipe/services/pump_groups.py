@@ -151,9 +151,12 @@ from .solver.status import (
     KIND_NAMES,
     Control,
     OuterLoopResult,
+    RerunBound,
+    RerunRole,
     SearchAllowance,
     Status,
     current_rerun_bound,
+    rerun_bound,
     rerun_bound_words,
     run_outer_loop,
     search_allowance,
@@ -161,6 +164,7 @@ from .solver.status import (
 )
 from .solver.system_curve import (
     DEFAULT_RANGE_FACTOR,
+    MOVE_CHECKS,
     STATION_WORDS,
     FlowRangeError,
     Forced,
@@ -1936,18 +1940,26 @@ class _Case:
     max_iterations: int
 
 
-def _case(project: Project, pump_ids: Sequence[str], *, pressure_controls: bool) -> _Case:
+def _case(
+    project: Project,
+    pump_ids: Sequence[str],
+    *,
+    pressure_controls: bool,
+    rerun: RerunRole = "answer",
+) -> _Case:
     """The case's solve, the station (oriented by the duty's flow when the members do not tell
     S from D, neither through the parts nor along a bypass) and its duty. Raises, in order:
     ``FluidError``, ``PumpGroupNotFoundError``, ``TopologyError``, ``NotAStationError``;
-    ``SolveDeadlineError`` when the case's own solve runs out of time."""
+    ``SolveDeadlineError`` when the case's own solve runs out of time. ``rerun``: what the
+    case's solve is to the bound on the run again with bridge steps (``status.RerunRole``:
+    'aside' for the group system curve, the review of F4-F1, F-1)."""
     fluid = fluid_properties(project.fluid)
     members = check_members(project, pump_ids)
     built = build_network(project, fluid)
     station = find_station(project, built, members, pressure_controls=pressure_controls)
     options = project.settings.solver_options
     tol, iters = options.tolerance, options.max_iterations
-    outer = run_outer_loop(built, tolerance=tol, max_iterations=iters)
+    outer = run_outer_loop(built, tolerance=tol, max_iterations=iters, rerun=rerun)
 
     def without(message: str) -> _Case:
         return _Case(fluid, built, station, outer, None, message, tol, iters)
@@ -2057,6 +2069,7 @@ def _group_points(
     return solved, check
 
 
+@rerun_bound("call")  # status.RerunBound: the call's own outside a request (F4-F1)
 def group_curve(
     project: Project,
     pump_ids: Sequence[str],
@@ -2068,14 +2081,16 @@ def group_curve(
     """The station holding ``pump_ids``, its duty and its group curve (module docstring).
     Raises, in order: ``FluidError``, ``PumpGroupNotFoundError``, ``TopologyError``,
     ``NotAStationError``, then ``HeadRangeError``; ``SolveDeadlineError`` when the case's own
-    solve runs out of time (points past the budget are not computed instead)."""
+    solve runs out of time (points past the budget are not computed instead). Its solves share
+    the request's bound on the run again with bridge steps, or outside a request one of the
+    call's own (``status.rerun_bound``)."""
     case = _case(project, pump_ids, pressure_controls=True)
     duty = case.duty
     if duty is None:
         return _no_duty(case, "group")
     low, high = _head_range(case, duty, head_min, head_max)
     rises, within = _rises(low, high, num_points, duty.head)
-    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
+    bound = current_rerun_bound()  # the request's or the call's (status.RerunBound)
     before = bound.left_out if bound is not None else 0
     with search_allowance(num_points) as allowance:  # status.SearchAllowance
         solved, check = _group_points(project, case, duty, rises, within)
@@ -2097,7 +2112,7 @@ def group_curve(
             duty_check,
             (head_range, num_points, len(rises) > num_points),
             allowance=allowance,
-            reruns_left_out=bound.left_out - before if bound is not None else 0,
+            reruns=None if bound is None else (bound, bound.left_out - before),
         ),
     )
 
@@ -2147,6 +2162,7 @@ def _default_flow_max(
 
 
 @flow_limits()  # the station's bounds, computed once for every point of the curve
+@rerun_bound("call")  # status.RerunBound: the call's own outside a request (F4-F1)
 def group_system_curve(
     project: Project,
     pump_ids: Sequence[str],
@@ -2161,8 +2177,16 @@ def group_system_curve(
     Raises, in order: ``FluidError``, ``PumpGroupNotFoundError``, ``TopologyError``,
     ``NotAStationError`` (an active PRV or PSV inside is allowed), then ``HeadRangeError`` (the
     group curve that sets the default flowMax) and ``FlowRangeError``; ``SolveDeadlineError``
-    when the case's own solve runs out of time (points past the budget are not computed)."""
-    case = _case(project, pump_ids, pressure_controls=False)
+    when the case's own solve runs out of time (points past the budget are not computed). Its
+    case's solve and its duty's point, which its pumps' own /system-curve does not solve, run
+    again with bridge steps as any solve does but are not counted in the bound on it, so that its
+    grid starts from the bound a pump's own curve starts from, and a station of one pump gives
+    its pump's /system-curve bit for bit (CLAUDE.md D21; ``status.RerunRole`` 'aside', the review
+    of F4-F1, F-1). The group curve's rises that set the default flowMax are counted: for a
+    station of one pump, solved alone between two fixed heads with every other link held closed,
+    none of them ran again in the measured sets (the merge of B-bounds' meeting networks and F4's
+    combs, either OpenBLAS kernel), so its grid's bound is the pump's at any range."""
+    case = _case(project, pump_ids, pressure_controls=False, rerun="aside")
     duty = case.duty
     if duty is None:
         return _no_duty(case, "system")
@@ -2186,7 +2210,7 @@ def _group_system_curve(
     """``group_system_curve`` past the case's own solve, its points' searches sharing
     ``allowance`` (``status.search_allowance``)."""
     station, tol, iters = case.station, case.tolerance, case.max_iterations
-    bound = current_rerun_bound()  # the request's, if any (status.RerunBound)
+    bound = current_rerun_bound()  # the request's or the call's (status.RerunBound)
     before = bound.left_out if bound is not None else 0
     low = flow_min if flow_min is not None else min(0.0, duty.flow)
     if flow_max is not None:
@@ -2214,6 +2238,7 @@ def _group_system_curve(
         max_iterations=iters,
         warm=_padded(case.outer, duty.flow),
         known=known,
+        rerun="aside",  # not counted: the grid starts from its pump's own bound (D21; F-1)
     )
     grid = system_curve_points(
         view, forced, flows, tolerance=tol, max_iterations=iters, known=known
@@ -2236,8 +2261,9 @@ def _group_system_curve(
         # Word why: does the duty's first start alone, warm from the case, have a rise? Not
         # where a valve kept at its switch words the check, which then reads no first start: a
         # solve whose answer goes unused would still count against the curve's search
-        # allowance and the request's bound, and in their methods items (docs/proposals/
-        # solver-limits.md §10, the merge of B-engine).
+        # allowance, and in its methods item (docs/proposals/solver-limits.md §10, the merge of
+        # B-engine). It runs again with bridge steps wherever it fails so and counts for
+        # nothing in the bound on the run again (status.RerunRole 'finding', F4-F1).
         try:
             head, why = first_start(
                 view,
@@ -2283,7 +2309,7 @@ def _group_system_curve(
             curve="system",
             system=(flow_range, num_points, added, source, check),
             allowance=allowance,
-            reruns_left_out=bound.left_out - before if bound is not None else 0,
+            reruns=None if bound is None else (bound, bound.left_out - before),
         ),
         system_duty_check=check,
         system_points=points,
@@ -2414,7 +2440,7 @@ def methods_section(
     curve: Literal["group", "system"] = "group",
     system: tuple[FlowRange, int, bool, str, PumpGroupSystemDutyCheck] | None = None,
     allowance: SearchAllowance | None = None,
-    reruns_left_out: int = 0,
+    reruns: tuple[RerunBound, int] | None = None,
 ) -> MethodsSection:
     """The "Pump group" methods section of a response (CLAUDE.md D21). ``grid``: the group
     curve's range, its number of evenly spaced rises and whether the duty's rise was added;
@@ -2422,8 +2448,9 @@ def methods_section(
     duty's flow was added, what the default flowMax was taken from ('given' when it was given),
     and its duty check. ``allowance``: the curve's points' searches for a first crossing
     (``status.search_allowance``); where it left a search out, an item says so (CLAUDE.md D10).
-    ``reruns_left_out``: the curve's points' solves that the request's bound kept from running
-    again with bridge steps (``status.RerunBound``); where any did, an item says so (D10)."""
+    ``reruns``: the bound on the run again with bridge steps (``status.RerunBound``, the
+    request's or the call's) and how many of the curve's points' solves it kept from running
+    again; where any, an item says so (D10)."""
     members = _quoted_list(list(station.members))
     s, d = _port_words(built, station.inlet_port), _port_words(built, station.outlet_port)
     arrangement = {
@@ -2537,7 +2564,11 @@ def methods_section(
             "and nothing that pressure moves changing its status: the rise is undetermined from "
             "the one solved up, and the curve is vertical at that flow, unless a lower rise may "
             "hold there too (a part of the station's side bounded only by elements passing no "
-            "flow that it could leave closed, or the case's own duty at that flow below it), "
+            "flow that it could leave closed, or the case's own duty at that flow below it), or "
+            "something may bound that move (only a segment of rises may hold; a closed PRV or "
+            "PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part "
+            "that moves is taken as one that may change), or showing the move would take more "
+            f"than {MOVE_CHECKS} moves for the point, "
             "where the point keeps the rise solved; at the least flow, where every element "
             "across its cut passes no flow, from the one solved down, the mirror (unless a "
             "higher rise may hold there too); at a least flow equal to the bound, any rise, "
@@ -2561,8 +2592,8 @@ def methods_section(
     if allowance is not None and allowance.left_out:
         words = search_allowance_words(allowance, "the curve's points")
         items.append(f"{words[0].upper()}{words[1:]}.")
-    if reruns_left_out:
-        words = rerun_bound_words(reruns_left_out, "the curve's points")
+    if reruns is not None and reruns[1]:
+        words = rerun_bound_words(reruns[0], reruns[1], "the curve's points")
         items.append(f"{words[0].upper()}{words[1:]}.")
     items.append(
         f"Method version {METHOD_VERSION}: every point is a solve by its laws and rules; the "

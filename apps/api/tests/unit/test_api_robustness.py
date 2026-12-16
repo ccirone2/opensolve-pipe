@@ -557,7 +557,8 @@ def test_each_request_enters_its_own_run_again_bound_and_bounds_cache(
     (``system_curve.flow_limits``), which the merge of B-bounds resolved into one ``with``
     (docs/proposals/solver-limits.md §10): inside a request its solves share one ``RerunBound``
     and a pump's bounds are computed once however often they are asked for; the next request
-    has a bound and a cache of its own; outside a request there is neither."""
+    has a bound and a cache of its own; outside any request or call there is neither (a bare
+    entry call, ``system_curve`` for one, enters both of its own: F4-F1 and B-bounds)."""
     sc = importlib.import_module("opensolve_pipe.services.solver.system_curve")
     status = importlib.import_module("opensolve_pipe.services.solver.status")
     computed: list[str] = []
@@ -584,7 +585,7 @@ def test_each_request_enters_its_own_run_again_bound_and_bounds_cache(
     assert isinstance(second, status.RerunBound)
     assert second is not first  # each request's own bound
     assert (computed_first, computed_second) == (1, 1)  # once per request, afresh in each
-    assert status.current_rerun_bound() is None  # outside a request: neither
+    assert status.current_rerun_bound() is None  # outside any request or call: neither
     before = len(computed)
     assert sc.flow_limit(built, "PU1") == sc.flow_limit(built, "PU1")
     assert len(computed) - before == 2

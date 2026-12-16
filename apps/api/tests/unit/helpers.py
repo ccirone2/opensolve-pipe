@@ -4,6 +4,12 @@ from collections.abc import Sequence
 from typing import Any
 
 from opensolve_pipe.models.project import Project
+from tests.reference.case_format import connect as _connect
+from tests.reference.case_format import custom_pipe as _case_pipe
+from tests.reference.case_format import flow_coefficient as _flow_coefficient
+from tests.reference.case_format import isolation_valve as _isolation_valve
+from tests.reference.case_format import plug as _case_plug
+from tests.reference.case_format import reservoir as _case_reservoir
 
 Port = tuple[str, str]  # (componentId, portId)
 
@@ -178,3 +184,68 @@ def two_reservoirs(
         [reservoir("R1", level=h1), reservoir("R2", level=h2)],
         [connection("P1", ("R1", "port_1"), ("R2", "port_1"), **conn)],
     )
+
+
+def beside_plugged_gate(project: Project, cv: float = 1.0e-6) -> Project:
+    """``project`` beside a part of its own, listed after it: ZR (10 m) -> ZL1 10 m -> ZV (a gate
+    at Cv ``cv``) -> ZL2 10 m -> a plug ZP, every size 0.1 m (the plugged families' part of the
+    merge of B-bounds, docs/proposals/solver-limits.md §10: no flow, every EGL 10 m). At Cv 1e-6
+    every first run of the outer loop meets the gate's singular Newton step, so every solve that
+    does not converge without it is due to run again with bridge steps (``status.run_outer_loop``,
+    step 4), while the part leaves every answer of ``project`` as it is."""
+    components = [
+        *project.components,
+        _case_reservoir("ZR", 0.0, 10.0, nominal_size=0.1),
+        _isolation_valve(
+            "ZV", 0.0, "gate", resistance=_flow_coefficient("Cv", cv), nominal_size=0.1
+        ),
+        _case_plug("ZP", 0.0, nominal_size=0.1),
+    ]
+    connections = [
+        *project.connections,
+        _connect("ZL1", "ZR:port_1", "ZV:inlet", [_case_pipe(0.1, 10.0, 4.5e-5)]),
+        _connect("ZL2", "ZV:outlet", "ZP:port_1", [_case_pipe(0.1, 10.0, 4.5e-5)]),
+    ]
+    return project.model_copy(update={"components": components, "connections": connections})
+
+
+def beside_failing_comb(project: Project, k: int = 10, cv: float = 1.0e-9) -> Project:
+    """``project`` beside F4's failing comb, a part of its own listed after it (F4-F1's design,
+    W4: docs/proposals/solver-limits.md §10, F4-F1): ZR (10 m) -> ZL0 10 m -> a gate ZV0 (Cv
+    ``cv``) -> ``k`` ideal tees ZT0.., each branch 1 m to a gate ZVi (Cv ``cv``) and 1 m on to a
+    plug ZPi, the run 10 m between tees and on to an assigned flow ZAF of 0.01 m³/s out, every
+    size 0.1 m; Maximum iterations 1000. At k = 10 and Cv 1e-9 every solve meets the gates'
+    singular Newton step and ends not converged, and every run again with bridge steps fails
+    (bridges within bridges, with either OpenBLAS kernel: the slice's review, F4)."""
+    data = project.model_dump(mode="json", by_alias=True, exclude_none=True)
+    components, connections = data["components"], data["connections"]
+
+    def gate(cid: str) -> dict[str, Any]:
+        return {
+            "type": "valve",
+            "valveType": "gate",
+            "id": cid,
+            "name": cid,
+            "elevation": 0.0,
+            "resistance": {"kind": "Cv", "value": cv},
+            "ports": _ports(["inlet", "outlet"]),
+        }
+
+    def pipes(length: float = 10.0) -> list[dict[str, Any]]:
+        return [custom_pipe(length, 0.1, 4.5e-5)]
+
+    components += [reservoir("ZR", level=10.0), gate("ZV0")]
+    connections.append(connection("ZL0", ("ZR", "port_1"), ("ZV0", "inlet"), pipes=pipes()))
+    prev: Port = ("ZV0", "outlet")
+    for i in range(k):
+        components += [tee(f"ZT{i}"), gate(f"ZV{i + 1}"), plug(f"ZP{i}")]
+        connections += [
+            connection(f"ZM{i}", prev, (f"ZT{i}", "run_inlet"), pipes=pipes()),
+            connection(f"ZB{i}", (f"ZT{i}", "branch"), (f"ZV{i + 1}", "inlet"), pipes=pipes(1.0)),
+            connection(f"ZE{i}", (f"ZV{i + 1}", "outlet"), (f"ZP{i}", "port_1"), pipes=pipes(1.0)),
+        ]
+        prev = (f"ZT{i}", "run_outlet")
+    components.append(assigned_flow("ZAF", 0.01))
+    connections.append(connection("ZME", prev, ("ZAF", "port_1"), pipes=pipes()))
+    data["settings"]["solverOptions"]["maxIterations"] = 1000
+    return Project.model_validate(data)

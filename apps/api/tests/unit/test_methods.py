@@ -943,42 +943,101 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "a solve near the request's time budget can now run out of it" in bridges
     assert "6 failing solves run again, fail again and keep their message" in bridges
     # ... bounded per request (the slice's review, F4, decided at the merge of slices A and C,
-    # test_rerun_bound): once a run again of a request fails, its later solves take none
+    # test_rerun_bound), and since F4-F1 finer: the bound ends once a request's failed runs again
+    # outnumber its converged ones by two (or one runs out of time), a bare call has a bound of
+    # its own, a point outside the window takes none and a held-open state or a duty's first
+    # start always may (docs/proposals/solver-limits.md §10, 'F4-F1')
     assert (
         "Within one API request that solves many times (a system curve's points, a pump group's "
-        "curves, a goal seek's trials, /solve's own system curves), once a run again has ended "
-        "without a converged answer that stands, the request's later solves are not run again and "
-        "keep their first run's answer, as the pump trace's 'System curve:' note and the group's "
-        "and the goal seek's methods items say; a run again that converges stops none, and a "
-        "solve outside a request (the corpus comparison) runs again wherever it fails so."
+        "curves, a goal seek's trials, /solve's own system curves), and within one such call "
+        "outside a request (the corpus comparison and its dumps), once the runs again without a "
+        "converged answer that stands outnumber those that converge by two, or one runs out of "
+        "the request's time budget, the later solves are not run again and keep their first "
+        "run's answer, as the pump trace's 'System curve:' note and the group's and the goal "
+        "seek's methods items say; a run again that converges stops none; a point of a system "
+        "curve beyond its flow limit or below its floor, which no steady state carries, is not "
+        "run again at all; a solve with FCVs held open at a limit point, or a group system "
+        "curve's first start at its duty, is run again wherever it fails so and is not counted, "
+        "a point's held-open solves, once the bound has ended, only until one of them has failed "
+        "so; and a group system curve's case and duty solves, which its pump's own curve does not "
+        "solve, are not counted either, so that a station of one pump gives its pump's "
+        "/system-curve bit for bit."
     ) in bridges
+    # the review of F4-F1: "counts for neither" (RB-9), held-open solves without end (F-2), and
+    # the group's case and duty counted (F-1) are gone
+    assert "and counts for neither" not in bridges
     assert "a request that solves many times runs again at every failing solve" not in bridges
     assert "its /system-curve took 0.38 s on 1.6.6 and the whole 45 s here" not in bridges
+    # F4's words, which F4-F1 replaces: the first failure ended the bound, and a call outside a
+    # request ran again wherever it failed
+    assert "once a run again has ended without a converged answer that stands" not in bridges
+    assert "a solve outside a request (the corpus comparison) runs again wherever" not in bridges
     # that comb as built, R1, the pump, a tee, R2, V0, 100 × (tee, gate, plug) and the assigned
     # flow, and the points the deadline left, 25 on the review's run and 26 on the integrator's
-    # (a shared host's timing); then with the bound, three runs on each kernel
+    # (a shared host's timing); then with the bound as F4-F1 built it, three runs on each kernel
     assert (
         "Running again at every failing solve, a comb of 100 nearly closed gates behind one, 306 "
         "components, at Maximum iterations 1000, took the whole 45 s of its /system-curve, 25 or "
-        "26 of its 41 points not computed (0.38 s on 1.6.6); it now runs again once and answers "
-        "every point with its reason in 3.4 to 3.6 s (0.8 to 0.9 s with OpenBLAS's Haswell "
-        "kernel)."
+        "26 of its 41 points not computed (0.38 s on 1.6.6); it now runs again twice and answers "
+        "every point with its reason in 4.7 to 5.0 s (0.9 to 1.0 s with OpenBLAS's Haswell kernel)."
     ) in bridges
     assert "305 components" not in bridges
-    # ... and the bound's price, measured: later points whose own run again would converge
-    # (the review's comb with plugs at its end, exp4_syscurve's '100 1e-9 1000 41', and the
-    # combs before an assigned flow, measured on both kernels and on 1.6.6's c0f9594)
+    assert "it now runs again once" not in bridges
+    # F4-F1's price, measured: where runs again alternate (the design's W2 and W2big, a comb of
+    # 2 gates at Cv 1e-6 beside a chain of open valves, Haswell's kernel; F4's numbers measured
+    # on de2df0f)
+    # and on a small plain network (the review of F4-F1, F-3: F4's comb of 3 gates at Cv 1e-10
+    # before its assigned flow, Haswell's kernel, measured on de2df0f and the fixed tree), its
+    # words saying "a head" where F4 answered every point, 3 of them with a head (RB-3); that
+    # comb is R1, the pump, a tee, R2, V0, 3 × (tee, gate, plug) and the assigned flow: 15
+    # components (as the comb of 100 is 306), not the review's 14 (F4-F1's integrator)
     assert (
-        "The bound can leave a later solve without the converged answer its own run again would "
-        "give, where a point's run again from the neighbouring point's answer fails and its run "
-        "again from the initial state would converge: the comb of 100 nearly closed gates with "
-        "plugs in place of the assigned flow, whose /solve converges on its run again, keeps a "
-        "head at 1 of its /system-curve's 41 points with SkylakeX's kernel and at 2 with "
-        "Haswell's, where running again at every point gives 41 and 40, and combs of 1 or 2 such "
-        "gates before the assigned flow keep 1, 3 or 5 where running again gives 41 (with "
-        "Haswell's kernel every run again of the 1-gate comb converges and all 41 stand); none "
-        "of these points has a head on 1.6.6."
+        "Where a request's runs again alternate, one failing and the next converging, every one "
+        "of them is run: with OpenBLAS's Haswell kernel a comb of 3 such gates at Cv 1e-10 "
+        "before the assigned flow, 15 components, gives a head at all 41 points of its "
+        "/system-curve, of /solve's curve and of its pump group's system curve in about 30 s a "
+        "request, where stopping at the first failure gave 1, 0 and 0 heads in about 1 s, so "
+        "that two such pumps in one /solve would reach the 45 s budget; a comb of 2 such gates "
+        "beside a chain of 300 open valves gives a head at all 41 points of its /system-curve "
+        "in about 29 s, where stopping at the first failure gave 3 heads (the other 38 not "
+        "converged) in 2.7 s, and with 600 valves it reaches the 45 s budget with 32 of its 41 "
+        "points with a head and 9 not computed, where stopping at the first failure gave 3 "
+        "heads in 4.7 s."
     ) in bridges
+    assert "answered 3" not in bridges
+    assert "14 components" not in bridges
+    # the held-open states' price, bounded per point once the bound has ended (F-2, RB-5:
+    # reviewer A's held_K20_comb10, Haswell's kernel, measured on de2df0f and the fixed tree)
+    assert (
+        "A limit point's states with FCVs held open, which the bound does not count, run again "
+        "where they fail so, once the bound has ended only until one of them has failed so: "
+        "with 20 FCVs across the cut, beside a comb of 10 such gates at Cv 1e-9, its "
+        "/system-curve takes about 8 s with Haswell's kernel where stopping at the first failure "
+        "took 5.2 s, its limit point not converged on both."
+    ) in bridges
+    # ... and the bound's price, measured: later points whose own run again would converge
+    # (slice A's family networks beside a plugged gate, every 15th; the review's comb with plugs
+    # at its end, exp4_syscurve's '100 1e-9 1000 41', and the combs before an assigned flow,
+    # measured on both kernels and on 1.6.6's c0f9594), which F4 kept at 1, 2, 3 or 5 heads
+    assert (
+        "The bound can still leave a later solve without the converged answer its own run again "
+        "would give, where the runs again before it failed more often than they converged by "
+        "two: one of the 15,662 /system-curve points of slice A's family networks beside a "
+        "plugged gate (every 15th), and F4's combs before a plug where two failing points come "
+        "before the first converging one: of 42 such combs (1 to 40 gates at Cv 1e-5 to 1e-10), "
+        "4 keep 0 or 1 of their /system-curve's 41 heads with SkylakeX's kernel where running "
+        "again at every point keeps 3 to 39 (112 heads in all), and 6 keep 0 to 3 with "
+        "Haswell's where it keeps 23 to 40 (210); stopping at the first failure lost them "
+        "through the app too, and a call outside a request, which ran again at every failing "
+        "point, now loses them as the app does. The comb of 100 nearly closed gates with plugs "
+        "in place of "
+        "the assigned flow, whose /solve converges on its run again, keeps every head that "
+        "running again at every point gives (41 of its /system-curve's 41 points with SkylakeX's "
+        "kernel, 40 with Haswell's), where stopping at the first failed run again kept 1 and 2, "
+        "and combs of 1 or 2 such gates before the assigned flow keep all 41 where that kept 1, "
+        "3 or 5; none of these points has a head on 1.6.6."
+    ) in bridges
+    assert "keeps a head at 1 of its /system-curve's 41 points" not in bridges
     # SB-2: the facts of a plain singular step
     assert plain_singular.startswith(
         "Where a Newton step's matrix is singular and no weight lost in rounding is found"
@@ -1136,9 +1195,11 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert (
         "the duty's first start alone, from the case's own state, which words only a "
         "disagreement with no valve kept, is then not solved, so that the curve's search "
-        "allowance and the request's bound on the run again, and their methods items, count "
-        "only the solves its points use"
+        "allowance, and its methods item, count only the solves its points use (the bound on "
+        "the run again counts no first start)"
     ) in verticals
+    # since F4-F1 the bound counts no first start, so it is no reason (the review of F4-F1, RB-2)
+    assert "allowance and the request's bound on the run again, and their methods" not in verticals
     # Slice B-bounds (§6.2): the least cuts (B1-1), the floor's vertical (B1-3) and 'both' (B1-2,
     # B1-4), what each did before, the conservative refusal and the duty check
     assert bounds.startswith(
@@ -1182,9 +1243,12 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert (
         "The state with the FCVs of both cuts held open is solved only where the point's own "
         "solve shows no ray each way, and once at a point where the held-open switch then holds "
-        "the same FCV, so that the curve's search allowance and the request's bound on the run "
-        "again, and their methods items, count only the solves its points read, each once."
+        "the same FCV, so that the curve's search allowance, and its methods item, count only "
+        "the solves its points read, each once (the bound on the run again counts none of them "
+        "toward its end)."
     ) in bounds
+    # since F4-F1 a held-open solve is not counted (the review of F4-F1, RB-2)
+    assert "the request's bound on the run again, and their methods items" not in bounds
     # ... and what each supersedes, quoted from its entry: 1.6.2's words on a cut that is not the
     # least, and 1.6.3's vertical at the limit alone with its refusal at a floor equal to it
     earlier = {e["version"]: " ".join(e["changes"]) for e in METHOD_CHANGELOG}
@@ -1242,13 +1306,15 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "nor any value, reason code or component list of another point" in unchanged
     assert (
         "(whose solves at each flow search such a pump, up to the curve's allowance, and run "
-        "again with bridge steps, up to the request's bound, as a solve does)"
+        "again with bridge steps, up to the request's or the call's bound, as a solve does)"
     ) in unchanged
+    assert "up to the request's bound, as a solve does" not in unchanged  # F4-F1
     # ... but the searches' time can run a request out of its budget (ADVERSARIAL-2), and so can
-    # the runs again's (slice C, SB-1: a failed one costs up to about 3.6 s, the request's bound
-    # stops later ones only after it, and runs again that converge are not bounded; the merge of
-    # slices A and C), and so can the move tests' of slice B-engine's item (BE-COST: a /solve of
-    # 8 PRV zones and 965 pockets 3.8 s, 2.3 s on bcdc71d; the merge of B-engine, its integrator),
+    # the runs again's (slice C, SB-1: a failed one costs up to about 3.6 s, the request's or the
+    # call's bound stops later ones only once failed ones outnumber converged ones by two, and
+    # runs again that converge are not bounded; the merge of slices A and C, F4-F1), and so can
+    # the move tests' of slice B-engine's item (BE-COST: a /solve of 8 PRV zones and 965 pockets
+    # 3.8 s, 2.3 s on bcdc71d; the merge of B-engine, its integrator),
     # since the merge of B-bounds the two items above, B-bounds' floor running the move test too,
     # and so can B-bounds' exact bounds (BB-API-1: the review's /solve of 330 running pumps 3.6 s,
     # 1.2 s on 31c0180) and its held-open solves at a floor equal to the limit, where a curve

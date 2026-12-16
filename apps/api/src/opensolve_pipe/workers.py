@@ -12,7 +12,8 @@ checks it at every Newton and outer iteration, a solve that runs out raises Solv
 request whose client disconnects is cancelled (SolveCancelledError). The reported compute time
 is measured inside the worker thread, without the time spent waiting. Each request's solves
 also share one bound on the runs again with bridge steps (``status.rerun_bound``, method 1.6.7):
-once one ends without a converged answer that stands, the request's later solves take none. A
+once those without a converged answer that stands outnumber those that converged by two, or one
+runs out of the budget, the request's later solves take none (F4-F1). A
 request's system-curve bounds are computed once per network and pump
 (``system_curve.flow_limits``).
 
@@ -149,7 +150,7 @@ async def run_solve[T](
         # reading the other, so their order does not matter.
         with (
             use_budget(budget),
-            rerun_bound(),  # status.RerunBound: one per request
+            rerun_bound("request"),  # status.RerunBound: one per request
             flow_limits(),  # system_curve.flow_limits: one per request
         ):
             budget.check()  # it may have run out, or the client gone, while queued

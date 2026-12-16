@@ -41,7 +41,12 @@ from opensolve_pipe.services.solver import solve_project, system_curve
 from opensolve_pipe.services.solver.budget import Budget, SolveDeadlineError, use_budget
 from opensolve_pipe.services.solver.builder import build_network
 from opensolve_pipe.services.solver.status import initial_controls, run_outer_loop
-from opensolve_pipe.services.solver.system_curve import FlowLimit, flow_limit, pump_forced
+from opensolve_pipe.services.solver.system_curve import (
+    MOVE_CHECKS,
+    FlowLimit,
+    flow_limit,
+    pump_forced,
+)
 
 from .helpers import assigned_flow, connection, plug, reservoir, tee
 from .test_system_curve_closed_at_limit import (
@@ -1166,6 +1171,27 @@ def test_the_group_methods_say_how_the_station_s_bounds_and_verticals_are_found(
     ) in item
     assert _unclosed(item) == []
     assert any(r.startswith("Dinic, E. A.") for r in curve.methods.references)
+
+
+def test_the_group_methods_state_the_move_engine_s_refusals_as_the_pump_s_do() -> None:
+    """The group system curve's methods item says where its vertical is refused as the pump's
+    System curve item does (the review of the merge of slices A and C, F3): not only where a lower
+    rise may hold, but where something may bound the move (only a segment of rises may hold; a
+    closed PRV or PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part
+    that moves, taken as one that may change) or where showing the move would take more than the
+    move budget, the point's (B-engine, docs/proposals/solver-limits.md §6.1; ``MOVE_CHECKS`` is
+    shared by the tests of one point: the review of F4-F1, RB-7)."""
+    curve = group_system_curve(_overflow(), ["PU"])
+    [item] = [i for i in curve.methods.items if i.startswith("Points: ")]
+    assert (
+        "unless a lower rise may hold there too (a part of the station's side bounded only by "
+        "elements passing no flow that it could leave closed, or the case's own duty at that flow "
+        "below it), or something may bound that move (only a segment of rises may hold; a closed "
+        "PRV or PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part "
+        "that moves is taken as one that may change), or showing the move would take more than "
+        f"{MOVE_CHECKS} moves for the point, where the point keeps the rise solved"
+    ) in item
+    assert _unclosed(item) == []
 
 
 def test_the_published_limit_points_and_open_head_say_what_they_are_since_the_least_cut() -> None:

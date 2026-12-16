@@ -112,12 +112,14 @@ from .status import (
     Control,
     ControlKind,
     OuterLoopResult,
+    RerunRole,
     Status,
     _closed_bound,
     _dead_band,
     active_state,
     closed_off_sections,
     initial_controls,
+    rerun_bound,
     run_outer_loop,
     search_allowance,
     setpoint_head,
@@ -1919,11 +1921,20 @@ def _held_solve(
     state: solved once per point and held set (``solves``, the point's), so that where
     ``_both_ways`` and ``_held_open_switch`` hold the same FCV (at a floor equal to the limit
     where the limit's FCV is the only one of either cut that passes flow) the point runs one
-    solve, which a curve's search allowance and the request's bound on the run again
-    (``status.search_allowance``, ``status.rerun_bound``) count once (the merge of B-bounds,
-    docs/proposals/solver-limits.md §10: merged as built, the second copy counted again and read
-    what the first had left)."""
+    solve, which a curve's search allowance (``status.search_allowance``) counts once (the merge
+    of B-bounds, docs/proposals/solver-limits.md §10: merged as built, the second copy counted
+    again and read what the first had left). Read for a finding (a claim, words, or a kept
+    switch's head), never as the next point's start, it runs again with bridge steps wherever it
+    fails so, the bound on the run again ended or not, and counts for nothing there
+    (``status.RerunRole`` 'finding'; F4-F1: through the app, 11 of the merge of B-bounds' plugged
+    meeting networks read 'both' from such a state after the limit point's own run again and its
+    open start's had failed); but once one of the point's held-open states has run again without
+    a converged answer that stands, its later ones take no run again where the bound has ended
+    ('aside'; the review of F4-F1, F-2: beside F4's failing comb, 20 FCVs across a cut, each held
+    open in turn, ran again and failed until the request ran out of its 45 s budget with Haswell's
+    OpenBLAS kernel, the limit point not computed)."""
     if held not in solves:
+        failed = any(s.bridge_rerun not in (None, "converged", "left_out") for s in solves.values())
         solves[held] = run_outer_loop(
             built,
             tolerance=tolerance,
@@ -1931,6 +1942,7 @@ def _held_solve(
             forced_flows=forced.pumps(q),
             held_open=held,
             forced_links=forced.links(q),
+            rerun="aside" if failed else "finding",
         )
     return solves[held]
 
@@ -2249,7 +2261,9 @@ def first_start(
 ) -> tuple[float | None, str]:
     """A point's first start alone (``system_curve_points`` without its retries): the network
     solved once with the forced element carrying q, warm from ``warm``, and its head, or None and
-    why it has none, in words."""
+    why it has none, in words. Read only for a pump group's system duty check's words, never as a
+    point's start, it runs again with bridge steps wherever it fails so, the bound on the run
+    again ended or not, and counts for nothing there (``status.RerunRole`` 'finding', F4-F1)."""
     forced = _forced(built, element)
     outer = run_outer_loop(
         built,
@@ -2258,6 +2272,7 @@ def first_start(
         forced_flows=forced.pumps(q),
         warm=warm,
         forced_links=forced.links(q),
+        rerun="finding",
     )
     solved = _read(built, forced, q, outer)
     if solved.head is not None:
@@ -2285,6 +2300,7 @@ def system_curve_points(
     warm: OuterLoopResult | None = None,
     p_atm: float | None = None,
     known: tuple[float, float, float] | None = None,
+    rerun: RerunRole = "answer",
 ) -> list[SystemCurvePointResult]:
     """Solve the network with pump ``element`` (an id) replaced by each fixed flow (module
     docstring), or with a pump station's virtual link carrying it (``Forced``, CLAUDE.md D21).
@@ -2298,8 +2314,9 @@ def system_curve_points(
     with the control valves open (``status.initial_controls``, when a control valve is
     active), and the first of these that gives a head or finds a valve at its switch is used;
     when none does, the point keeps the result it had, unless its flow is the limit of a cut
-    of FCVs and one of them, held open, sits at its switch (``_held_open_switch``); a flowing
-    point beyond ``flow_limit``, or below its floor, is not, since no steady state carries it.
+    of FCVs and one of them, held open, sits at its switch (``_held_open_switch``); a point
+    beyond ``flow_limit``, or below its floor (zero flow included), is not, since no steady state
+    carries it.
     A point at the limit that has a head, where every element across the cut passes nothing
     that way and closing them leaves nothing fixing the pressure between them and the pump, nor
     anything that moves with it changing its status, has an undetermined head instead, any
@@ -2308,7 +2325,11 @@ def system_curve_points(
     that a steady state is known to have (a pump group's duty, the case's own rise,
     ``pump_groups``), read at a point at the same limit as that flow.
     The next point
-    continues from the result used (not from a solve with an FCV held open). The outer loop
+    continues from the result used (not from a solve with an FCV held open). A point below the
+    floor or beyond the limit takes no run again with bridge steps either: its solves are
+    'outside' (``status.RerunRole``, F4-F1); its held-open solves are 'finding' (``_held_solve``);
+    the others are ``rerun`` ('answer'; 'aside' for a pump group's duty point, solved before its
+    grid: the review of F4-F1, F-1). The outer loop
     applies its own branch laws to the network, so one built network serves every point.
     With ``p_atm`` (Pa absolute) and the fluid's vapor pressure, a point with a head also gets
     the NPSHa at the pump's suction (``npsh.npsh_available``, as the solve's)."""
@@ -2344,6 +2365,8 @@ def system_curve_points(
         checks = _Checks()  # the moves this point's tests may check (MOVE_CHECKS)
         below = _below_floor(float(q), limit)
         beyond = below or _beyond_limit(float(q), limit)  # no steady state carries it
+        # Outside the window no run again with bridge steps (status.RerunRole; F4-F1)
+        role: RerunRole = "outside" if beyond else rerun
         try:
             outer = run_outer_loop(
                 built,
@@ -2352,6 +2375,7 @@ def system_curve_points(
                 forced_flows=pumps,
                 warm=previous,
                 forced_links=links,
+                rerun=role,
             )
             cold = warm_start is None
             if not outer.converged and not cold:
@@ -2361,6 +2385,7 @@ def system_curve_points(
                     max_iterations=max_iterations,
                     forced_flows=pumps,
                     forced_links=links,
+                    rerun=role,
                 )
                 cold = True
             solved = _read(built, forced, q, outer, checks)
@@ -2373,6 +2398,7 @@ def system_curve_points(
                     max_iterations=max_iterations,
                     forced_flows=pumps,
                     forced_links=links,
+                    rerun=rerun,
                 )
                 read = _read(built, forced, q, again, checks)
                 if read.kind in found:
@@ -2385,6 +2411,7 @@ def system_curve_points(
                     forced_flows=pumps,
                     open_valves=True,
                     forced_links=links,
+                    rerun=rerun,
                 )
                 opened = True
                 read = _read(built, forced, q, start_open, checks)
@@ -2528,6 +2555,7 @@ class SystemCurve:
 
 
 @flow_limits()  # the pump's bounds, computed once for the grid and its limit points
+@rerun_bound("call")  # status.RerunBound: the call's own outside a request (F4-F1)
 def system_curve(
     project: Project,
     pump_id: str,
@@ -2540,7 +2568,9 @@ def system_curve(
     points: where the range beyond the flow limit, or below its floor, begins inside the range
     and the window between them, at no grid flow (``limit_flows``), one point each, solved after
     the grid from the network's initial state (no warm start), so every grid point is what the
-    grid alone gives (C3).
+    grid alone gives (C3). Its solves share the request's bound on the run again with bridge
+    steps, or outside a request one of the call's own (``status.rerun_bound``, F4-F1), so a bare
+    curve is the app's.
 
     Raises ``PumpNotFoundError`` for an unknown pump id (checked first), then ``TopologyError``
     / ``FluidError`` as a solve would, and ``FlowRangeError`` when flow_max <= flow_min."""

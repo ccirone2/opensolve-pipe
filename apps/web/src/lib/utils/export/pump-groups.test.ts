@@ -1233,4 +1233,20 @@ describe('synthetic: cloned, relabelled real responses (c)', () => {
 		expect(y.column('Reason')).toEqual(notes.map((n) => n.note || null));
 		expect(y.get(both, 'Message (as reported, SI)')).toBe(duty.message);
 	});
+
+	it('About’s duty checks row defines the System duty check on a vertical, each bound code and ‘both’ (the review of B-bounds, F3)', () => {
+		const c = named('fcv-outside');
+		const system = structuredClone(ready(stateOf(c.systemCurve!)));
+		const input = inputOf('fcv-outside', { system: { status: 'ready', response: system } });
+		const [row] = aboutValue(buildExport(input), 'Pump groups: duty checks');
+		// The API's rule (pump_groups._system_duty_check, _on_vertical; SDD §4.17): a rise within
+		// D6's allowance, or, on a vertical, the solve's rise on its side of the Open-valve rise
+		// within that allowance, or, where any rise holds, any rise.
+		expect(row).toContain(
+			"System duty check: whether the group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m, or, where the curve is vertical at that flow (its row's Open-valve rise bound lower or upper), whether the solve's rise lies on the vertical's side of its Open-valve rise (at or above it for lower, at or below it for upper), within the same 0.5 % or 0.01 m; where any rise holds there (bound both), it agrees on any rise, the Open-valve rise then being one state's rise and no bound."
+		);
+		expect(row).toContain(
+			'Open-valve rise bound: lower, every rise at or above the Open-valve rise holds at that flow; upper, every rise at or below it; both, every rise.'
+		);
+	});
 });

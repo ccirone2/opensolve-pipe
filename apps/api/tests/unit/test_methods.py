@@ -612,11 +612,17 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     quotes what of the B-engine item it supersedes; since the merge of B-closed and F4-F1, that
     its held solves, taking no run again, are neither counted toward the bound on the runs again
     nor left out by it. The closing item says that nothing else
-    changes, as the corpus comparison is to confirm (its list of the items that change values
+    changes, as the corpus comparison and the fuzz profiles confirmed (the branch's proofs,
+    2026-12-17), but the last bits of a curve's points solved from a searched point's state
+    (proof-corpus F2), and the B-engine item names 1.6.6's count of /system-curve points
+    (proof-corpus F1) (its list of the items that change values
     names the two items above since B-bounds, the three since B-closed, whose premise, two
     system-curve items, changed; its time clause names their move tests, bounds and held-open
-    solves since the merge of B-bounds, the system-curve items' since B-closed). The 1.6.6 entry
-    keeps its words."""
+    solves since the merge of B-bounds, the system-curve items' since B-closed). Since the fix of
+    the branch's cross-slice and records reviews (2026-12-17): slice A's item says how a pump
+    group's system curve's searches are bounded (CR-1), slice C's and B-engine's counts name the
+    kernels and the build they were measured on (R-8, R-7), and the closing item names the
+    plates' reverse-flow flag (R-13). The 1.6.6 entry keeps its words."""
     assert METHOD_VERSION == "1.6.7"
     assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
     entry = METHOD_CHANGELOG[-1]
@@ -787,7 +793,20 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert (
         "the searches of the points of one system curve or pump group curve together run at most "
         "about as many solves at fixed flows as the curve has points, its later points being "
-        "solved without a search, as on 1.6.6."
+        "solved without a search, as on 1.6.6"
+    ) in first_crossing
+    # ... a pump group's system curve's as its pump's own curve's: its duty's point and first
+    # start, which that curve does not solve, outside the allowance, and the rises that set its
+    # default flowMax in one of their own (the cross-slice review of the solver limits, CR-1);
+    # bit for bit at every flow of its grid but the duty's own, as D21 states the parity: where
+    # the duty's flow is a grid flow its point is solved warm from the case's solve, within D6
+    # of the pump's own or another state under D13 (the final gate of the solver limits)
+    assert (
+        "as on 1.6.6; a pump group's system curve's duty point and first start at its duty, "
+        "which its pump's own system curve does not solve, search as a solve does, and the group "
+        "curve's rises that set its default flowMax have an allowance of their own, so that the "
+        "grid's allowance starts where its pump's own curve's does and a station of one pump "
+        "gives its pump's system curve bit for bit at every flow of its grid but the duty's own."
     ) in first_crossing
     # Outer iterations count every run, not the solves at fixed flows (TRACEABILITY-2).
     assert (
@@ -848,9 +867,10 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # review, W1: the fuzz solves that run again met theirs in runaway iterates)
     assert (
         "an inner solve met a singular step on which a bridge step is available (such a step, or "
-        "any other singular step on which one is: the 6 fuzz solves that run again met theirs in "
-        "runaway iterates, at flows of 1e6 m³/s and more)"
+        "any other singular step on which one is: the 6 fuzz solves that run again with the "
+        "default OpenBLAS kernels met theirs in runaway iterates, at flows of 1e6 m³/s and more)"
     ) in bridges
+    assert "the 6 fuzz solves that run again met" not in bridges  # R-8: the kernels' count
     assert "Of 903 such test networks, 168 did not converge on 1.6.6 and all now converge" in (
         bridges
     )
@@ -949,7 +969,14 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     ) in bridges
     assert "at most 4.7 s" not in bridges
     assert "a solve near the request's time budget can now run out of it" in bridges
-    assert "6 failing solves run again, fail again and keep their message" in bridges
+    # the fuzz census by kernel (the records review of the solver limits, R-8: proof-fuzz §3.4 and
+    # §5.4, +95 to +138 on 6 seeds with SkylakeX's kernels, +111 to +140 on 5 with Haswell's)
+    assert (
+        "where 6 failing solves with the default OpenBLAS kernels (5 with the Haswell ones) run "
+        "again, fail again and keep their message (95 to 138 and 111 to 140 more Newton "
+        "iterations)"
+    ) in bridges
+    assert "(95 to 140 more Newton iterations)" not in bridges
     # ... bounded per request (the slice's review, F4, decided at the merge of slices A and C,
     # test_rerun_bound), and since F4-F1 finer: the bound ends once a request's failed runs again
     # outnumber its converged ones by two (or one runs out of time), a bare call has a bound of
@@ -969,8 +996,8 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         "a point's held-open solves, once the bound has ended, only until one of them has failed "
         "so; and a group system curve's case and duty solves, which its pump's own curve does not "
         "solve, are not counted either, so that a station of one pump gives its pump's "
-        "/system-curve bit for bit."
-    ) in bridges
+        "/system-curve bit for bit at every flow of its grid but the duty's own."
+    ) in bridges  # D21's parity, the duty's own flow excepted (the final gate of the solver limits)
     # the review of F4-F1: "counts for neither" (RB-9), held-open solves without end (F-2), and
     # the group's case and duty counted (F-1) are gone
     assert "and counts for neither" not in bridges
@@ -1146,7 +1173,12 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "so it reopens against a lower head as a check valve does" in verticals
     assert "where 1.6.6 left it closed" in verticals
     assert "each of which kept one head on 1.6.6" in verticals
-    assert "in the design's 1,500 random networks, 30 limit points became verticals" in verticals
+    # ... measured on B-engine's build: B-bounds' least cut then changed some of their limits
+    # (the records review of the solver limits, R-7: 146 verticals on 31c0180, 155 merged)
+    assert (
+        "in the design's 1,500 random networks, measured on B-engine's build (before B-bounds' "
+        "least cut changed some of their limits), 30 limit points became verticals"
+    ) in verticals
     assert (
         "(heads 0.05, 1, 10, 100 and 1,000 m above holding, scaled for heads above 1,000 m, none "
         "0.05 m or 1 m below)"
@@ -1182,13 +1214,17 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     )
     assert "where 1.6.2 to 1.6.6 claimed" not in verticals
     assert "at an FCV of the cut held open at the limit, that state's head" in verticals
-    assert "2 limit points of the 1,500 random networks" in verticals
+    assert "2 limit points of those 1,500 random networks (B-engine's build)" in verticals
+    # 253,833 is 1.6.6's count of /system-curve points over the corpus (and B-engine's, measured
+    # on 31c0180); B-bounds' item takes 13 limit points away and adds 10, so the final tree has
+    # 253,830 (the branch's proofs, proof-corpus F1): the count is named as 1.6.6's.
     assert (
-        "1 /system-curve point of 253,833 (fuzzfc_10640 PU11's limit point, and its one-member "
-        "group's) and 2 one-member pump-group duty points (fuzz_2237 and its copy unit_seed2237); "
-        "fuzz_2970's duty point, an over-claim, is withdrawn (a head 17.95 m above it does not "
-        "hold)"
+        "1 /system-curve point of 1.6.6's 253,833 (fuzzfc_10640 PU11's limit point, and its "
+        "one-member group's) and 2 one-member pump-group duty points (fuzz_2237 and its copy "
+        "unit_seed2237); fuzz_2970's duty point, an over-claim, is withdrawn (a head 17.95 m "
+        "above it does not hold)"
     ) in verticals
+    assert "point of 253,833" not in verticals
     assert (
         "'a control at its switch: heads from the curve's up to at least the duty's hold'"
     ) in verticals
@@ -1388,12 +1424,12 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     # two items above" (its premise, two system-curve items, changed: rewritten, every other word
     # kept).
     assert unchanged.startswith(
-        "Apart from the items above that change values (the pumps searched from a first "
-        "crossing, the solves that now converge with bridge steps, the check valves whose "
-        "cracking head is not a finite number, the plates' readings at a reported flow of 0 "
-        "and the system-curve and pump-group points, bounds and duty checks of the three items "
-        "above), words only: where no search finds a crossing from which the solve converges and "
-        "no run again with bridge steps stands, no flow, head, pressure, status, flag code or "
+        "Apart from the items above that change values (the pumps searched from a first crossing, "
+        "the solves that now converge with bridge steps, the check valves whose cracking head is "
+        "not a finite number, the plates' readings and their reverse-flow flag at a reported flow "
+        "of 0 and the system-curve and pump-group points, bounds and duty checks of the three "
+        "items above), words only: where no search finds a crossing from which the solve converges "
+        "and no run again with bridge steps stands, no flow, head, pressure, status, flag code or "
         "flag detail of a solve changes, but the NOT_CONVERGED details of a singular step that "
         "names no lost weight,"
     )
@@ -1408,9 +1444,28 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     assert "nor any value, reason code or component list of another point" in unchanged
     assert (
         "(whose solves at each flow search such a pump, up to the curve's allowance, and run "
-        "again with bridge steps, up to the request's or the call's bound, as a solve does)"
+        "again with bridge steps, up to the request's or the call's bound, as a solve does"
     ) in unchanged
     assert "up to the request's bound, as a solve does" not in unchanged  # F4-F1
+    # ... and a point solved from a searched point's state can differ by convergence-level noise
+    # (the branch's proofs, proof-corpus F2: unit_parallel_50647 PU2's /system-curve points move
+    # from slice A's first commit on; point 0's solve searches PU1, and the later points, which
+    # search nothing, start from its state), the same answer; by kernel and beyond the corpus
+    # (the records review of the solver limits, R-3 and R-12: with the Haswell kernels PU2's
+    # points 0 to 4 and the two-pump group's default range, one ulp; in slice A's families, the
+    # verifier's 2,304 projects, up to 1.07e-9 m, 3.49e-11 relative)
+    assert (
+        "as a solve does; a point solved from such a searched point's state, as each point starts "
+        "from its neighbour's, can differ from 1.6.6 by convergence-level noise, the same answer "
+        "(in slice A's family networks up to 1.1e-9 m, 3.5e-11 relative; in the corpus only in "
+        "its last bits, at most 2.8e-15 relative in head and 6.1e-16 in NPSHa: unit_parallel_50647 "
+        "PU2's /system-curve points 1, 3 and 5 with the default OpenBLAS kernels, 1 to 4 with the "
+        "Haswell ones, which search nothing, beside its point 0, whose solve searches PU1, its "
+        "one-member group's likewise, and with the Haswell kernels its two-pump group system "
+        "curve, whose default range moves one ulp, 36 of its 42 flows by one ulp and 12 heads by "
+        "at most 2.8e-16 relative))"
+    ) in unchanged
+    assert "can differ from 1.6.6 in its last bits" not in unchanged
     # ... but the searches' time can run a request out of its budget (ADVERSARIAL-2), and so can
     # the runs again's (slice C, SB-1: a failed one costs up to about 3.6 s, the request's or the
     # call's bound stops later ones only once failed ones outnumber converged ones by two, and
@@ -1437,12 +1492,20 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
         "not converge can then quote about twice as many outer iterations, 61 or 68 where 1.6.6 "
         "quoted 30 or 34)"
     ) in unchanged
-    # ... and so does a run again with bridge steps (slice C, SB-1)
+    # ... and so does a run again with bridge steps (slice C, SB-1); the branch's proofs
+    # (2026-12-17) confirmed the item: every corpus difference from 1.6.6 named by an item, with
+    # either OpenBLAS kernel, the /system-curve and group dumps with either since the records
+    # review (R-2) and the fix of CR-1, and every fuzz record 1.6.6's
     assert (
-        "where 1.6.6 quoted 30 or 34), and by a run again with bridge steps (to be confirmed by "
-        "the corpus comparison)."
+        "where 1.6.6 quoted 30 or 34), and by a run again with bridge steps (the corpus "
+        "comparison and the corpus /system-curve and pump-group dumps, with either OpenBLAS "
+        "kernel; the three fuzz profiles' 9,000 records are 1.6.6's)."
     ) in unchanged
-    assert unchanged.endswith("(to be confirmed by the corpus comparison).")
+    assert unchanged.endswith(
+        "(the corpus comparison and the corpus /system-curve and pump-group dumps, with either "
+        "OpenBLAS kernel; the three fuzz profiles' 9,000 records are 1.6.6's)."
+    )
+    assert "to be confirmed" not in unchanged
 
 
 def test_the_pumps_section_says_where_a_search_started_a_pump() -> None:

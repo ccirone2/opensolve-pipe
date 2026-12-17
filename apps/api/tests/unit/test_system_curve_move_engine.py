@@ -1623,17 +1623,23 @@ def test_the_group_methods_count_only_the_curves_points_solves_left_out(
     """CLAUDE.md D10: the group's methods item says the search for a first crossing was left out
     of N of the curve's points' solves. Beside a tie line (``_beside_a_tie``) at 3 points, the
     allowance of 3 is spent at the first points and later solves take no search; N is the runs
-    left out in the solves of the duty's point, the grid and the limit points
-    (``system_curve_points``), flowMax given so that no group curve shares the allowance. As
-    merged, the kept-switch check's unused first start (the test above) added one: 6 in place
-    of 5."""
+    left out in the solves of the grid and the limit points (``system_curve_points``), which
+    share the curve's allowance as /system-curve's do, flowMax given so that no group curve's
+    rises are solved. As merged, the kept-switch check's unused first start (the test above)
+    added one: 6 in place of 5. The duty's point, which the pump's own curve does not solve, is
+    solved outside that allowance, as the case's solve is (the cross-slice review of the solver
+    limits, CR-1: as built through b5aa17d it spent the allowance before the grid)."""
     pg = importlib.import_module("opensolve_pipe.services.pump_groups")
     status_module = importlib.import_module("opensolve_pipe.services.solver.status")
     real = pg.system_curve_points
     left_out: list[int] = []
+    outside: list[Any] = []
 
     def points(*args: Any, **kwargs: Any) -> Any:
         allowance = status_module._allowance.get()
+        if allowance is None:  # the duty's point
+            outside.append(kwargs.get("rerun"))
+            return real(*args, **kwargs)
         before = allowance.left_out
         out = real(*args, **kwargs)
         left_out.append(allowance.left_out - before)
@@ -1645,6 +1651,7 @@ def test_the_group_methods_count_only_the_curves_points_solves_left_out(
     assert check is not None
     assert ": a control at its switch: heads from the curve's up to" in check.message  # premise
     assert sum(left_out) > 0  # the premise: the allowance is spent
+    assert outside == ["aside"]  # the duty's point alone, outside the curve's allowance
     [item] = [i for i in group.methods.items if "search for a first crossing" in i]
     assert item.startswith(
         "The search for a first crossing (method 1.6.7) was left out of "

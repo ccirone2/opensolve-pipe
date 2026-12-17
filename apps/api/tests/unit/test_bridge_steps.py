@@ -947,6 +947,34 @@ def test_a_status_decided_within_the_heads_round_off_lets_no_bridged_answer_stan
     assert not re.search(r"\b(inf|nan)\b", item, re.IGNORECASE)
 
 
+def test_the_words_name_every_status_rule_decided_within_the_round_off() -> None:
+    """CLAUDE.md D10: where a run again's statuses were decided within the round-off of the EGLs at
+    their elements' ends (``status._note_unresolved``), its methods item names each element with
+    its round-off. Every network above names one; two or more are named in a list with each
+    one's round-off (``methods._unresolved_words``' plural branch, which no solve of the suites
+    reached: the records review of the solver limits, R-10.5). Words only, on records made here
+    (test inputs)."""
+    from opensolve_pipe.services.solver.gga import UnresolvedRule
+    from opensolve_pipe.services.solver.methods import _unresolved_words
+
+    cv = UnresolvedRule("CV", "check valve", 393.0)
+    pu = UnresolvedRule("PU", "pump", 0.0625)
+    pr = UnresolvedRule("V2", "PRV", 1.5e17)
+    assert _unresolved_words([cv]) == (
+        "the status rule of check valve 'CV' decided within the round-off of the EGLs at its ends "
+        "(±393 m, 4ε times the larger of them)"
+    )
+    assert _unresolved_words([cv, pu]) == (
+        "the status rules of check valve 'CV' (±393 m) and pump 'PU' (±0.0625 m) decided within "
+        "the round-off of the EGLs at their elements' ends (4ε times the larger of them)"
+    )
+    assert _unresolved_words([cv, pu, pr]) == (
+        "the status rules of check valve 'CV' (±393 m), pump 'PU' (±0.0625 m) and PRV 'V2' "
+        "(±1.5e+17 m) decided within the round-off of the EGLs at their elements' ends (4ε times "
+        "the larger of them)"
+    )
+
+
 def forward_check_beyond(cv: float, cracking: float) -> Project:
     """The slice's review, F2: R1 (20 m) -> L0 -> V1 (Cv ``cv``) -> L3 -> CV (a check valve facing
     the flow, active, cracking at ``cracking`` Pa) -> L5 -> AF (0.01 m³/s out). A steady state

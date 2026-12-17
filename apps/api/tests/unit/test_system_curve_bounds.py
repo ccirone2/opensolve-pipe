@@ -28,6 +28,7 @@ the setpoints, the assigned flows and the flows that are their sums.
 
 import importlib
 import math
+import sys
 import time
 from typing import Any
 
@@ -274,18 +275,15 @@ and with blocking flows, 6.7 ms)."""
 
 def test_the_least_cut_at_the_schema_s_size_takes_milliseconds() -> None:
     """``_crossed_chain``: the least cut A1 + B2, found in at most MAX_FLOW_SECONDS (the fastest
-    of three calls, outside any request, so each computes it afresh). The chain's pipes and ideal
-    tees join every demand in one node once the arcs unlimited both ways are contracted (no
-    finite cut crosses one), their flows netted there, so its demands cost one path, where
-    Edmonds–Karp on the uncontracted arcs, the design's prototype, took one per demand."""
+    of three calls, outside any request, so each computes it afresh, each timed with the trace
+    function off, ``_untraced_seconds``). The chain's pipes and ideal tees join every demand in
+    one node once the arcs unlimited both ways are contracted (no finite cut crosses one), their
+    flows netted there, so its demands cost one path, where Edmonds–Karp on the uncontracted
+    arcs, the design's prototype, took one per demand."""
     net = _crossed_chain()
     assert len(net.components) == 1000
     built = build_network(net, fluid_properties(net.fluid))
-    seconds = []
-    for _ in range(3):
-        start = time.perf_counter()
-        limit = flow_limit(built, "PU")
-        seconds.append(time.perf_counter() - start)
+    limit, seconds = _untraced_seconds(lambda: flow_limit(built, "PU"))
     assert (limit.flow, _elements(limit)) == (A1 + B2, [("A1", A1), ("B2", B2)])
     assert min(seconds) <= MAX_FLOW_SECONDS, seconds
 
@@ -323,7 +321,61 @@ CHAIN_SECONDS = 0.05
 furthest from the source (an engineering bound, the review of B-bounds' BB-API-1: measured on one
 host beside another workflow's suite, the fastest of three calls for P{STAGES−2}, 147 ms with the
 levels counted in arcs, one phase per stage upstream of it, and 12.4 ms or less for every pump with
-the levels counted in limited arcs only, one phase)."""
+the levels counted in limited arcs only, two phases), timed with Python's trace function off
+(``_untraced_seconds``)."""
+
+
+def _untraced_seconds(call: Any) -> tuple[Any, list[float]]:
+    """``call()``'s answer and the time of each of three calls, each timed with Python's trace
+    function off (``sys.settrace``), so that the time is the code's: under CI's ``pytest --cov``
+    the coverage tracer runs at every line of the pure-Python max-flow and took 0.15 s of
+    ``_pump_chain``'s bound against CHAIN_SECONDS, where the code's own time is a tenth of that
+    (the records review of the solver limits, R-1: 0.064 s traced and 0.013 s with it off on one
+    host). The tracer is restored after each call."""
+    seconds = []
+    found = None
+    for _ in range(3):
+        trace = sys.gettrace()
+        sys.settrace(None)
+        try:
+            start = time.perf_counter()
+            found = call()
+            seconds.append(time.perf_counter() - start)
+        finally:
+            sys.settrace(trace)
+    return found, seconds
+
+
+def test_the_bounds_of_a_chain_that_does_not_contract_take_two_blocking_flows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``_pump_chain``, pump P{STAGES−2}, its cost counted where the next test times it (the
+    records review of the solver limits, R-1: a clock measures the host, and under CI's ``pytest
+    --cov`` the coverage tracer's time too). Its limit has no maximum flow (the reservoirs, joined
+    in one part with T{STAGES−1}, reach its suction through the pumps upstream: a way of
+    unlimited arcs, ``_max_flow`` None). Its floor's maximum flow (``_least_cuts``: the source
+    joined to its suction's part, the stage before it, by an unlimited arc, and the fixed
+    supplies, the reservoirs' part's, by a limited one; each demand drains to the sink by a
+    limited arc) takes two blocking flows: one for D{STAGES−3}, in its suction's part, at one
+    limited arc from the source, and one for every demand further upstream, each two limited arcs
+    from it (the supplies' arc and its own; the pumps upstream and the pipes add none), so the
+    same two for any pump past the second, where counting every arc took one per stage upstream
+    of it, STAGES − 2 here (BB-API-1: 147 ms against 12.4 ms or less; the Fix stage's probe of
+    each counting, r1_phases.py)."""
+    real = sc._max_flow
+    phases: list[int | None] = []
+
+    def counted(*args: Any) -> Any:
+        found = real(*args)
+        phases.append(None if found is None else found.phases)
+        return found
+
+    monkeypatch.setattr(sc, "_max_flow", counted)
+    net = _pump_chain()
+    limit = flow_limit(build_network(net, fluid_properties(net.fluid)), f"P{STAGES - 2}")
+    assert limit.flow == math.inf
+    assert limit.floor is not None
+    assert phases == [None, 2]  # the limit's way unlimited; the floor's two blocking flows
 
 
 def test_the_bounds_of_a_chain_that_does_not_contract_take_milliseconds() -> None:
@@ -331,18 +383,14 @@ def test_the_bounds_of_a_chain_that_does_not_contract_take_milliseconds() -> Non
     (R2 reaches T{STAGES−1} only, and P{STAGES−1} passes no reverse flow), across P{STAGES−1}; no
     limit (the reservoirs feed its suction through the pumps upstream). The demands of the stages
     upstream, each one stage further from the source, lie at one length counted in limited arcs
-    (the source's arc and the demand's), so the maximum flow takes one phase where counting arcs
-    took one per stage; found in at most CHAIN_SECONDS (the fastest of three calls, outside any
-    request)."""
+    (the supplies' arc and the demand's), so the maximum flow takes two phases where counting
+    arcs took one per stage (the test above); found in at most CHAIN_SECONDS (the fastest of
+    three calls, outside any request, each timed with the trace function off)."""
     net = _pump_chain()
     assert len(net.components) == 998
     built = build_network(net, fluid_properties(net.fluid))
     pid = f"P{STAGES - 2}"
-    seconds = []
-    for _ in range(3):
-        start = time.perf_counter()
-        limit = flow_limit(built, pid)
-        seconds.append(time.perf_counter() - start)
+    limit, seconds = _untraced_seconds(lambda: flow_limit(built, pid))
     assert limit.flow == math.inf
     assert limit.floor is not None
     assert (limit.floor.flow, _elements(limit.floor)) == (

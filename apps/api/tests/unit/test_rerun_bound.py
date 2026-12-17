@@ -572,6 +572,35 @@ def test_a_bare_group_system_curve_is_bounded_as_a_request_is(
     assert int(found.group(1)) > 0
 
 
+def test_a_group_curve_s_left_out_words_name_no_solve_it_does_not_make() -> None:
+    """CLAUDE.md D10: the bound's words name the solves that still run again once it has ended
+    only where the curve can hold them (``status.rerun_bound_reason``'s ``curves``). A pump
+    group's group curve (``curve`` 'group') solves its case and its rises: no point of a system
+    curve's flow limit or floor and no group system curve's first start, so its methods item
+    names neither, as a goal seek's does (RB-9), while its group system curve's names both (F4-F1
+    integ [0]; the records review of the solver limits, R-10.1: as built through b5aa17d both
+    curves' items named them). Words only: ``methods_section`` with an ended bound."""
+    from opensolve_pipe.services.pump_groups import _case, methods_section
+
+    case = _case(comb(0, 1.0e-6), ["PU"], pressure_controls=True)
+    bound = solver_status.RerunBound("request")
+    bound.count("its_reason")
+    bound.count("first_stands")
+    assert bound.ended == "first_stands"  # two failures, none converged
+
+    def item(curve: Any) -> str:
+        section = methods_section(
+            case.built, case.station, case.duty, None, None, curve=curve, reruns=(bound, 3)
+        )
+        [words] = [i for i in section.items if "run again with bridge steps" in i]
+        return words[0].lower() + words[1:]
+
+    group = item("group")
+    assert re.fullmatch(LEFT_OUT_OF_TRIALS.format("the curve's points") + r"\.", group), group
+    system = item("system")
+    assert re.fullmatch(LEFT_OUT.format("the curve's points") + r"\.", system), system
+
+
 METHODS_LEFT_OUT = (
     "Its first run did not converge and met a singular Newton step on which a bridge step was "
     "available; it was not run again taking bridge steps: this request's runs again without a "

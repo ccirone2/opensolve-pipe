@@ -2333,9 +2333,15 @@ _allowance: ContextVar[SearchAllowance | None] = ContextVar("search_allowance", 
 @contextmanager
 def search_allowance(points: int) -> Iterator[SearchAllowance]:
     """The searches of the solves run inside, a curve's ``points`` points, share one allowance of
-    solves at fixed flows (``SearchAllowance``); outside any, a solve searches without one. A curve
-    computed inside another's (a group system curve's default flowMax from its group curve) shares
-    the outer allowance, so that one request's searches are bounded once."""
+    solves at fixed flows (``SearchAllowance``); outside any, a solve searches without one. One
+    entered inside another shares the outer allowance, so that a curve's searches are bounded once.
+    A pump group's system curve enters two one after the other, never nested: its group curve's
+    rises that set a default flowMax have one, and its grid and limit points another, which its
+    case's solve, its duty's point and its duty's first start, solves its pump's own curve does
+    not make, do not spend, so that its grid's starts where a pump's own /system-curve's does
+    (``pump_groups.group_system_curve``; CLAUDE.md D21; the cross-slice review of the solver
+    limits, CR-1: as built through b5aa17d the group curve's rises shared the curve's allowance,
+    and the duty's point spent it too)."""
     outer = _allowance.get()
     if outer is not None:
         yield outer
@@ -2444,18 +2450,18 @@ the review of F4-F1):
   not, and counts for nothing;
 - 'aside': a solve the bound does not count but does stop: it runs again where step 4 says unless
   the bound has ended ('left_out'), and counts for nothing. A group system curve's case solve and
-  its duty's point (``pump_groups.group_system_curve``), which its pump's own /system-curve does
-  not solve: not counted, its grid starts from the bound the pump's own curve starts from, so
-  that a station of one pump gives its pump's /system-curve bit for bit (CLAUDE.md D21; the
-  review of F4-F1, F-1: counted, a converged run again of the case kept the group's grid running
-  again where the pump's own curve had ended its bound, 9 of 11 points apart on F4's comb of 20
-  gates before a plug); the case's solve comes first in its request or call, and before the
-  duty's point only the group curve's rises that set a default flowMax run (counted, so they can
-  end the bound there; for a station of one pump none ran again in the measured sets, and with
-  flowMax given none run). And a point's held-open states after one of them has run again without
-  a converged answer that stands (``system_curve._held_solve``; F-2: 20 FCVs across a cut beside
-  F4's failing comb, each such state running again and failing, took the whole 45 s budget with
-  Haswell's kernel, the limit point not computed)."""
+  its duty's point (``pump_groups.group_system_curve``), which its pump's own /system-curve does not
+  solve: not counted, its grid starts from the bound the pump's own curve starts from, so that a
+  station of one pump gives its pump's /system-curve bit for bit at every flow of its grid but the
+  duty's own (CLAUDE.md D21; the review of F4-F1, F-1: counted, a converged run again of the case
+  kept the group's grid running again where the pump's own curve had ended its bound, 9 of 11 points
+  apart on F4's comb of 20 gates before a plug); the case's solve comes first in its request or
+  call, and before the duty's point only the group curve's rises that set a default flowMax run
+  (counted, so they can end the bound there; for a station of one pump none ran again in the
+  measured sets, and with flowMax given none run). And a point's held-open states after one of them
+  has run again without a converged answer that stands (``system_curve._held_solve``; F-2: 20 FCVs
+  across a cut beside F4's failing comb, each such state running again and failing, took the whole
+  45 s budget with Haswell's kernel, the limit point not computed)."""
 
 RerunScope = Literal["request", "call"]
 """Whose bound it is (``rerun_bound``): an API request's (``workers.run_solve``), or, outside any

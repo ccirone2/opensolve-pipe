@@ -388,11 +388,11 @@ def scaled(points: Sequence[tuple[float, float]], s: float) -> tuple[tuple[float
 
 @pytest.mark.parametrize("case", sorted(CLOSED_TIES))
 def test_a_closed_tie_reaches_the_first_running_point_whatever_the_math_kernels(case: str) -> None:
-    """A pump closed at the tie, the head across it within round-off of its shutoff head: whether
-    its rule re-opens it (EGL_d − EGL_s ≤ s² H₀(0)) is decided by the linear solve's last bits, so
-    it is re-opened from the first crossing of its own head balance (the closed tie's trigger,
-    proposal solver-limits.md §4 T3). Each reaches its first stable root with either kernels, the
-    flows bit for bit the same."""
+    """A pump closed at the tie, the head across it within the closed tie's band of its shutoff
+    head, here by round-off: whether its rule re-opens it (EGL_d − EGL_s ≤ s² H₀(0)) is decided
+    by the linear solve's last bits, so it is re-opened from the first crossing of its own head
+    balance (the closed tie's trigger, proposal solver-limits.md §4 T3). Each reaches its first
+    stable root with either kernels, the flows bit for bit the same."""
     heads, quoted = CLOSED_TIES[case]
     points = tuple(zip((0.0, 0.01, 0.02, 0.03, 0.04), heads, strict=True))
     s = CLOSED_TIE_SPEED
@@ -408,8 +408,9 @@ def test_a_pump_closed_a_micrometre_above_its_shutoff_head_stays_at_no_flow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """CS-2 (the owner's choice, CLAUDE.md D9): a pump whose head across it closed is above its
-    shutoff head is held at no flow. The closed tie's band is round-off, max(8 ulp of the shutoff
-    head, 1e-9 m), so a genuine offset is no tie: the two-maxima line on 2 m + 2 m pipes with R2
+    shutoff head is held at no flow. The closed tie's band, max(8 ulp of the shutoff head, 1e-9
+    m), holds round-off and genuine offsets below 1e-9 m only (D9), so this genuine offset is no
+    tie: the two-maxima line on 2 m + 2 m pipes with R2
     1e-6 m above the tie is not searched and stays at no flow, its head across it the static head.
     (With the band at HTOL, 1e-4 m, the 1.6.6 review's extension searched such pumps.)"""
     watch = Searches(monkeypatch)
@@ -422,13 +423,15 @@ def test_a_pump_closed_a_micrometre_above_its_shutoff_head_stays_at_no_flow(
     assert not any("first crossing" in n for n in state.trace.elements["PU"].notes)
 
 
-def test_the_closed_tie_band_is_round_off() -> None:
+def test_the_closed_tie_band_holds_round_off_and_offsets_below_a_nanometre() -> None:
     """The closed tie's band, max(8 ulp of the shutoff head, 1e-9 m) (status.closed_tie_band, as
     measured): 1e-9 m at the families' shutoff heads (8 ulp of 30 m is 2.8e-14 m), 8 ulp where the
     shutoff head is so large that 8 of its ulps exceed 1e-9 m. Inside it: the measured ties, up to
     28 ulp of a 30 m shutoff head (a series pump), and 19.200000000000017 m against 19.2 m (the
-    random lines). Outside: the smallest genuine offset in the families, 1e-6 m, and a gain its
-    rule did not see (NaN beside a closed-off section) or could not hold (infinite)."""
+    random lines), round-off all, and a genuine offset below 1e-9 m, which counts as a tie too
+    (D9). Outside: the smallest genuine offset in the families, 1e-6 m, and a gain its rule did
+    not see (NaN beside a closed-off section) or could not hold (infinite). (Named so since the
+    records review of the solver limits, R-13: as "…_is_round_off" it said less than D9.)"""
     band = solver_status.closed_tie_band
     assert band(30.0) == 1.0e-9
     assert band(19.2) == 1.0e-9
@@ -1656,6 +1659,25 @@ at the tie on 100 m + 200 m pipes, which converges open at zero flow, the balanc
 (``test_the_halvings_toward_zero_flow_start_from_the_solve_before``)."""
 
 
+def beside_halve(project: Project) -> Project:
+    """``project`` beside BESIDE_HALVE's separate HALVE line at the tie (R1_1 → PU_1 → R2_1, its
+    curve the library's last), which a solve's or a curve point's solve searches at zero flow."""
+    other = lines(*BESIDE_HALVE)
+    return project.model_copy(
+        update={
+            "components": [
+                *project.components,
+                *(c for c in other.components if c.id.endswith("_1")),
+            ],
+            "connections": [
+                *project.connections,
+                *(c for c in other.connections if c.id.endswith("_1")),
+            ],
+            "pump_library": [*project.pump_library, other.pump_library[1]],
+        }
+    )
+
+
 def test_a_curves_searches_stop_at_its_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
     """The review of slice A (ADVERSARIAL-2): every point of a system curve is a solve with the
     pump's flow fixed, in which another pump left open at zero flow is searched as in a solve.
@@ -1806,38 +1828,31 @@ def test_a_pump_groups_curve_says_where_its_searches_stopped(
     allowance, and the group's methods section says how many of its points' solves took no
     search, and why. Two drooping pumps in parallel (ideal tees, R2 28 m above R1) beside a
     separate HALVE line at the tie: each point of the group system curve is a solve in which
-    PU_1 converges open at zero flow and is searched, 13 solves each finding nothing; the group
-    curve that sets its default flowMax shares the request's allowance."""
+    PU_1 converges open at zero flow and is searched, 13 solves each finding nothing. The case's
+    solve and the duty's point, which a pump's own curve does not solve, search outside the
+    curve's allowance, as a solve does, and the group curve that sets its default flowMax (the
+    station solved alone, PU_1 held closed) searches nothing; its rises have an allowance of
+    their own (the cross-slice review of the solver limits, CR-1: as built through b5aa17d one
+    allowance held them all, the duty's point's search included)."""
     from opensolve_pipe.services.pump_groups import group_system_curve
 
-    station = parallel(DROOPING, DROOPING, H_R1 + 28.0)
-    other = lines(*BESIDE_HALVE)
-    project = station.model_copy(
-        update={
-            "components": [
-                *station.components,
-                *(c for c in other.components if c.id.endswith("_1")),
-            ],
-            "connections": [
-                *station.connections,
-                *(c for c in other.connections if c.id.endswith("_1")),
-            ],
-            "pump_library": [*station.pump_library, other.pump_library[1]],
-        }
-    )
+    project = beside_halve(parallel(DROOPING, DROOPING, H_R1 + 28.0))
     real = solver_status._first_running_point
-    inside: list[bool] = []
+    inside: list[solver_status.SearchAllowance | None] = []
 
     def search(*args: Any, **kwargs: Any) -> Any:
-        inside.append(solver_status._allowance.get() is not None)  # a curve's point, not the case
+        inside.append(solver_status._allowance.get())  # a curve's point's, or none
         return real(*args, **kwargs)
 
     watch = Searches(monkeypatch, search)
     curve = group_system_curve(project, ["PA", "PB"], num_points=41)
     assert {pump_id for pump_id, _, _ in watch.calls} == {"PU_1"}  # the premise
-    assert inside[0] is False  # the case's own solve, outside the curve's allowance
+    assert inside[:2] == [None, None]  # the case's own solve and the duty's point
+    assert len({id(a) for a in inside if a is not None}) == 1  # the grid's (and limit points')
     solves = [
-        out.solves for (_, _, (out, _)), point in zip(watch.calls, inside, strict=True) if point
+        out.solves
+        for (_, _, (out, _)), point in zip(watch.calls, inside, strict=True)
+        if point is not None
     ]
     assert len(solves) > 1  # the premise: the points search PU_1
     assert sum(solves[:-1]) < 41, solves
@@ -1846,6 +1861,87 @@ def test_a_pump_groups_curve_says_where_its_searches_stopped(
         r"The search for a first crossing \(method 1\.6\.7\) was left out of \d+ of the curve's "
         r"points' solves, the searches of the points before having run \d+ solves at fixed "
         r"flows, at least the curve's allowance of 41, one per point "
+        r"\(status\.search_allowance\)\.",
+        item,
+    ), item
+
+
+@pytest.mark.parametrize("given", [True, False], ids=["flowMax given", "flowMax by default"])
+@pytest.mark.parametrize(("shape", "points"), [("two_maxima", 7), ("hump", 13)])
+def test_a_station_of_one_pump_gives_its_pump_s_curve_where_its_duty_s_point_searches(
+    shape: str, points: int, given: bool
+) -> None:
+    """CLAUDE.md D21: a station of one pump gives its pump's /system-curve bit for bit at every
+    flow of the grid but the duty's own. Slice A's parallel family (PA on the two-maxima curve or
+    the hump, PB on RL_48, ideal tees, speed 0.9, R2 at the tie, 2 + 0.81 × 30 = 26.3 m) beside
+    the separate HALVE tie line, which a curve point's solve searches at zero flow (13 solves at
+    fixed flows, a miss). The group system curve solves its duty's point, warm from the case's
+    solve, before its grid, and, with flowMax by default, the group curve's rises that set it
+    first; the pump's own curve solves neither. As built through b5aa17d all of them ran inside
+    the grid's search allowance (``status.search_allowance``), so the duty's point's search spent
+    it and the grid's point at no flow took no search: PB's statuses oscillated there, where the
+    pump's own curve searches PB and converges (the cross-slice review of the solver limits,
+    CR-1: ``pump_group_check``'s (t3) with either OpenBLAS kernel, flowMax given). The duty's
+    point and its first start are now solved outside any allowance, as the case's solve is, and
+    the rises in one of their own, so that the grid's allowance starts where the pump's own
+    curve's does."""
+    from opensolve_pipe.services.pump_groups import group_system_curve
+    from opensolve_pipe.services.solver.system_curve import system_curve
+    from tests.differential.pump_group_check import one_member_problems
+
+    speed = 0.9
+    curve = HUMP if shape == "hump" else SHAPES[shape]
+    project = beside_halve(parallel(curve, RL_48, H_R1 + speed * speed * 30.0, speed=speed))
+    top = 0.04 * speed if given else None
+    group = group_system_curve(project, ["PA"], flow_min=0.0, flow_max=top, num_points=points)
+    assert group.flow_range is not None
+    flows = {"flow_min": 0.0, "flow_max": group.flow_range.max, "num_points": points}
+    own = system_curve(project, "PA", **flows)
+    assert own.points[0].head is not None  # the premise: the pump's own curve converges at 0
+    assert one_member_problems("PA", group, own).problems == []
+
+
+def test_a_station_of_one_pump_gives_its_pump_s_curve_whatever_its_rises_searched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLAUDE.md D21 at the default flowMax: the group curve's rises that set it are solves the
+    pump's own /system-curve does not make, and their searches for a first crossing have an
+    allowance of their own (``status.search_allowance``), so that however much they spend the
+    grid's allowance starts where the pump's own curve's does (the cross-slice review of the
+    solver limits, CR-1). Slice A's two-maxima family as above, its rises taken to have spent
+    their allowance (as a station whose members are searched at their rises would): the grid's
+    point at no flow still searches PB and converges, as in the pump's own curve, and the
+    methods say where the rises' allowance left a search out. As built through b5aa17d the rises
+    shared the grid's allowance, and that point took no search; so it does on a scratch tree with
+    only the rises put back in the grid's allowance, with either OpenBLAS kernel. (Beside the
+    HALVE line: without it the pump's own curve does not converge at no flow with the Haswell
+    kernels, so the premise would hold on one kernel only.)"""
+    from opensolve_pipe.services import pump_groups
+    from opensolve_pipe.services.solver.system_curve import system_curve
+    from tests.differential.pump_group_check import one_member_problems
+
+    real = pump_groups._default_flow_max
+
+    def spent_first(*args: Any, **kwargs: Any) -> Any:
+        allowance = solver_status._allowance.get()
+        assert allowance is not None  # the rises' searches are bounded
+        allowance.spent = allowance.solves  # as if the rises' searches had spent it
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pump_groups, "_default_flow_max", spent_first)
+    speed = 0.9
+    project = beside_halve(parallel(TWO_MAXIMA, RL_48, H_R1 + speed * speed * 30.0, speed=speed))
+    group = pump_groups.group_system_curve(project, ["PA"], num_points=7)
+    assert group.flow_range is not None
+    flows = {"flow_min": 0.0, "flow_max": group.flow_range.max, "num_points": 7}
+    own = system_curve(project, "PA", **flows)
+    assert own.points[0].head is not None  # the premise: the pump's own curve converges at 0
+    assert one_member_problems("PA", group, own).problems == []
+    [item] = [i for i in group.methods.items if i.startswith("Setting the default flowMax")]
+    assert re.fullmatch(
+        r"Setting the default flowMax, the search for a first crossing \(method 1\.6\.7\) was left "
+        r"out of [1-9]\d* of the group curve's rises' solves, the searches of the points before "
+        r"having run 7 solves at fixed flows, at least the curve's allowance of 7, one per point "
         r"\(status\.search_allowance\)\.",
         item,
     ), item

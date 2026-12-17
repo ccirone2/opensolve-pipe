@@ -92,7 +92,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -692,18 +692,33 @@ def _least_cuts(
         to_discharge = [(source, part[suction], None), (part[discharge], sink, None)]
         least = _max_flow(count + 2, [*base, *to_discharge], source, sink)
     return (
-        None if most is None else (Fraction(most[0] - supplied, unit), nodes(most[1])),
-        None if least is None else (Fraction(supplied - least[0], unit), nodes(least[1])),
+        None if most is None else (Fraction(most.total - supplied, unit), nodes(most.side)),
+        None if least is None else (Fraction(supplied - least.total, unit), nodes(least.side)),
     )
+
+
+class _MaxFlow(NamedTuple):
+    """``_max_flow``'s answer."""
+
+    total: int
+    """The maximum flow, in whole units."""
+    side: set[int]
+    """The nodes the final residual network reaches from the source: the source side of the
+    least cut nearest it, the same for every maximum flow."""
+    phases: int
+    """The blocking flows it took, each along one levelling of the residual network: what its
+    cost grows with, counted where a clock would measure the host (the records review of the
+    solver limits, R-1)."""
 
 
 def _max_flow(
     size: int, arcs: Sequence[tuple[int, int, int | None]], source: int, sink: int
-) -> tuple[int, set[int]] | None:
+) -> _MaxFlow | None:
     """The maximum flow from ``source`` to ``sink`` over ``arcs`` (from, to, capacity in whole
     units, ``_least_cuts``; None: unlimited), exactly, with the nodes the final residual network
     reaches from the source (the source side of the least cut nearest it, the same for every
-    maximum flow); None where a way of unlimited arcs joins them.
+    maximum flow) and the phases it took (``_MaxFlow``); None where a way of unlimited arcs joins
+    them.
 
     Dinic's blocking flows (Dinic, E. A., "Algorithm for solution of a problem of maximum flow in
     a network with power estimation", Soviet Math. Doklady 11, 1970, 1277-1280): each phase
@@ -761,12 +776,13 @@ def _max_flow(
 
     if unlimited_way():
         return None
-    total = 0
+    total = phases = 0
     while True:
         check_budget()
         level = levels()
         if level[sink] < 0:
-            return total, {v for v in range(size) if level[v] >= 0}
+            return _MaxFlow(total, {v for v in range(size) if level[v] >= 0}, phases)
+        phases += 1
         place = [0] * size
         path: list[int] = []
         u = source

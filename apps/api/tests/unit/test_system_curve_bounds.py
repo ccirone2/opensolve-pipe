@@ -27,9 +27,13 @@ the setpoints, the assigned flows and the flows that are their sums.
 """
 
 import importlib
+import json
 import math
+import os
+import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -273,18 +277,66 @@ beside it, the two cuts 1.2 ms, Edmonds–Karp (the design's prototype) 0.67 s a
 and with blocking flows, 6.7 ms)."""
 
 
+_CLEAN_TIMER = """
+import json, sys, time
+from tests.unit import test_system_curve_bounds as t
+from opensolve_pipe.services.fluids import fluid_properties
+from opensolve_pipe.services.solver.builder import build_network
+from opensolve_pipe.services.solver.system_curve import flow_limit
+net = getattr(t, sys.argv[1])()
+built = build_network(net, fluid_properties(net.fluid))
+pumps, rounds = json.loads(sys.argv[2]), int(sys.argv[3])
+times = {pump: [] for pump in pumps}
+for _ in range(rounds):
+    for pump in pumps:
+        start = time.thread_time()
+        flow_limit(built, pump)
+        times[pump].append(time.thread_time() - start)
+print(json.dumps(times))
+"""
+"""The clean timer's program (``_clean_cpu_seconds``)."""
+
+
+def _clean_cpu_seconds(network: str, pumps: list[str], rounds: int) -> dict[str, list[float]]:
+    """The CPU time of ``rounds`` calls of ``flow_limit`` for each of ``pumps``, interleaved (the
+    first pump, the second, …, then again), on the network this module's ``network`` builds,
+    outside any request, so that each computes the bounds afresh. Timed in a fresh interpreter
+    with coverage's environment removed and by the thread's CPU time (``time.thread_time``), so
+    that the time is the code's (the records review of the solver limits, R-1, and its skeptic):
+    under CI's ``pytest --cov`` coverage's tracer runs at every line of the pure-Python max-flow,
+    and on Python 3.12, while any thread started under coverage lives (the API's solve executor,
+    started by earlier tests in the same worker), the code runs instrumented even with the trace
+    function off in this thread (``_pump_chain``'s bound for P{STAGES−2}: 13 ms in a fresh
+    interpreter, 35 to 65 ms with the trace function off under ``pytest -n 4 --cov``, 71 ms on
+    CI's runner); and a wall clock under bursty load favours the shorter of two interleaved calls
+    (4 of 60 adversarial runs failed a ratio by wall time, none by CPU time)."""
+    clean = {
+        key: value for key, value in os.environ.items() if not key.startswith(("COV_", "COVERAGE_"))
+    }
+    ran = subprocess.run(
+        [sys.executable, "-c", _CLEAN_TIMER, network, json.dumps(pumps), str(rounds)],
+        cwd=Path(__file__).resolve().parents[2],
+        env=clean,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    times: dict[str, list[float]] = json.loads(ran.stdout.strip().splitlines()[-1])
+    return times
+
+
 def test_the_least_cut_at_the_schema_s_size_takes_milliseconds() -> None:
     """``_crossed_chain``: the least cut A1 + B2, found in at most MAX_FLOW_SECONDS (the fastest
-    of three calls, outside any request, so each computes it afresh, each timed with the trace
-    function off, ``_untraced_seconds``). The chain's pipes and ideal tees join every demand in
-    one node once the arcs unlimited both ways are contracted (no finite cut crosses one), their
-    flows netted there, so its demands cost one path, where Edmonds–Karp on the uncontracted
-    arcs, the design's prototype, took one per demand."""
+    of three calls in CPU time, timed in a fresh interpreter, ``_clean_cpu_seconds``). The chain's
+    pipes and ideal tees join every demand in one node once the arcs unlimited both ways are
+    contracted (no finite cut crosses one), their flows netted there, so its demands cost one
+    path, where Edmonds–Karp on the uncontracted arcs, the design's prototype, took one per
+    demand."""
     net = _crossed_chain()
     assert len(net.components) == 1000
-    built = build_network(net, fluid_properties(net.fluid))
-    limit, seconds = _untraced_seconds(lambda: flow_limit(built, "PU"))
+    limit = flow_limit(build_network(net, fluid_properties(net.fluid)), "PU")
     assert (limit.flow, _elements(limit)) == (A1 + B2, [("A1", A1), ("B2", B2)])
+    seconds = _clean_cpu_seconds("_crossed_chain", ["PU"], 3)["PU"]
     assert min(seconds) <= MAX_FLOW_SECONDS, seconds
 
 
@@ -318,32 +370,25 @@ def _pump_chain() -> Project:
 
 CHAIN_SECONDS = 0.05
 """s: the most ``flow_limit`` may take for the pump of ``_pump_chain`` whose least cut lies
-furthest from the source (an engineering bound, the review of B-bounds' BB-API-1: measured on one
-host beside another workflow's suite, the fastest of three calls for P{STAGES−2}, 147 ms with the
+furthest from the source, P{STAGES−2} (an engineering bound, the review of B-bounds' BB-API-1:
+measured on one host beside another workflow's suite, the fastest of three calls, 147 ms with the
 levels counted in arcs, one phase per stage upstream of it, and 12.4 ms or less for every pump with
-the levels counted in limited arcs only, two phases), timed with Python's trace function off
-(``_untraced_seconds``)."""
+the levels counted in limited arcs only, two phases), in CPU time in a fresh interpreter
+(``_clean_cpu_seconds``: 12 to 13 ms there on that host)."""
 
+CHAIN_SCALING = 5.0
+"""The most ``flow_limit`` may take for P{STAGES−2} of ``_pump_chain`` as a multiple of its time
+for P1 on the same network, host and moment, beside CHAIN_SECONDS (the records review of the
+solver limits, R-1, and its skeptic). The cost BB-API-1 found grows with the stages upstream of
+the pump, one phase each, so it shows as this ratio, which the host's speed cancels: on one host,
+the fastest of each pump's calls interleaved, 1.5 to 1.9 with the levels counted in limited arcs
+only (two phases), 8.7 to 9.1 with only the levels counted in arcs and 15.5 to 20.5 on the tree
+before BB-API-1's fix (both levels in arcs and exact fractions); so it catches that class on any
+host, where CHAIN_SECONDS catches a slowdown common to every pump, which the ratio cancels."""
 
-def _untraced_seconds(call: Any) -> tuple[Any, list[float]]:
-    """``call()``'s answer and the time of each of three calls, each timed with Python's trace
-    function off (``sys.settrace``), so that the time is the code's: under CI's ``pytest --cov``
-    the coverage tracer runs at every line of the pure-Python max-flow and took 0.15 s of
-    ``_pump_chain``'s bound against CHAIN_SECONDS, where the code's own time is a tenth of that
-    (the records review of the solver limits, R-1: 0.064 s traced and 0.013 s with it off on one
-    host). The tracer is restored after each call."""
-    seconds = []
-    found = None
-    for _ in range(3):
-        trace = sys.gettrace()
-        sys.settrace(None)
-        try:
-            start = time.perf_counter()
-            found = call()
-            seconds.append(time.perf_counter() - start)
-        finally:
-            sys.settrace(trace)
-    return found, seconds
+CHAIN_ROUNDS = 5
+"""Interleaved calls of each pump in ``test_the_bounds_of_a_chain_that_does_not_contract_take_
+milliseconds``, the fastest of each kept."""
 
 
 def test_the_bounds_of_a_chain_that_does_not_contract_take_two_blocking_flows(
@@ -384,20 +429,23 @@ def test_the_bounds_of_a_chain_that_does_not_contract_take_milliseconds() -> Non
     limit (the reservoirs feed its suction through the pumps upstream). The demands of the stages
     upstream, each one stage further from the source, lie at one length counted in limited arcs
     (the supplies' arc and the demand's), so the maximum flow takes two phases where counting
-    arcs took one per stage (the test above); found in at most CHAIN_SECONDS (the fastest of
-    three calls, outside any request, each timed with the trace function off)."""
+    arcs took one per stage (the test above); found in at most CHAIN_SECONDS and at most
+    CHAIN_SCALING times P1's bound on the same network (the fastest of CHAIN_ROUNDS calls of
+    each, interleaved, in CPU time in a fresh interpreter, ``_clean_cpu_seconds``)."""
     net = _pump_chain()
     assert len(net.components) == 998
-    built = build_network(net, fluid_properties(net.fluid))
     pid = f"P{STAGES - 2}"
-    limit, seconds = _untraced_seconds(lambda: flow_limit(built, pid))
+    limit = flow_limit(build_network(net, fluid_properties(net.fluid)), pid)
     assert limit.flow == math.inf
     assert limit.floor is not None
     assert (limit.floor.flow, _elements(limit.floor)) == (
         STAGE_DEMAND,
         [(f"P{STAGES - 1}", 0.0)],
     )
+    times = _clean_cpu_seconds("_pump_chain", [pid, "P1"], CHAIN_ROUNDS)
+    seconds, first = times[pid], times["P1"]
     assert min(seconds) <= CHAIN_SECONDS, seconds
+    assert min(seconds) <= CHAIN_SCALING * min(first), (seconds, first)
 
 
 def _expired() -> Budget:

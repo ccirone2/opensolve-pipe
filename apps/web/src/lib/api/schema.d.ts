@@ -1642,7 +1642,7 @@ export interface components {
              * Variables
              * @description Numeric values of the scenario allow-list, each with its bounds
              */
-            variables: (components["schemas"]["ComponentVariable"] | components["schemas"]["PipeVariable"] | components["schemas"]["ProjectVariable"])[];
+            variables: (components["schemas"]["ComponentVariable"] | components["schemas"]["PipeVariable"] | components["schemas"]["ProjectVariable"] | components["schemas"]["PipeSpecVariable"] | components["schemas"]["ResistanceEntryVariable"])[];
         };
         /** GoalSeekResponse */
         GoalSeekResponse: {
@@ -2237,7 +2237,7 @@ export interface components {
              * Override
              * @description The override as given
              */
-            override: components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"];
+            override: components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"] | components["schemas"]["PipeSpecOverride"] | components["schemas"]["ResistanceEntryOverride"];
             /**
              * State
              * @description applied; orphaned: its component, connection or pipe is not in the project; not applicable: its target has no such value. Orphaned and not-applicable overrides are kept in the scenario and ignored
@@ -2464,6 +2464,64 @@ export interface components {
              * @description Where the values come from (a standard and its table, a datasheet, a measurement), as free text: shown in every trace that uses the entry and in the methods summary
              */
             source: string;
+        };
+        /**
+         * PipeSpecOverride
+         * @description An override of one value of a project library pipe spec (CLAUDE.md D22): every pipe
+         *     segment that refers to the spec takes it in the case.
+         */
+        PipeSpecOverride: {
+            /**
+             * Field
+             * @description innerDiameter: m; roughness: m, or null for the material's cited roughness
+             * @enum {string}
+             */
+            field: "innerDiameter" | "roughness";
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "pipeSpec";
+            /**
+             * Specid
+             * @description The id of a pipe spec of the project's pipeLibrary
+             */
+            specId: string;
+            /** @description The value, SI, of the target field's own type (checked when the scenario is applied); the fields each target type takes: x-override-fields */
+            value: components["schemas"]["JsonValue"];
+        };
+        /**
+         * PipeSpecVariable
+         * @description A numeric value of a project library pipe spec, varied between lower and upper: every
+         *     pipe segment that refers to the spec takes each value tried (CLAUDE.md D22).
+         */
+        PipeSpecVariable: {
+            /**
+             * Field
+             * @description innerDiameter: m; roughness: m, with a lower bound above 0 (log scale)
+             * @enum {string}
+             */
+            field: "innerDiameter" | "roughness";
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "pipeSpec";
+            /**
+             * Lower
+             * @description SI, within the field's own bounds (x-goal-variables gives the schema that bounds it); below upper
+             */
+            lower: number;
+            /**
+             * Specid
+             * @description The id of a pipe spec of the project's pipeLibrary
+             */
+            specId: string;
+            /**
+             * Upper
+             * @description SI, within the field's own bounds
+             */
+            upper: number;
         };
         /**
          * PipeVariable
@@ -3602,6 +3660,65 @@ export interface components {
             value: number | null;
         };
         /**
+         * ResistanceEntryOverride
+         * @description An override of one value of a project library resistance entry (CLAUDE.md D22): every
+         *     valve and fitting that refers to the entry takes it in the case.
+         */
+        ResistanceEntryOverride: {
+            /**
+             * Field
+             * @description value: the entry's K, Cv or Kv, in its own kind; coefficient: an object with kind and value, and referenceDiameter for a K, which replace all three
+             * @enum {string}
+             */
+            field: "value" | "coefficient";
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "resistanceEntry";
+            /**
+             * Resistanceid
+             * @description The id of a resistance entry of the project's resistanceLibrary
+             */
+            resistanceId: string;
+            /** @description The value, SI, of the target field's own type (checked when the scenario is applied); the fields each target type takes: x-override-fields */
+            value: components["schemas"]["JsonValue"];
+        };
+        /**
+         * ResistanceEntryVariable
+         * @description The value of a project library resistance entry, in its own kind (K, Cv or Kv), varied
+         *     between lower and upper: every valve and fitting that refers to the entry takes each value
+         *     tried (CLAUDE.md D22).
+         */
+        ResistanceEntryVariable: {
+            /**
+             * Field
+             * @description value: the entry's K, Cv or Kv
+             * @constant
+             */
+            field: "value";
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "resistanceEntry";
+            /**
+             * Lower
+             * @description SI, within the field's own bounds (x-goal-variables gives the schema that bounds it); below upper
+             */
+            lower: number;
+            /**
+             * Resistanceid
+             * @description The id of a resistance entry of the project's resistanceLibrary
+             */
+            resistanceId: string;
+            /**
+             * Upper
+             * @description SI, within the field's own bounds
+             */
+            upper: number;
+        };
+        /**
          * ResistanceRef
          * @description A valve's resistance taken from the project library: the entry's K, Cv or Kv on the
          *     valve's inlet pipe, as if entered on the valve (proposal §2.2).
@@ -3676,9 +3793,9 @@ export interface components {
             name: string;
             /**
              * Overrides
-             * @description At most one per value: no two set the same value of one target, nor a value and a part of it (fluid and fluid.temperature; an equipment item's rating and rating.flow; a relief valve's capacity and capacity.area)
+             * @description At most one per value: no two set the same value of one target, nor a value and a part of it (fluid and fluid.temperature; an equipment item's rating and rating.flow; a relief valve's capacity and capacity.area; a resistance entry's coefficient and value)
              */
-            overrides?: (components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"])[];
+            overrides?: (components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"] | components["schemas"]["PipeSpecOverride"] | components["schemas"]["ResistanceEntryOverride"])[];
         };
         /**
          * ScenarioResult
@@ -4313,7 +4430,7 @@ export interface components {
              * Override
              * @description The scenario override that sets the value found: upserted into a scenario by target and field, or written into the base at its path, it reproduces solvedState; null when value is null
              */
-            override: (components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"]) | null;
+            override: (components["schemas"]["ComponentOverride"] | components["schemas"]["PipeOverride"] | components["schemas"]["ProjectOverride"] | components["schemas"]["PipeSpecOverride"] | components["schemas"]["ResistanceEntryOverride"]) | null;
             /**
              * Replacedoverride
              * @description Scenario run: the index in the scenario's overrides whose value this variable took the place of (a whole-fluid override: its temperature), or null; the response's scenario record states that override's value, which the reported solve did not use
@@ -4349,7 +4466,7 @@ export interface components {
              * Variable
              * @description As given
              */
-            variable: components["schemas"]["ComponentVariable"] | components["schemas"]["PipeVariable"] | components["schemas"]["ProjectVariable"];
+            variable: components["schemas"]["ComponentVariable"] | components["schemas"]["PipeVariable"] | components["schemas"]["ProjectVariable"] | components["schemas"]["PipeSpecVariable"] | components["schemas"]["ResistanceEntryVariable"];
         };
         /**
          * WyeBranch

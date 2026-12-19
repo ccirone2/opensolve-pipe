@@ -2843,6 +2843,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/ProjectVariable"
+                },
+                {
+                  "$ref": "#/components/schemas/PipeSpecVariable"
+                },
+                {
+                  "$ref": "#/components/schemas/ResistanceEntryVariable"
                 }
               ]
             },
@@ -3223,6 +3229,8 @@
               "componentId",
               "connectionId",
               "pipeIndex",
+              "specId",
+              "resistanceId",
               "field"
             ]
           }
@@ -3357,6 +3365,22 @@
               "schema": "PipeDefinition"
             }
           },
+          "PipeSpec": {
+            "innerDiameter": {
+              "path": [
+                "innerDiameter"
+              ],
+              "scale": "log",
+              "schema": "PipeSpec"
+            },
+            "roughness": {
+              "path": [
+                "roughness"
+              ],
+              "scale": "log",
+              "schema": "PipeSpec"
+            }
+          },
           "Plug": {},
           "Project": {
             "fluid.temperature": {
@@ -3432,6 +3456,15 @@
               ],
               "scale": "linear",
               "schema": "Reservoir"
+            }
+          },
+          "ResistanceSpec": {
+            "value": {
+              "path": [
+                "value"
+              ],
+              "scale": "log",
+              "schema": "ResistanceSpec"
             }
           },
           "TeeBranch": {},
@@ -4628,6 +4661,12 @@
               },
               {
                 "$ref": "#/components/schemas/ProjectOverride"
+              },
+              {
+                "$ref": "#/components/schemas/PipeSpecOverride"
+              },
+              {
+                "$ref": "#/components/schemas/ResistanceEntryOverride"
               }
             ],
             "title": "Override"
@@ -5110,6 +5149,100 @@
             "lower": "innerDiameter",
             "strict": true,
             "upper": "outerDiameter"
+          }
+        ]
+      },
+      "PipeSpecOverride": {
+        "additionalProperties": false,
+        "description": "An override of one value of a project library pipe spec (CLAUDE.md D22): every pipe\nsegment that refers to the spec takes it in the case.",
+        "properties": {
+          "field": {
+            "description": "innerDiameter: m; roughness: m, or null for the material's cited roughness",
+            "enum": [
+              "innerDiameter",
+              "roughness"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "const": "pipeSpec",
+            "title": "Kind",
+            "type": "string"
+          },
+          "specId": {
+            "description": "The id of a pipe spec of the project's pipeLibrary",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Specid",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "The value, SI, of the target field's own type (checked when the scenario is applied); the fields each target type takes: x-override-fields"
+          }
+        },
+        "required": [
+          "kind",
+          "specId",
+          "field",
+          "value"
+        ],
+        "title": "PipeSpecOverride",
+        "type": "object"
+      },
+      "PipeSpecVariable": {
+        "additionalProperties": false,
+        "description": "A numeric value of a project library pipe spec, varied between lower and upper: every\npipe segment that refers to the spec takes each value tried (CLAUDE.md D22).",
+        "properties": {
+          "field": {
+            "description": "innerDiameter: m; roughness: m, with a lower bound above 0 (log scale)",
+            "enum": [
+              "innerDiameter",
+              "roughness"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "const": "pipeSpec",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lower": {
+            "description": "SI, within the field's own bounds (x-goal-variables gives the schema that bounds it); below upper",
+            "title": "Lower",
+            "type": "number"
+          },
+          "specId": {
+            "description": "The id of a pipe spec of the project's pipeLibrary",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Specid",
+            "type": "string"
+          },
+          "upper": {
+            "description": "SI, within the field's own bounds",
+            "title": "Upper",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lower",
+          "upper",
+          "kind",
+          "specId",
+          "field"
+        ],
+        "title": "PipeSpecVariable",
+        "type": "object",
+        "x-ordered-fields": [
+          {
+            "lower": "lower",
+            "strict": true,
+            "upper": "upper"
           }
         ]
       },
@@ -7586,6 +7719,97 @@
         "title": "ResidualLocation",
         "type": "object"
       },
+      "ResistanceEntryOverride": {
+        "additionalProperties": false,
+        "description": "An override of one value of a project library resistance entry (CLAUDE.md D22): every\nvalve and fitting that refers to the entry takes it in the case.",
+        "properties": {
+          "field": {
+            "description": "value: the entry's K, Cv or Kv, in its own kind; coefficient: an object with kind and value, and referenceDiameter for a K, which replace all three",
+            "enum": [
+              "value",
+              "coefficient"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "const": "resistanceEntry",
+            "title": "Kind",
+            "type": "string"
+          },
+          "resistanceId": {
+            "description": "The id of a resistance entry of the project's resistanceLibrary",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Resistanceid",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "The value, SI, of the target field's own type (checked when the scenario is applied); the fields each target type takes: x-override-fields"
+          }
+        },
+        "required": [
+          "kind",
+          "resistanceId",
+          "field",
+          "value"
+        ],
+        "title": "ResistanceEntryOverride",
+        "type": "object"
+      },
+      "ResistanceEntryVariable": {
+        "additionalProperties": false,
+        "description": "The value of a project library resistance entry, in its own kind (K, Cv or Kv), varied\nbetween lower and upper: every valve and fitting that refers to the entry takes each value\ntried (CLAUDE.md D22).",
+        "properties": {
+          "field": {
+            "const": "value",
+            "description": "value: the entry's K, Cv or Kv",
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "const": "resistanceEntry",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lower": {
+            "description": "SI, within the field's own bounds (x-goal-variables gives the schema that bounds it); below upper",
+            "title": "Lower",
+            "type": "number"
+          },
+          "resistanceId": {
+            "description": "The id of a resistance entry of the project's resistanceLibrary",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Resistanceid",
+            "type": "string"
+          },
+          "upper": {
+            "description": "SI, within the field's own bounds",
+            "title": "Upper",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lower",
+          "upper",
+          "kind",
+          "resistanceId",
+          "field"
+        ],
+        "title": "ResistanceEntryVariable",
+        "type": "object",
+        "x-ordered-fields": [
+          {
+            "lower": "lower",
+            "strict": true,
+            "upper": "upper"
+          }
+        ]
+      },
       "ResistanceRef": {
         "additionalProperties": false,
         "description": "A valve's resistance taken from the project library: the entry's K, Cv or Kv on the\nvalve's inlet pipe, as if entered on the valve (proposal §2.2).",
@@ -7728,7 +7952,7 @@
             "type": "string"
           },
           "overrides": {
-            "description": "At most one per value: no two set the same value of one target, nor a value and a part of it (fluid and fluid.temperature; an equipment item's rating and rating.flow; a relief valve's capacity and capacity.area)",
+            "description": "At most one per value: no two set the same value of one target, nor a value and a part of it (fluid and fluid.temperature; an equipment item's rating and rating.flow; a relief valve's capacity and capacity.area; a resistance entry's coefficient and value)",
             "items": {
               "oneOf": [
                 {
@@ -7739,6 +7963,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/ProjectOverride"
+                },
+                {
+                  "$ref": "#/components/schemas/PipeSpecOverride"
+                },
+                {
+                  "$ref": "#/components/schemas/ResistanceEntryOverride"
                 }
               ]
             },
@@ -7887,6 +8117,20 @@
               "schema": "PipeDefinition"
             }
           },
+          "PipeSpec": {
+            "innerDiameter": {
+              "path": [
+                "innerDiameter"
+              ],
+              "schema": "PipeSpec"
+            },
+            "roughness": {
+              "path": [
+                "roughness"
+              ],
+              "schema": "PipeSpec"
+            }
+          },
           "Plug": {},
           "Project": {
             "fluid": {
@@ -7988,6 +8232,22 @@
                 "surfacePressure"
               ],
               "schema": "Reservoir"
+            }
+          },
+          "ResistanceSpec": {
+            "coefficient": {
+              "keys": [
+                "kind",
+                "value",
+                "referenceDiameter"
+              ],
+              "schema": "ResistanceSpec"
+            },
+            "value": {
+              "path": [
+                "value"
+              ],
+              "schema": "ResistanceSpec"
             }
           },
           "TeeBranch": {},
@@ -9267,6 +9527,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/ProjectOverride"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PipeSpecOverride"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ResistanceEntryOverride"
                   }
                 ]
               },
@@ -9340,6 +9606,12 @@
               },
               {
                 "$ref": "#/components/schemas/ProjectVariable"
+              },
+              {
+                "$ref": "#/components/schemas/PipeSpecVariable"
+              },
+              {
+                "$ref": "#/components/schemas/ResistanceEntryVariable"
               }
             ],
             "title": "Variable"

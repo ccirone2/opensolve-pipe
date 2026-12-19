@@ -82,6 +82,14 @@ roughness overrides, or a pipe spec of the project library, replaced together) a
 length."""
 ProjectField = Literal["fluid", "fluid.temperature"]
 """Overridable values of the project: the whole fluid, or a built-in fluid's temperature."""
+PipeSpecField = Literal["innerDiameter", "roughness"]
+"""Overridable values of a project library pipe spec (CLAUDE.md D22): its inner diameter, and
+its roughness (null: the material's cited roughness at the spec's bore). Every pipe segment that
+refers to the spec takes the case's value."""
+ResistanceEntryField = Literal["value", "coefficient"]
+"""Overridable values of a project library resistance entry (CLAUDE.md D22): its value, in the
+entry's own kind, or the whole coefficient (kind, value and a K's reference diameter, replaced
+together). Every valve and fitting that refers to the entry takes the case's value."""
 
 
 # --------------------------------------------------------------------------- the allow-list
@@ -143,6 +151,13 @@ def _capacity_area_label(relief: Any) -> str:
     if kind == "certified":
         return "actual orifice area"
     return "orifice area"
+
+
+def _entry_value_label(entry: Any) -> str:
+    """A resistance entry's value is a K, a Cv or a Kv, by the entry's kind; with no target, the
+    plain name."""
+    kind = getattr(entry, "kind", None)
+    return str(kind) if kind in ("K", "Cv", "Kv") else "coefficient value"
 
 
 def override_unit(entry: Overridable, target: BaseModel) -> str:
@@ -267,6 +282,30 @@ PROJECT_FIELDS: dict[str, Overridable] = {
 """Overridable values of the project itself (the target; Project is not imported here, which
 would be an import cycle)."""
 
+RESISTANCE_COEFFICIENT_KEYS = ("kind", "value", "reference_diameter")
+"""A resistance entry's coefficient: written as one value, so that a change of kind takes or
+drops the reference diameter with it (a K is stated at a bore, a Cv or Kv at none)."""
+
+PIPE_SPEC_ENTRY_FIELDS: dict[str, Overridable] = {
+    "innerDiameter": Overridable(("inner_diameter",), unit="m", label="inner diameter"),
+    "roughness": Overridable(("roughness",), unit="m", label="roughness"),
+}
+"""Overridable values of a project library pipe spec (PipeSpec): its name, source, material and
+display values are base data, the same in every case."""
+
+RESISTANCE_ENTRY_FIELDS: dict[str, Overridable] = {
+    "value": Overridable(("value",), label=_entry_value_label),
+    "coefficient": Overridable((), keys=RESISTANCE_COEFFICIENT_KEYS, label="coefficient"),
+}
+"""Overridable values of a project library resistance entry (ResistanceSpec): its name and
+source are base data, the same in every case."""
+
+LIBRARY_FIELDS: dict[str, dict[str, Overridable]] = {
+    "pipeSpec": PIPE_SPEC_ENTRY_FIELDS,
+    "resistanceEntry": RESISTANCE_ENTRY_FIELDS,
+}
+"""The allow-list of each project library override kind."""
+
 
 def _published(entry: Overridable, target: str) -> JsonDict:
     schema = entry.holder.__name__ if entry.holder is not None else target
@@ -290,12 +329,19 @@ def override_fields() -> JsonDict:
         name: _published(e, "PipeDefinition") for name, e in PIPE_FIELDS.items()
     }
     published["Project"] = {name: _published(e, "Project") for name, e in PROJECT_FIELDS.items()}
+    published["PipeSpec"] = {
+        name: _published(e, "PipeSpec") for name, e in PIPE_SPEC_ENTRY_FIELDS.items()
+    }
+    published["ResistanceSpec"] = {
+        name: _published(e, "ResistanceSpec") for name, e in RESISTANCE_ENTRY_FIELDS.items()
+    }
     return published
 
 
 def _scenario_schema_extra(schema: JsonDict) -> None:
     """Publish the allow-list as ``x-override-fields`` (the frontend's utils/model-rules.ts):
-    by target schema (each component schema, PipeDefinition, Project), the fields a scenario
+    by target schema (each component schema, PipeDefinition, Project, and the project library's
+    PipeSpec and ResistanceSpec), the fields a scenario
     may override, with the schema that holds each value (its bounds are that schema's
     property) and its camelCase path from the target, or the keys of a group (a pipe's spec).
     A value that more than one member of a union holds (a relief valve's capacity.area, held by
@@ -354,43 +400,97 @@ class ProjectOverride(CamelModel):
     value: JsonValue = Field(description=_VALUE_DESCRIPTION)
 
 
+class PipeSpecOverride(CamelModel):
+    """An override of one value of a project library pipe spec (CLAUDE.md D22): every pipe
+    segment that refers to the spec takes it in the case."""
+
+    kind: Literal["pipeSpec"]
+    spec_id: Identifier = Field(description="The id of a pipe spec of the project's pipeLibrary")
+    field: PipeSpecField = Field(
+        description="innerDiameter: m; roughness: m, or null for the material's cited roughness"
+    )
+    value: JsonValue = Field(description=_VALUE_DESCRIPTION)
+
+
+class ResistanceEntryOverride(CamelModel):
+    """An override of one value of a project library resistance entry (CLAUDE.md D22): every
+    valve and fitting that refers to the entry takes it in the case."""
+
+    kind: Literal["resistanceEntry"]
+    resistance_id: Identifier = Field(
+        description="The id of a resistance entry of the project's resistanceLibrary"
+    )
+    field: ResistanceEntryField = Field(
+        description=(
+            "value: the entry's K, Cv or Kv, in its own kind; coefficient: an object with kind "
+            "and value, and referenceDiameter for a K, which replace all three"
+        )
+    )
+    value: JsonValue = Field(description=_VALUE_DESCRIPTION)
+
+
+OVERRIDE_KINDS = ("component", "pipe", "project", "pipeSpec", "resistanceEntry")
+"""The tags of the override union."""
+
+
 def _override_tag(value: object) -> str | None:
     kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
-    return kind if kind in ("component", "pipe", "project") else None
+    return kind if kind in OVERRIDE_KINDS else None
 
 
 Override = Annotated[
     Annotated[ComponentOverride, Tag("component")]
     | Annotated[PipeOverride, Tag("pipe")]
-    | Annotated[ProjectOverride, Tag("project")],
+    | Annotated[ProjectOverride, Tag("project")]
+    | Annotated[PipeSpecOverride, Tag("pipeSpec")]
+    | Annotated[ResistanceEntryOverride, Tag("resistanceEntry")],
     Discriminator(
         # A callable discriminator, as FluidDefinition's, so that the error never quotes the
         # submitted tag (SDD §5.1.2).
         _override_tag,
         custom_error_type="invalid_override",
-        custom_error_message="unknown override kind (expected 'component', 'pipe' or 'project')",
+        custom_error_message=(
+            "unknown override kind (expected 'component', 'pipe', 'project', 'pipeSpec' or "
+            "'resistanceEntry')"
+        ),
     ),
 ]
 
+AnyOverride = (
+    ComponentOverride | PipeOverride | ProjectOverride | PipeSpecOverride | ResistanceEntryOverride
+)
+"""Any override, as a plain union (for isinstance and annotations)."""
 
-def override_target(
-    override: ComponentOverride | PipeOverride | ProjectOverride,
-) -> tuple[Any, ...]:
-    """The target an override addresses: ('component', id), ('pipe', id, index) or
-    ('project',)."""
+
+def override_target(override: AnyOverride) -> tuple[Any, ...]:
+    """The target an override addresses: ('component', id), ('pipe', id, index), ('project',),
+    ('pipeSpec', id) or ('resistanceEntry', id). A pipe spec and a resistance entry may share an
+    id (each list is its own namespace, CLAUDE.md D22), so the kind is part of the target."""
     if isinstance(override, ComponentOverride):
         return ("component", override.component_id)
     if isinstance(override, PipeOverride):
         return ("pipe", override.connection_id, override.pipe_index)
+    if isinstance(override, PipeSpecOverride):
+        return ("pipeSpec", override.spec_id)
+    if isinstance(override, ResistanceEntryOverride):
+        return ("resistanceEntry", override.resistance_id)
     return ("project",)
 
 
-def overlap_problems(
-    overrides: Sequence[ComponentOverride | PipeOverride | ProjectOverride],
-) -> list[str]:
+def _parts(override: AnyOverride) -> set[str]:
+    """The camelCase fields of a group override's keys (a resistance entry's coefficient:
+    kind, value, referenceDiameter), whose single values are parts of it; empty otherwise."""
+    if isinstance(override, ResistanceEntryOverride):
+        entry = RESISTANCE_ENTRY_FIELDS[override.field]
+        return {to_camel(k) for k in entry.keys}
+    return set()
+
+
+def overlap_problems(overrides: Sequence[AnyOverride]) -> list[str]:
     """Pairs of overrides that set one value twice, or a value and a part of it (fluid with
-    fluid.temperature, a rating with rating.flow, a capacity with capacity.area), by index only:
-    request-validation errors never echo submitted values (SDD §5.1.2)."""
+    fluid.temperature, a rating with rating.flow, a capacity with capacity.area, a resistance
+    entry's coefficient with its value), by index only: request-validation errors never echo
+    submitted values (SDD §5.1.2)."""
     problems: list[str] = []
     for j, later in enumerate(overrides):
         path_j = later.field.split(".")
@@ -401,7 +501,12 @@ def overlap_problems(
             path_i = earlier.field.split(".")
             if path_i == path_j:
                 problems.append(f"overrides {i} and {j} set the same value")
-            elif path_i[: len(path_j)] == path_j or path_j[: len(path_i)] == path_i:
+            elif (
+                path_i[: len(path_j)] == path_j
+                or path_j[: len(path_i)] == path_i
+                or later.field in _parts(earlier)
+                or earlier.field in _parts(later)
+            ):
                 problems.append(
                     f"overrides {i} and {j} set a value and a part of it: set the part in the "
                     "whole value's override"
@@ -424,7 +529,8 @@ class Scenario(CamelModel):
         description=(
             "At most one per value: no two set the same value of one target, nor a value and "
             "a part of it (fluid and fluid.temperature; an equipment item's rating and "
-            "rating.flow; a relief valve's capacity and capacity.area)"
+            "rating.flow; a relief valve's capacity and capacity.area; a resistance entry's "
+            "coefficient and value)"
         ),
     )
 

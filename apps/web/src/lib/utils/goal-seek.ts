@@ -72,6 +72,8 @@ import {
 	intersectBounds,
 	orderedBounds,
 	pairBounds,
+	libraryGoalFields,
+	libraryOverrideFields,
 	pipeGoalFields,
 	pipeOverrideFields,
 	projectGoalFields,
@@ -730,6 +732,9 @@ export function variableField(
 ): GoalVariableField | null {
 	if (target.kind === 'project') return projectGoalFields()[field] ?? null;
 	if (target.kind === 'pipe') return pipeGoalFields()[field] ?? null;
+	if (target.kind === 'pipeSpec' || target.kind === 'resistanceEntry') {
+		return libraryGoalFields(target.kind)[field] ?? null;
+	}
 	const component = componentById(project, target.componentId);
 	return component ? (componentGoalFields(component)[field] ?? null) : null;
 }
@@ -790,6 +795,16 @@ export function variableSpec(
 	variable: Pick<VariableDraft, 'target' | 'field' | 'coefficient' | 'valveType' | 'ratingKind'>
 ): ValueSpec {
 	const component = componentOf(project, variable.target);
+	const target = variable.target;
+	if (target.kind === 'pipeSpec') {
+		// A project library pipe spec's bore or roughness (CLAUDE.md D22): diameter units.
+		return { category: 'diameter', options: {} };
+	}
+	if (target.kind === 'resistanceEntry') {
+		// A resistance entry's value, as entered with its kind ("Cv 80").
+		const kind = resistanceEntryOf(project, target.resistanceId)?.kind;
+		return { category: 'dimensionless', options: {}, ...(kind ? { prefix: `${kind} ` } : {}) };
+	}
 	switch (variable.field) {
 		case 'setpoint': {
 			// By the valve's type, also before the valve exists in this project (a draft).
@@ -1794,6 +1809,12 @@ export function variableLapse(project: Project, variable: VariableDraft): string
 			? 'the fluid is a custom fluid'
 			: null;
 	}
+	if (target.kind === 'pipeSpec' || target.kind === 'resistanceEntry') {
+		const id = target.kind === 'pipeSpec' ? target.specId : target.resistanceId;
+		return valueOf(project, target, variable.field) === undefined
+			? `${id} (deleted): no longer exists`
+			: null;
+	}
 	const component = componentById(project, target.componentId);
 	if (!component) return `${target.componentId} (deleted): no longer exists`;
 	if (
@@ -2795,7 +2816,9 @@ export function keptByScenarios(
 				? projectOverrideFields()
 				: target.kind === 'pipe'
 					? pipeOverrideFields()
-					: componentOverrideFields(componentById(project, target.componentId) ?? {});
+					: target.kind === 'pipeSpec' || target.kind === 'resistanceEntry'
+						? libraryOverrideFields(target.kind)
+						: componentOverrideFields(componentById(project, target.componentId) ?? {});
 		const fields = [...valueAndWholes(o.field), ...partsOf(entries, o.field)];
 		const names = (project.scenarios ?? [])
 			.filter((s) => fields.some((f) => findChange(s, target, f)))

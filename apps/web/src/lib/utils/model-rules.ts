@@ -769,6 +769,16 @@ export function projectOverrideFields(): Readonly<Record<string, OverrideField>>
 	return OVERRIDE_FIELDS.Project ?? {};
 }
 
+/**
+ * The fields a scenario may change on a project library entry (CLAUDE.md D22): a pipe spec's
+ * (`PipeSpec`) or a resistance entry's (`ResistanceSpec`).
+ */
+export function libraryOverrideFields(
+	kind: 'pipeSpec' | 'resistanceEntry'
+): Readonly<Record<string, OverrideField>> {
+	return OVERRIDE_FIELDS[kind === 'pipeSpec' ? 'PipeSpec' : 'ResistanceSpec'] ?? {};
+}
+
 // ---------------------------------------------------------------------------------------------
 // Goal seek
 // ---------------------------------------------------------------------------------------------
@@ -842,6 +852,16 @@ export function pipeGoalFields(): Readonly<Record<string, GoalVariableField>> {
 /** The values goal seek may vary on the project itself (a built-in fluid's temperature). */
 export function projectGoalFields(): Readonly<Record<string, GoalVariableField>> {
 	return GOAL_VARIABLE_FIELDS.Project ?? {};
+}
+
+/**
+ * The values goal seek may vary on a project library entry (CLAUDE.md D22): a pipe spec's bore
+ * and roughness, a resistance entry's value.
+ */
+export function libraryGoalFields(
+	kind: 'pipeSpec' | 'resistanceEntry'
+): Readonly<Record<string, GoalVariableField>> {
+	return GOAL_VARIABLE_FIELDS[kind === 'pipeSpec' ? 'PipeSpec' : 'ResistanceSpec'] ?? {};
 }
 
 /**

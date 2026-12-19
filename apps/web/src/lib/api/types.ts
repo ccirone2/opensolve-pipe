@@ -61,7 +61,12 @@ export type Scenario = S['Scenario'];
 export type ComponentOverride = S['ComponentOverride'];
 export type PipeOverride = S['PipeOverride'];
 export type ProjectOverride = S['ProjectOverride'];
-export type Override = ComponentOverride | PipeOverride | ProjectOverride;
+export type PipeSpecOverride = S['PipeSpecOverride'];
+export type ResistanceEntryOverride = S['ResistanceEntryOverride'];
+/** Every override kind: a project library entry's (pipeSpec, resistanceEntry) since the
+ * library scenario slice (CLAUDE.md D22). */
+export type Override =
+	ComponentOverride | PipeOverride | ProjectOverride | PipeSpecOverride | ResistanceEntryOverride;
 export type ScenarioResult = S['ScenarioResult'];
 export type OverrideResult = S['OverrideResult'];
 export type OverrideState = OverrideResult['state'];
@@ -137,6 +142,9 @@ export type GoalResult = S['GoalResult'];
 export type ComponentVariable = S['ComponentVariable'];
 export type PipeVariable = S['PipeVariable'];
 export type ProjectVariable = S['ProjectVariable'];
-export type GoalVariable = ComponentVariable | PipeVariable | ProjectVariable;
+export type PipeSpecVariable = S['PipeSpecVariable'];
+export type ResistanceEntryVariable = S['ResistanceEntryVariable'];
+export type GoalVariable =
+	ComponentVariable | PipeVariable | ProjectVariable | PipeSpecVariable | ResistanceEntryVariable;
 export type VariableResult = S['VariableResult'];
 export type StateChange = S['StateChange'];

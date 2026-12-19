@@ -305,7 +305,8 @@ The cited libraries stop where their sources stop: steel pipe at NPS 48 (NPS 36 
 - **Scenarios and goal seek.** A scenario can switch a pipe to or from a spec and point a valve at another entry (§3.8); a goal seek can vary a valve's resistance that comes from an entry, and the value found is the valve's own (§3.9). The entries themselves are the same in every case.
 - **Flags stay.** A Crane default outside its table is still flagged, and the flag suggests entering the manufacturer's coefficient, on the element or in the library.
 - The library travels in the link with the rest of the project; nothing is stored on the server.
-- **Later:** entries as scenario values and goal-seek variables (one change resizing every header that uses a spec), a source on one-off values entered on an element, equipment ratings from the library, and importing a library from another project's link. Larger cited sizes (ASME B36.10M beyond NPS 48) and other cited materials (HDPE, cement-lined ductile iron) each need a source the owner can check; they are not part of the library.
+- **Entries in scenarios and goal seeks** (the library scenario slice; `docs/proposals/library-scenarios.md`): a scenario can change a spec's inner diameter or roughness, or an entry's value or whole coefficient, once, and every element that uses it takes the case's value; a goal seek can vary a spec's bore or roughness or an entry's value. Built in the API; the web's editing of them is next.
+- **Later:** swapping one entry for another everywhere in a scenario, a source on one-off values entered on an element, equipment ratings from the library, and importing a library from another project's link. Larger cited sizes (ASME B36.10M beyond NPS 48) and other cited materials (HDPE, cement-lined ductile iron) each need a source the owner can check; they are not part of the library.
 
 ### 3.2 Outputs
 

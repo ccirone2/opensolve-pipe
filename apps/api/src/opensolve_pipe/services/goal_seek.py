@@ -49,9 +49,12 @@ from ..models.goal_seek import (
     FLOW_FLOOR,
     GOAL_COMPONENT_FIELDS,
     GOAL_PIPE_FIELDS,
+    GOAL_PIPE_SPEC_FIELDS,
     GOAL_PROJECT_FIELDS,
     GOAL_QUANTITIES,
+    GOAL_RESISTANCE_ENTRY_FIELDS,
     HEAD_FLOOR,
+    LOG_POSITIVE,
     MIN_TOLERANCE,
     NOT_GOALS,
     RELATIVE_TOLERANCE,
@@ -65,9 +68,11 @@ from ..models.goal_seek import (
     GoalSeekStop,
     NoteCode,
     Outcome,
+    PipeSpecVariable,
     PipeVariable,
     Purpose,
     QuantitySpec,
+    ResistanceEntryVariable,
     Scale,
     StateAspect,
     StateChange,
@@ -77,15 +82,19 @@ from ..models.goal_seek import (
     minimum_tolerance,
     tolerance_floor,
 )
+from ..models.piping import PipeDefinition
 from ..models.project import Project
-from ..models.project_library import ResistanceRef
+from ..models.project_library import PipeSpec, ResistanceRef, ResistanceSpec
 from ..models.results import MethodsSection, SolvedState
 from ..models.scenarios import (
+    AnyOverride,
     ComponentField,
     ComponentOverride,
     PipeOverride,
+    PipeSpecOverride,
     ProjectField,
     ProjectOverride,
+    ResistanceEntryOverride,
     ScenarioResult,
     override_label,
     override_target,
@@ -96,19 +105,21 @@ from .fluids import FluidError, fluid_properties
 from .scenarios import (
     COMPONENT_NAMES,
     FIELD_LABELS,
-    AnyOverride,
     AppliedScenario,
     Location,
+    OverridePlan,
     ScenarioFluidError,
     ScenarioTopologyError,
     annotate,
     apply_scenario,
+    entry_users,
     plan_override,
 )
 from .solver import TopologyError, solve_project
 from .solver.budget import SolveDeadlineError, check_budget, current_budget
 from .solver.builder import BuiltNetwork, build_network, orifice_refusals, relief_refusals
 from .solver.labels import pipe_name
+from .solver.library import LibraryLookupError, resolve_pipe
 from .solver.methods import BRENT
 from .solver.project_library import entered_text, resistance_label
 from .solver.relief import ASME_DEFAULT_WORDS, ASME_SCOPE_WORDS, covering_letter
@@ -1491,6 +1502,9 @@ class _Var:
     """A resistance the case takes from a project library entry (CLAUDE.md D22): the entry, as
     texts name it ('' otherwise). The values the search writes, and the override it reports,
     are inline coefficients that replace the reference (proposal project-library.md §5.2)."""
+    entry_kind: str = ""
+    """A resistance entry's value: the entry's kind in the case (K, Cv or Kv), which texts write
+    before each value ('' otherwise)."""
 
     def write(self, data: dict[str, Any], x: float) -> None:
         *parents, leaf = self.location
@@ -1512,13 +1526,40 @@ class _Var:
         equipment-pressure-drop.md §5.2). A fluid's only part is its temperature, so its
         override is the same from either dump."""
         request = self.request
+        if isinstance(request, ResistanceEntryVariable) and self.whole == "coefficient":
+            # The case's scenario sets the entry's whole coefficient: the override is that
+            # coefficient as ``dump`` holds it, with ``x`` as its value.
+            holder: Any = dump
+            for key in self.location[:-1]:
+                holder = holder[key]
+            coefficient: dict[str, Any] = {
+                k: holder[k] for k in ("kind", "value", "referenceDiameter") if k in holder
+            }
+            coefficient["value"] = x
+            return ResistanceEntryOverride(
+                kind="resistanceEntry",
+                resistance_id=request.resistance_id,
+                field="coefficient",
+                value=coefficient,
+            )
+        if isinstance(request, PipeSpecVariable):
+            return PipeSpecOverride(
+                kind="pipeSpec", spec_id=request.spec_id, field=request.field, value=x
+            )
+        if isinstance(request, ResistanceEntryVariable):
+            return ResistanceEntryOverride(
+                kind="resistanceEntry",
+                resistance_id=request.resistance_id,
+                field=request.field,
+                value=x,
+            )
         if self.whole is not None:
             depth = request.field.count(".") - self.whole.count(".")
             at = len(self.location) - depth
-            holder: Any = dump
+            outer: Any = dump
             for key in self.location[:at]:
-                holder = holder[key]
-            whole = copy.deepcopy(dict(holder))
+                outer = outer[key]
+            whole = copy.deepcopy(dict(outer))
             inner: Any = whole
             for key in self.location[at:-1]:
                 inner = inner[key]
@@ -1580,6 +1621,17 @@ def _planning_override(variable: AnyVariable) -> AnyOverride:
             kind="pipe",
             connection_id=variable.connection_id,
             pipe_index=variable.pipe_index,
+            field=variable.field,
+            value=None,
+        )
+    if isinstance(variable, PipeSpecVariable):
+        return PipeSpecOverride(
+            kind="pipeSpec", spec_id=variable.spec_id, field=variable.field, value=None
+        )
+    if isinstance(variable, ResistanceEntryVariable):
+        return ResistanceEntryOverride(
+            kind="resistanceEntry",
+            resistance_id=variable.resistance_id,
             field=variable.field,
             value=None,
         )
@@ -1736,6 +1788,14 @@ def _resolve_variable(
     override = _planning_override(variable)
     plan = plan_override(case, i, override)
     if plan.state == "orphaned":
+        if isinstance(variable, PipeSpecVariable | ResistanceEntryVariable):
+            code = (
+                "UNKNOWN_PIPE_SPEC"
+                if isinstance(variable, PipeSpecVariable)
+                else "UNKNOWN_RESISTANCE"
+            )
+            not_found.append(_issue(code, f"{where}: {plan.message}", None))
+            return None
         if isinstance(variable, ComponentVariable):
             code = "UNKNOWN_COMPONENT"
         elif any(c.id == element[1] for c in case.connections if element is not None):
@@ -1766,6 +1826,8 @@ def _resolve_variable(
             )
         problems.append(_issue("VARIABLE_NOT_APPLICABLE", f"{where}: {message}", element))
         return None
+    if isinstance(variable, PipeSpecVariable | ResistanceEntryVariable):
+        return _resolve_library_variable(i, variable, plan, project, case, applied, problems)
     target = plan.target
     entry = plan.entry
     table: Mapping[str, Variable]
@@ -1863,6 +1925,120 @@ def _resolve_variable(
         and isinstance(target.capacity, EffectiveOrifice)
         and variable.field == "capacity.area",
         library_text=library_text,
+    )
+
+
+LIBRARY_ROUGHNESS_TEXT = (
+    "material's cited roughness at the spec's bore (Farshad & Rieke 2006), as the case's solve "
+    "takes it"
+)
+"""The start of a roughness variable on a pipe spec that gives none (CLAUDE.md D22)."""
+
+
+def _resolved_roughness(spec: PipeSpec) -> float | None:
+    """The roughness a pipe on ``spec`` takes: the spec's, or its library material's cited
+    roughness at the spec's bore (``resolve_pipe``, the same code as the case's solve); None for
+    a material the pipe materials library lacks (a topology issue, raised after these checks)."""
+    try:
+        resolved = resolve_pipe(PipeDefinition(spec_id=spec.id, length=1.0), {spec.id: spec})
+    except LibraryLookupError:
+        return None
+    return resolved.roughness
+
+
+def _resolve_library_variable(
+    i: int,
+    variable: PipeSpecVariable | ResistanceEntryVariable,
+    plan: OverridePlan,
+    project: Project,
+    case: Project,
+    applied: AppliedScenario | None,
+    problems: list[TopologyIssue],
+) -> _Var | None:
+    """A variable on a project library entry (CLAUDE.md D22): every element that refers to the
+    entry takes each value tried. An entry no element of the case uses cannot move a goal, so it
+    does not apply (400). The start is the case's value; a pipe spec that gives no roughness
+    starts at the roughness its pipes take (``_resolved_roughness``)."""
+    where = f"body.variables.{i}"
+    target = plan.target
+    entry = plan.entry
+    assert isinstance(target, PipeSpec | ResistanceSpec)
+    assert entry is not None
+    spec = isinstance(variable, PipeSpecVariable)
+    what = "pipe spec" if spec else "resistance entry"
+    if not entry_users(case, _planning_override(variable)):
+        problems.append(
+            _issue(
+                "VARIABLE_NOT_APPLICABLE",
+                f"{where}: no element uses this {what} in this case, so no value of it can move "
+                "a goal",
+                None,
+            )
+        )
+        return None
+    if variable.field in LOG_POSITIVE and not variable.lower > 0:
+        problems.append(
+            _issue(
+                "VARIABLE_NOT_APPLICABLE",
+                f"{where}.lower: a {override_label(entry, target)} is searched on a log scale, so "
+                "its lower bound must be above 0",
+                None,
+            )
+        )
+        return None
+    table = GOAL_PIPE_SPEC_FIELDS if spec else GOAL_RESISTANCE_ENTRY_FIELDS
+    found = table[variable.field]
+    name = override_label(entry, target)
+    label = f"{name} of {plan.target_label}"
+    raw = _walk(target, entry.path)
+    case_value = _json(raw)
+    library_text = ""
+    case_number: float | None
+    if raw is None:  # a pipe spec's roughness on its material's cited value
+        assert isinstance(target, PipeSpec)
+        case_number = _resolved_roughness(target)
+        library_text = LIBRARY_ROUGHNESS_TEXT
+    else:
+        case_number = float(raw)
+    base_plan = plan_override(project, i, plan.override)
+    base_value: JsonValue = None
+    if base_plan.target is not None and base_plan.entry is not None:
+        base_value = _json(_walk(base_plan.target, base_plan.entry.path))
+        if (
+            isinstance(base_plan.target, ResistanceSpec)
+            and isinstance(target, ResistanceSpec)
+            and base_plan.target.kind != target.kind
+        ):
+            base_value = None  # the base's number is a coefficient of another kind
+    replaced: int | None = None
+    whole: str | None = None
+    if applied is not None:
+        for o in applied.overrides:
+            if o.state != "applied":
+                continue
+            if override_target(o.override) != override_target(plan.override):
+                continue
+            if o.override.field == variable.field:
+                replaced = o.index
+            elif o.override.field == "coefficient":  # the whole coefficient holding this value
+                replaced, whole = o.index, "coefficient"
+    return _Var(
+        index=i,
+        request=variable,
+        variable=found,
+        location=plan.value_locations()[0],
+        label=label,
+        unit=override_unit(entry, target),
+        name=f"{name} of {plan.target_label}",
+        element_id=None,
+        case_number=case_number,
+        case_value=case_value,
+        base_value=base_value,
+        replaced=replaced,
+        whole=whole,
+        default_text="",
+        library_text=library_text,
+        entry_kind=target.kind if isinstance(target, ResistanceSpec) else "",
     )
 
 
@@ -2188,6 +2364,32 @@ def _boundary_bound_issues(
     return []
 
 
+def _library_bound_issues(
+    trial: Project, fluid: FluidProperties, var: _Var, side: str
+) -> list[TopologyIssue]:
+    """The network built at one bound of a project library entry's value (CLAUDE.md D22), the
+    other values as the case holds them. An entry reaches every element that uses it, and an
+    inner diameter or a coefficient meets the build's rules on each of them (a pipe's size and
+    relative roughness, an orifice plate's diameter ratio, a valve's or fitting's loss
+    coefficient and the connection's sum); a refusal at a bound is an input problem located by
+    index that names the rule's code and quotes no value (D10, SDD §5.1.2). A trial refused
+    between the bounds is an unusable trial (D16), never a residual."""
+    try:
+        build_network(trial, fluid)
+    except TopologyError as exc:
+        codes = sorted({problem.code for problem in exc.issues})
+        return [
+            _issue(
+                code,
+                f"body.variables.{var.index}.{side}: the project does not build with the entry at "
+                f"this bound ({code})",
+                None,
+            )
+            for code in codes
+        ]
+    return []
+
+
 def _check_bounds(
     dump: Mapping[str, Any], variables: Sequence[_Var], fluid: FluidProperties
 ) -> None:
@@ -2219,6 +2421,9 @@ def _check_bounds(
                         issues.append(_issue(str(error["type"]), message, element))
                 continue
             request = var.request
+            if isinstance(request, PipeSpecVariable | ResistanceEntryVariable):
+                issues.extend(_library_bound_issues(trial, fluid, var, side))
+                continue
             if not isinstance(request, ComponentVariable):
                 continue
             if request.field in ORIFICE_FIELDS:
@@ -2386,6 +2591,8 @@ def _variable_value_text(var: _Var, x: float) -> str:
     request = var.request
     if isinstance(request, ComponentVariable) and request.coefficient is not None:
         return f"{request.coefficient} {x:.6g}"
+    if var.entry_kind:
+        return f"{var.entry_kind} {x:.6g}"
     return _num(x, var.unit)
 
 

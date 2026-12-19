@@ -39,8 +39,11 @@ exactly.
 5. **Errors** (item 5): dangling references are 422 with the other topology issues
    (UNKNOWN_PIPE_SPEC, UNKNOWN_RESISTANCE, naming the ids); entries that break their rules are
    400 VALIDATION_ERROR; neither echoes an entry's name, source or value (D10, §2.3). What the
-   slice leaves out (an entry as a scenario target or goal-seek variable, a rating from the
-   library, a 101st entry) is 400; an id in both lists resolves in its own list, or is refused.
+   slice leaves out (a rating from the library, a 101st entry) is 400, and so is the invented
+   ``{kind: 'library', entryId}`` shape of an entry as a scenario target or goal-seek variable,
+   while the real kinds the library scenario slice added (``pipeSpec``, ``resistanceEntry``,
+   tested in ``test_library_scenarios.py``) are accepted; an id in both lists resolves in its
+   own list, or is refused.
 6. **Scenarios and goal seek** (item 6, §5): a scenario that switches a pipe to a spec, a spec
    pipe back to the cited library or to another spec, or a valve to an entry equals the
    hand-edited project bit for bit, and one that names a missing entry fails as it does; a goal
@@ -1138,12 +1141,29 @@ def test_invalid_references_are_400(api: Api, edit: Callable[[dict[str, Any]], N
 
 
 def _out_of_slice_scenario(p: dict[str, Any]) -> None:
+    """An entry as a scenario target in a shape no slice defined, ``{kind: 'library',
+    entryId}``: the tag is not one of the override kinds."""
     p["scenarios"] = [
         {
             "id": "S1",
             "name": "An entry as a target",
             "overrides": [
                 {"kind": "library", "entryId": "RS30", "field": "value", "value": 0.4},
+            ],
+        }
+    ]
+
+
+def _entry_scenario(p: dict[str, Any]) -> None:
+    """The same change in the kinds the library scenario slice defined: RS30's value, and PS30's
+    bore beside it."""
+    p["scenarios"] = [
+        {
+            "id": "S1",
+            "name": "An entry as a target",
+            "overrides": [
+                {"kind": "resistanceEntry", "resistanceId": "RS30", "field": "value", "value": 0.4},
+                {"kind": "pipeSpec", "specId": "PS30", "field": "innerDiameter", "value": 0.7},
             ],
         }
     ]
@@ -1161,48 +1181,80 @@ def _too_many_specs(p: dict[str, Any]) -> None:
         c["piping"]["pipes"] = [{"specId": "PS1", "length": 15.0}]
 
 
-OUT_OF_SLICE: list[tuple[str, Callable[[dict[str, Any]], None], str]] = [
+Edit = Callable[[dict[str, Any]], None]
+
+OUT_OF_SLICE: list[tuple[str, Edit, str, Edit | None]] = [
     (
-        "an entry as a scenario target",
+        "an invented entry target",
         _out_of_slice_scenario,
         "body.project.scenarios.0.overrides.0",
+        _entry_scenario,
     ),
-    ("an equipment rating from the library", _equipment_on_an_entry, "body.project.components.3"),
-    ("101 pipe specs", _too_many_specs, "body.project.pipeLibrary"),
+    (
+        "an equipment rating from the library",
+        _equipment_on_an_entry,
+        "body.project.components.3",
+        None,
+    ),
+    ("101 pipe specs", _too_many_specs, "body.project.pipeLibrary", None),
 ]
-"""What this slice does not take (§2.1-§2.2, §5.1, Q4; D18: a rating is the element's own):
-an override that targets an entry, an equipment rating that refers to one, more than 100
-entries in a list. Each is 400 VALIDATION_ERROR at that value, never accepted and ignored."""
+"""What the project library does not take (§2.1-§2.2, §5.1; D18: a rating is the element's own):
+an equipment rating that refers to an entry, and more than 100 entries in a list. The library
+scenario slice made entries scenario targets, but only as the kinds it defined (``pipeSpec``,
+``resistanceEntry``), so an override in the invented shape ``{kind: 'library', entryId}`` is
+still refused, and its twin in the real kinds (the last item) is accepted. Each refusal is 400
+VALIDATION_ERROR at that value, never accepted and ignored."""
 
 
 @pytest.mark.parametrize(
-    ("edit", "location"), [x[1:] for x in OUT_OF_SLICE], ids=[x[0] for x in OUT_OF_SLICE]
+    ("edit", "location", "accepted"),
+    [x[1:] for x in OUT_OF_SLICE],
+    ids=[x[0] for x in OUT_OF_SLICE],
 )
 def test_what_the_slice_does_not_take_is_400(
-    api: Api, edit: Callable[[dict[str, Any]], None], location: str
+    api: Api, edit: Edit, location: str, accepted: Edit | None
 ) -> None:
+    """Each edit of ``OUT_OF_SLICE`` is a 400 at its value. Where the library scenario slice gave
+    the same change a real shape (an entry as a scenario target), that shape solves (200), each
+    override applied."""
     project = copy.deepcopy(dl.k_entry_valve().project)
     edit(project)
-    response = api.solve(project)
+    response = api.solve(project, "S1" if "scenarios" in project else None)
     assert response.status_code == 400, response.text[:2000]
     body = response.json()
     assert body["error"] == "VALIDATION_ERROR"
     assert [i["message"].startswith(location) for i in body["issues"]] == [True], body["issues"]
+    if accepted is None:
+        return
+    project = copy.deepcopy(dl.k_entry_valve().project)
+    accepted(project)
+    response = api.solve(project, "S1")
+    assert response.status_code == 200, response.text[:2000]
+    states = [o["state"] for o in response.json()["scenario"]["overrides"]]
+    assert states == ["applied"] * len(states), states
 
 
-def test_an_entry_is_not_a_goal_seek_variable(api: Api) -> None:
-    """§5.2, §9.4: entries are not goal-seek variables in this slice: a variable that names one
-    is 400, never searched."""
+def test_an_invented_entry_variable_is_400_and_the_real_kind_is_searched(api: Api) -> None:
+    """The library scenario slice made entries goal-seek variables (CLAUDE.md D16, D22), as the
+    kinds ``pipeSpec`` and ``resistanceEntry`` (``test_library_scenarios.py``). A variable in the
+    invented shape ``{kind: 'library', entryId}`` is still 400 at ``body.variables.0``, never
+    searched; the same variable as ``{kind: 'resistanceEntry', resistanceId}`` is searched (200)
+    and meets the goal."""
     setup = dl.goal_seek_cv_on_cv_entry()
     request = setup.request()
-    request["variables"] = [
-        {"kind": "library", "entryId": "RSG", "field": "value", "lower": 10.0, "upper": 500.0}
-    ]
+    bounds = {"lower": 10.0, "upper": 500.0}
+    request["variables"] = [{"kind": "library", "entryId": "RSG", "field": "value", **bounds}]
     response = api.post(GOAL_SEEK, request)
     assert response.status_code == 400, response.text[:2000]
     body = response.json()
     assert body["error"] == "VALIDATION_ERROR"
     assert [i["message"].startswith("body.variables.0") for i in body["issues"]] == [True], body
+    request["variables"] = [
+        {"kind": "resistanceEntry", "resistanceId": "RSG", "field": "value", **bounds}
+    ]
+    response = api.post(GOAL_SEEK, request)
+    assert response.status_code == 200, response.text[:2000]
+    assert response.json()["result"]["met"], response.json()["result"]["message"]
 
 
 def test_an_id_in_both_lists_resolves_in_its_own(api: Api) -> None:

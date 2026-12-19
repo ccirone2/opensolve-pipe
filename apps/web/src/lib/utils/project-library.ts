@@ -448,15 +448,23 @@ export type LibraryUser =
 	| { kind: 'fitting'; connectionId: string; fittingIndex: number }
 	| { kind: 'scenario'; scenarioId: string; changeIndex: number; override: Override };
 
-/** Whether a scenario's change refers to pipe spec `specId` (a spec change {specId}). */
+/**
+ * Whether a scenario's change refers to pipe spec `specId`: a pipe's spec change {specId}, or a
+ * change of the spec's own values (the library scenario slice).
+ */
 function changeUsesSpec(o: Override, specId: string): boolean {
+	if (o.kind === 'pipeSpec') return o.specId === specId;
 	if (o.kind !== 'pipe' || o.field !== 'spec') return false;
 	const value = o.value as { specId?: unknown } | null;
 	return !!value && typeof value === 'object' && value.specId === specId;
 }
 
-/** Whether a scenario's change refers to resistance entry `entryId` (a valve's resistance). */
+/**
+ * Whether a scenario's change refers to resistance entry `entryId`: a valve's resistance, or a
+ * change of the entry's own value (the library scenario slice).
+ */
 function changeUsesEntry(o: Override, entryId: string): boolean {
+	if (o.kind === 'resistanceEntry') return o.resistanceId === entryId;
 	return (
 		o.kind === 'component' &&
 		o.field === 'resistance' &&

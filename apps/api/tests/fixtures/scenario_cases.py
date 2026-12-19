@@ -175,6 +175,17 @@ def proj(field: str, value: Any) -> dict[str, Any]:
     return {"kind": "project", "field": field, "value": value}
 
 
+def spec_change(spec_id: str, field: str, value: Any) -> dict[str, Any]:
+    """A change of a project library pipe spec's own value (the library scenario slice)."""
+    return {"kind": "pipeSpec", "specId": spec_id, "field": field, "value": value}
+
+
+def entry_change(entry_id: str, field: str, value: Any) -> dict[str, Any]:
+    """A change of a project library resistance entry's own value (the library scenario
+    slice)."""
+    return {"kind": "resistanceEntry", "resistanceId": entry_id, "field": field, "value": value}
+
+
 def _with(base: dict[str, Any], *scenarios: dict[str, Any]) -> dict[str, Any]:
     project = copy.deepcopy(base)
     project["scenarios"] = list(scenarios)
@@ -453,6 +464,30 @@ LIBRARY_APPLIED: list[tuple[str, list[dict[str, Any]]]] = [
             comp("G1", "resistance", None),
         ],
     ),
+    (
+        "project library: a spec's bore and roughness and an entry's value changed",
+        [
+            spec_change("PS1", "innerDiameter", 0.12),
+            spec_change("PS2", "roughness", 2.0e-5),
+            entry_change("RS2", "value", 2.4),
+        ],
+    ),
+    (
+        "project library: an entry's whole coefficient, a K to a Cv, and a spec's roughness to its "
+        "material's",
+        [
+            entry_change("RS2", "coefficient", {"kind": "Cv", "value": 450.0}),
+            spec_change("PS1", "roughness", None),
+        ],
+    ),
+    (
+        "project library: an entry the project lacks, and a spec moved and changed at once",
+        [
+            entry_change("RS9", "value", 3.0),
+            pipe("L1", 0, "spec", {"specId": "PS2"}),
+            spec_change("PS2", "innerDiameter", 0.08),
+        ],
+    ),
 ]
 """Scenarios of ``library_project()`` that apply."""
 
@@ -463,6 +498,17 @@ LIBRARY_INVALID: list[tuple[str, list[dict[str, Any]]]] = [
             pipe("L2", 0, "spec", {"specId": "PS2", "materialId": "custom"}),
             comp("C1", "resistance", {"kind": "library"}),
         ],
+    ),
+    (
+        "project library: a K entry's coefficient without its bore, a spec's bore of 0",
+        [
+            entry_change("RS1", "coefficient", {"kind": "K", "value": 0.5}),
+            spec_change("PS2", "innerDiameter", 0.0),
+        ],
+    ),
+    (
+        "project library: an entry's coefficient with a key it does not have",
+        [entry_change("RS1", "coefficient", {"kind": "Cv", "value": 900.0, "bore": 0.1})],
     ),
 ]
 """Scenarios of ``library_project()`` whose values the models reject."""

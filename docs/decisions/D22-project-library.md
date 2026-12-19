@@ -26,7 +26,7 @@ Input sources stay `user` (D10's labels unchanged). A spec pipe's trace gains "P
 
 ### Scenarios and goal seek
 
-D15's pipe `spec` may be `{specId}` alone (`PIPE_SPEC_KEYS` gains `spec_id`) and a valve's `resistance` a `ResistanceRef`; change texts name entries `project library pipe spec "<name>" (<id>)` and `project library resistance "<name>" (<id>)`. Entries are base data, not scenario targets or goal-seek variables (owner, Q4: the next slice); an override or variable aimed at one, and an equipment rating that refers to one, are 400. A goal seek's resistance on a valve that refers to an entry starts at the entry's value when its kind is the variable's (a K entry's K on the valve's bore, K₀ (D/d₀)⁴), else in the middle of the bounds; each trial and the `override` write an inline coefficient over the reference, and `caseValue` and `baseValue` are the reference object. `prepare` builds the case network first and holds its topology error until after the 404 and 400 checks, so the error order is unchanged.
+D15's pipe `spec` may be `{specId}` alone (`PIPE_SPEC_KEYS` gains `spec_id`) and a valve's `resistance` a `ResistanceRef`; change texts name entries `project library pipe spec "<name>" (<id>)` and `project library resistance "<name>" (<id>)`. Entries were base data in this slice, not scenario targets or goal-seek variables (owner, Q4: the next slice, built since as the library scenario slice, below); an equipment rating that refers to one is 400. A goal seek's resistance on a valve that refers to an entry starts at the entry's value when its kind is the variable's (a K entry's K on the valve's bore, K₀ (D/d₀)⁴), else in the middle of the bounds; each trial and the `override` write an inline coefficient over the reference, and `caseValue` and `baseValue` are the reference object. `prepare` builds the case network first and holds its topology error until after the 404 and 400 checks, so the error order is unchanged.
 
 ### Designers' web defaults (reversible, D14)
 
@@ -38,6 +38,11 @@ A **Project library** button before the Fluid chip (an icon, labelled "Library" 
 `METHOD_VERSION` 1.5.0 (owner, Q5): the K-at-a-stated-bore conversion is a new calculation, so a result that uses the library names a version that has it (GOALS §4.3, as D18). Its changelog line says that a fitting on a Cv or Kv entry in laminar flow is flagged, as a valve's Cv or Kv is, and that the flows, heads, pressures, statuses, traces, messages and system curves of projects without a project library are unchanged; every link last solved with 1.4.0 shows the method-change notice after its next solve. The cited library does not grow (owner, Q3; D8).
 
 `METHOD_VERSION` 1.6.1 (2026-11-03): the slope bound under Errors refuses an entry valve's K/(2gA²), a fitting's n K/(2gA²) or a connection's Σ past half the largest double wherever the element is, so a project holding one the solve never evaluates, which solved on 1.6.0, is now a 422 (D9, TSD §12 item 19). A solve that stops on a value that is not a finite number names the valve or the connection and its coefficient (D7). The corpus comparison found no other difference (D7).
+
+
+### Project library entries (the library scenario slice, owner 2026-12-19)
+
+Entries are scenario targets and goal-seek variables since the library scenario slice (the owner's answer 4's "next slice"; proposal [`library-scenarios.md`](../proposals/library-scenarios.md)): a spec's `innerDiameter` and `roughness`, an entry's `value` and whole `coefficient` (D15), and the same numbers as variables (D16), resolved by writing the value on the entry, so the solver is unchanged and a case equals the hand-edited base bit for bit. In the web, a scenario's change of an entry counts as a use of it (Delete is refused). Swapping one entry for another everywhere is Later.
 
 ### Proof
 

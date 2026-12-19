@@ -167,6 +167,8 @@ def test_ordered_fields_are_what_the_validators_enforce() -> None:
         "ComponentVariable": bounds,
         "PipeVariable": bounds,
         "ProjectVariable": bounds,
+        "PipeSpecVariable": bounds,
+        "ResistanceEntryVariable": bounds,
         # Design checks (CLAUDE.md D19) and the pump curve's allowable operating region.
         "OperatingRegionCheck": [
             {"lower": "preferredMin", "upper": "preferredMax", "strict": True}
@@ -218,6 +220,12 @@ def test_ordered_fields_are_what_the_validators_enforce() -> None:
         "ComponentVariable": {"kind": "component", "componentId": "R1", "field": "liquidLevel"},
         "PipeVariable": {"kind": "pipe", "connectionId": "L1", "pipeIndex": 0, "field": "length"},
         "ProjectVariable": {"kind": "project", "field": "fluid.temperature"},
+        "PipeSpecVariable": {"kind": "pipeSpec", "specId": "PS1", "field": "innerDiameter"},
+        "ResistanceEntryVariable": {
+            "kind": "resistanceEntry",
+            "resistanceId": "RS1",
+            "field": "value",
+        },
     }
     for name, fields in variables.items():
         adapter = TypeAdapter(GoalVariable)

@@ -43,8 +43,9 @@ overrides are applied here by an independent JSON patcher (``scenario_patch.by_h
    scenarios but no ``scenarioId`` (omitted or null) gives the same response, system curves
    included, with ``scenario`` null and no scenario section.
 
-The allow-list as the design states it (``scenario_patch``) must also be the one the API
-publishes in ``x-override-fields``.
+The allow-list as the design states it (``scenario_patch``), the project library's entries
+among its targets since the library scenario slice (``test_library_scenarios.py`` tests those),
+must also be the one the API publishes in ``x-override-fields``.
 
 5. **Equipment** (docs/proposals/equipment-pressure-drop.md §5.1, §7.3): a dirty strainer (its
    rated pressure drop), another vendor's datasheet as a whole rating of each kind (a point on
@@ -110,8 +111,11 @@ from tests.reference.scenario_patch import (
     COMPONENT_FIELD_NAMES,
     COMPONENT_FIELDS,
     PIPE_FIELDS,
+    PIPE_SPEC_FIELDS,
     PROJECT_FIELDS,
     RATING_PARTS,
+    RESISTANCE_COEFFICIENT_KEYS,
+    RESISTANCE_ENTRY_FIELDS,
     SPEC_KEYS,
     HandApplied,
     State,
@@ -820,7 +824,14 @@ def _message_problems(
         return [f"{where}: {state} without a message"]
     wanted: list[str] = []
     if state == "orphaned":
-        wanted.append(override.get("componentId") or override["connectionId"])
+        # The missing target: a component, a connection, or a project library entry (the
+        # library scenario slice, CLAUDE.md D22).
+        target = next(
+            override[key]
+            for key in ("componentId", "connectionId", "specId", "resistanceId")
+            if key in override
+        )
+        wanted.append(target)
         connections = {c.id for c in base.connections}
         if override["kind"] == "pipe" and override["connectionId"] in connections:
             wanted.append(f"pipe {override['pipeIndex'] + 1}")
@@ -1630,17 +1641,34 @@ def test_a_project_without_a_scenario_solves_as_before(name: str) -> None:
 
 def test_the_published_allow_list_is_the_designs() -> None:
     """x-override-fields (proposal §2.3) names, for each target schema, exactly the fields the
-    design's allow-list (§2.2) gives it, which is what these tests draw from."""
+    design's allow-list (§2.2) gives it, which is what these tests draw from. The library
+    scenario slice (CLAUDE.md D22) made the project library's entries targets: a pipe spec's
+    innerDiameter and roughness (``PipeSpec``), and a resistance entry's value and its whole
+    coefficient, whose kind, value and referenceDiameter are replaced together
+    (``ResistanceSpec``); the patcher's tables state the design, not the published list."""
     schemas = TestClient(app).get("/openapi.json").json()["components"]["schemas"]
     published = schemas["Scenario"]["x-override-fields"]
     mine = {cls.__name__: set(fields) for cls, fields in COMPONENT_FIELDS.items()}
     mine["PipeDefinition"] = set(PIPE_FIELDS)
     mine["Project"] = set(PROJECT_FIELDS)
+    mine["PipeSpec"] = set(PIPE_SPEC_FIELDS)
+    mine["ResistanceSpec"] = set(RESISTANCE_ENTRY_FIELDS)
     assert {k: set(v) for k, v in published.items()} == mine
     # A spec replaces these keys together, the patcher's (a library spec's specId among them).
     assert set(published["PipeDefinition"]["spec"]["keys"]) == set(SPEC_KEYS)
+    # An entry's values sit on the entry itself; a coefficient is replaced as one group.
+    for name in PIPE_SPEC_FIELDS:
+        assert published["PipeSpec"][name] == {"schema": "PipeSpec", "path": [name]}
+    assert published["ResistanceSpec"]["value"] == {"schema": "ResistanceSpec", "path": ["value"]}
+    coefficient = published["ResistanceSpec"]["coefficient"]
+    assert set(coefficient["keys"]) == set(RESISTANCE_COEFFICIENT_KEYS), coefficient
     literals = schemas["ComponentOverride"]["properties"]["field"]
     assert set(literals["enum"]) == set(COMPONENT_FIELD_NAMES)
+    for schema, fields in (
+        ("PipeSpecOverride", PIPE_SPEC_FIELDS),
+        ("ResistanceEntryOverride", RESISTANCE_ENTRY_FIELDS),
+    ):
+        assert set(schemas[schema]["properties"]["field"]["enum"]) == set(fields), schema
 
 
 # --------------------------------------------------------------------------- 5. equipment

@@ -1553,6 +1553,10 @@ export function changeCategory(
 	if (o.kind === 'project') {
 		return o.field === 'fluid.temperature' ? { category: 'temperature', options: {} } : null;
 	}
+	// A project library entry (CLAUDE.md D22): a spec's bore or roughness, in diameter units; an
+	// entry's coefficient is text, its value a dimensionless number.
+	if (o.kind === 'pipeSpec') return { category: 'diameter', options: {} };
+	if (o.kind === 'resistanceEntry') return null; // text: a coefficient with its kind ("Cv 80")
 	switch (o.field) {
 		case 'status':
 		case 'resistance':

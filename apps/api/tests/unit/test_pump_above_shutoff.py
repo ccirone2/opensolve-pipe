@@ -278,7 +278,12 @@ def test_a_forward_solve_that_does_not_converge_leaves_the_1_6_5_answer(
     s²·30 m: its retry leaves PU at zero flow with either kernels, and the solve from s·x_peak runs
     it at its running point (brentq on the line's own head balance). With the forward start made a
     reverse flow, that solve ends with the statuses oscillating, and the answer is 1.6.5's loop's
-    own (``_outer_loop`` with no forward step): PU open at zero flow."""
+    own (``_outer_loop`` with no forward step): PU open at zero flow.
+
+    Since method 1.6.7 the retry of this one pump is searched for the first crossing of its head
+    balance (``status._first_running_point``; ``test_first_running_point``), which starts it at
+    its running point; here the search finds none (patched), so its retry is 1.6.6's: the run in
+    which no search found a crossing is 1.6.6's loop's own (``run_outer_loop``)."""
     s = 0.8
     points = SHAPES["two_maxima"]
     h2 = H_R1 + s * s * 30.0
@@ -303,8 +308,16 @@ def test_a_forward_solve_that_does_not_converge_leaves_the_1_6_5_answer(
         runs.append((kwargs["forwarded"] is not None and bool(kwargs["forwarded"]), outcome))
         return outcome
 
+    searched: list[str] = []
+
+    def nothing_found(built: Any, pump_id: str, **kwargs: Any) -> tuple[None, int]:
+        searched.append(pump_id)
+        return None, 0
+
+    monkeypatch.setattr(solver_status, "_first_running_point", nothing_found)
     monkeypatch.setattr(solver_status, "_outer_loop", watched)
     forward = solve()
+    assert searched == ["PU"]  # its retry was searched, and the search found nothing
     assert [stepped for stepped, _ in runs] == [True]  # the forward step was taken
     assert forward.converged, forward.message
     scaled = tuple((s * q, s * s * h) for q, h in points)  # the curve at speed s (affinity)
@@ -351,7 +364,10 @@ def test_the_rerun_keeps_the_callers_forced_flows(monkeypatch: pytest.MonkeyPatc
     head), its forward start made a reverse flow so that the fallback runs, and PB on the drooping
     curve to a 25 m rise, its flow forced at 0.01 m³/s as for a point of its system curve. The
     answer equals 1.6.5's loop's own with the same forced flow, PB at 0.01 m³/s; a rerun without
-    the caller's arguments would report PB's own running point there."""
+    the caller's arguments would report PB's own running point there. The search for PA's first
+    crossing (method 1.6.7) finds none here (patched), so PA's retry is 1.6.6's, and no solve at a
+    fixed flow of its own joins the runs the watch sees (``test_first_running_point`` has the
+    search's own forced solves)."""
     s = 0.8
     lines = (
         ("1", "PA", "CA", H_R1 + s * s * 30.0, 50.0, 100.0),
@@ -389,6 +405,14 @@ def test_the_rerun_keeps_the_callers_forced_flows(monkeypatch: pytest.MonkeyPatc
         runs.append(kwargs["forwarded"] is not None and bool(kwargs["forwarded"]))
         return outcome
 
+    searched: list[str] = []
+
+    def nothing_found(built: Any, pump_id: str, **kwargs: Any) -> tuple[None, int]:
+        assert kwargs["forced"] == forced  # the search, too, solves the caller's problem
+        searched.append(pump_id)
+        return None, 0
+
+    monkeypatch.setattr(solver_status, "_first_running_point", nothing_found)
     monkeypatch.setattr(solver_status, "_outer_loop", watched)
     monkeypatch.setattr(solver_status, "_forward_flow", lambda built, pump_id: -0.05)
     fallback = solver_status.run_outer_loop(
@@ -397,6 +421,7 @@ def test_the_rerun_keeps_the_callers_forced_flows(monkeypatch: pytest.MonkeyPatc
         max_iterations=options.max_iterations,
         forced_flows=forced,
     )
+    assert searched == ["PA"]  # PA's retry was searched, and the search found nothing
     assert runs == [True, False]  # the forward step was taken, did not converge, and the rerun ran
     assert fallback.converged, fallback.message
     plain = real(

@@ -112,6 +112,7 @@ from .solver.labels import pipe_name
 from .solver.methods import BRENT
 from .solver.project_library import entered_text, resistance_label
 from .solver.relief import ASME_DEFAULT_WORDS, ASME_SCOPE_WORDS, covering_letter
+from .solver.status import RerunBound, current_rerun_bound, rerun_bound, rerun_bound_words
 from .solver.version import METHOD_VERSION
 
 # --------------------------------------------------------------------------- constants (§3.10)
@@ -2595,7 +2596,11 @@ def _section(
     goal_results: Sequence[GoalResult],
     density: float,
     budget_s: float,
+    reruns: tuple[RerunBound, int] | None = None,
 ) -> MethodsSection:
+    """The goal seek's methods section (§5); ``reruns``: the bound on the run again with bridge
+    steps (``status.RerunBound``, the request's or the call's) and how many of the evaluations'
+    solves it kept from running again, which an item states (CLAUDE.md D10)."""
     n = len(variables)
     logs = [v.label for v in variables if v.variable.scale == "log"]
     items = [_opening(applied, n), *_method_items(n, logs, found.evaluation_limit, budget_s)]
@@ -2606,6 +2611,10 @@ def _section(
     items += [_goal_item(g, r, density) for g, r in zip(goals, goal_results, strict=True)]
     items.append(f"Stopped after {len(found.evaluations)} evaluations: {found.message}")
     items += [note.message for note in found.notes]
+    if reruns is not None and reruns[1]:
+        # its trials solve no system curve: the words name no solve that still runs again
+        words = rerun_bound_words(reruns[0], reruns[1], "the evaluations", curves=False)
+        items.append(f"{words[0].upper()}{words[1:]}.")
     references = (
         [BRENT, BRENT_MINIMIZE, SCIPY, GOAL_SEEK_DECISION]
         if n == 1
@@ -2749,9 +2758,12 @@ def prepare(request: GoalSeekRequest) -> Prepared:
     return Prepared(applied, case, fluid, dump, variables, goals)
 
 
+@rerun_bound("call")  # status.RerunBound: the call's own outside a request (F4-F1)
 def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
     """Goal seek on the request's case (proposal §3-§5): ``prepare``, ``search``, then the
-    result, the methods section and the annotated state of the reported evaluation."""
+    result, the methods section and the annotated state of the reported evaluation. Its trials
+    share the request's bound on the run again with bridge steps, or outside a request one of the
+    call's own (``status.rerun_bound``)."""
     prepared = prepare(request)
     variables, goals = prepared.variables, prepared.goals
     budget = current_budget()
@@ -2762,6 +2774,8 @@ def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
         budget_s=budget_s,
     )
     names = {c.id: f"{COMPONENT_NAMES[type(c)]} {c.id}" for c in prepared.case.components}
+    bound = current_rerun_bound()  # the request's or the call's (status.RerunBound)
+    before = bound.left_out if bound is not None else 0
     found = search(
         [
             AxisSpec(
@@ -2840,6 +2854,7 @@ def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
         goal_results,
         prepared.fluid.density,
         budget_s,
+        None if bound is None else (bound, bound.left_out - before),
     )
     result = GoalSeekResult(
         met=found.met,

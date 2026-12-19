@@ -19,12 +19,18 @@ import pytest
 from fluids.flow_meter import discharge_coefficient_to_K
 
 from opensolve_pipe.models.project import Project
+from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.solver import solve_project
+from opensolve_pipe.services.solver.builder import build_network
+from opensolve_pipe.services.solver.npsh import atmospheric_pressure
+from opensolve_pipe.services.solver.results import build_solved_state
+from opensolve_pipe.services.solver.status import run_outer_loop
 from tests.differential.corpus import items, load
 from tests.differential.equipment_check import NO_CURVES, G, _dump
 from tests.differential.orifice_check import (
     BETA_MAX,
     MODES,
+    Plate,
     check,
     check_all,
     coefficient_problems,
@@ -36,6 +42,8 @@ from tests.differential.orifice_check import (
     replaced,
     summarize,
 )
+from tests.unit.test_orifice import line as orifice_line
+from tests.unit.test_orifice import plate as orifice_plate
 
 SMOKE_FUZZ = (
     [f"fuzz_{s}" for s in range(60)]
@@ -270,3 +278,35 @@ def test_the_replacement_stands_in_for_the_valve() -> None:
                 == state["valveResults"][valve["id"]]["referenceDiameter"]
             )
         assert data["connections"] == base["connections"]
+
+
+def test_the_reading_at_a_reported_zero_flow_follows_the_head_loss() -> None:
+    """(e) at a reported flow of 0 (proposals/solver-limits.md §5 OP-1/OP-2): an ISO plate at
+    flange taps between equal heads (``test_orifice``'s C1 line at 5 m and 5 m), solved at flow
+    0, then mapped with heads 1e-15 m (within the energy stop test's tolerance), 2e-7 m and
+    −2e-7 m (beyond it, within the check's law tolerance) across it: the check's reading rule
+    gives the API's reading in each case (0, then ρgh(1 − β⁴)/((C_Mβ²)((C_Mβ²)K))), and a
+    reading falsified by one part in 10⁹ is reported. On the rule of 1.6.6 (eq. (1) at the
+    reported flow, 0) the readings from h would be reported as differences."""
+    project = orifice_line(orifice_plate(taps="flange"), z1=0.0, level1=5.0, level2=5.0)
+    data = project.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    checked = Plate(0.1023, 0.05115, None, "flange")  # test_orifice's pipes and plate
+    readings = []
+    for h in (1.0e-15, 2.0e-7, -2.0e-7):
+        built = build_network(project, fluid_properties(project.fluid))
+        outer = run_outer_loop(built, tolerance=1e-9, max_iterations=100)
+        assert outer.converged, outer.message
+        outer.gga.heads[built.network.node_index["O1:outlet"]] = 5.0 - h
+        p_atm, source = atmospheric_pressure(project)
+        b = _dump(build_solved_state(built, outer, p_atm, source))
+        item = b["orificeResults"]["O1"]
+        assert item["flow"] == 0.0
+        readings.append(item["differentialPressure"])
+        assert coefficient_problems(data, b, "O1", checked) == [], h
+        if item["differentialPressure"] != 0.0:
+            off = copy.deepcopy(b)
+            off["orificeResults"]["O1"]["differentialPressure"] *= 1.0 + 1.0e-9
+            found = coefficient_problems(data, off, "O1", checked)
+            assert any(f.startswith("(e) O1: differentialPressure") for f in found), found
+    assert readings[0] == 0.0
+    assert readings[1] > 0.0 > readings[2]

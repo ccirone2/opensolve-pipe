@@ -34,11 +34,16 @@ An orifice plate (proposal orifice-plate.md §2.2, §3.4-§3.6): its result give
 loss EGL_in − EGL_out, ISO 5167-2's permanent pressure loss ρ g × that, the static drop, a meter's
 reading at its taps, the vena-contracta pressure, β, D, d, Re_D, the discharge coefficient that
 sets the loss (with where it came from, the Re it is evaluated at and the move's ratio), K and
-the meter's coefficient. It is flagged CORRELATION_OUT_OF_RANGE for reverse flow, for Re_D below
-ISO 5167-2's lowest where eq. (4) is used (C held there) and for laminar flow with an entered C;
-its vena contracta, at the elevation of the port the flow leaves by, is checked for flashing
-(BELOW_VAPOR_PRESSURE on the component), except at zero flow and in a floating section. Like
-equipment, it has no result in a closed-off section or beside a floating one.
+the meter's coefficient. At a reported flow of 0 the reading is 0, unless the solved head loss
+lies beyond the energy stop test's tolerance there and the plate is not on a dead-end link: then
+the flow is a round-off flow at which the plate takes that head, and the reading comes from it
+(proposals/solver-limits.md §5 OP-1/OP-2, ``orifice_result``). It is flagged
+CORRELATION_OUT_OF_RANGE for reverse flow (a negative flow, or such a head loss that is
+negative), for Re_D below ISO 5167-2's lowest where eq. (4) is used (C held there) and for
+laminar flow with an entered C; its vena contracta, at the elevation of the port the flow leaves
+by, is checked for flashing (BELOW_VAPOR_PRESSURE on the component), except at zero flow and in
+a floating section. Like equipment, it has no result in a closed-off section or beside a
+floating one.
 
 A relief valve (proposal pressure-relief-valve.md §2.2, §3.6) is a valve link with no
 ``ValveResult``: its result gives the state (closed, partial lift, full lift), the flow, the lift
@@ -126,7 +131,13 @@ from .builder import (
 from .elements import segment_state
 from .flags import make_flag
 from .friction import RE_LAMINAR_MAX, RE_TURBULENT_MIN, FlowRegime, range_warning
-from .gga import CONTINUITY_ATOL, ZERO_FLOW_RTOL, FloatArray, assigned_flow_list
+from .gga import (
+    CONTINUITY_ATOL,
+    ZERO_FLOW_RTOL,
+    FloatArray,
+    assigned_flow_list,
+    energy_tolerances,
+)
 from .labels import fitting_name, pipe_name
 from .methods import methods_summary
 from .network import LinkMode, LinkState, SolverNetwork
@@ -134,7 +145,15 @@ from .npsh import npsh_available
 from .orifice import TAP_NAMES
 from .pumps import CURVE_SAMPLES, operating_speed
 from .relief import VISCOSITY_LIMIT, ReliefData, covering_letter, kv_api520
-from .status import HTOL, QTOL, HeldStep, OuterLoopResult, Status
+from .status import (
+    HTOL,
+    QTOL,
+    HeldStep,
+    OuterLoopResult,
+    Status,
+    cracking_head_overflow_words,
+    cracking_head_overflows,
+)
 from .trace import TraceInputs, element_traces
 from .version import METHOD_VERSION
 
@@ -333,6 +352,9 @@ class _Mapper:
             v: i for i, section in enumerate(outer.gga.floating_sections) for v in section
         }
         """Floating node -> its section (module docstring)."""
+        self.orifices_from_head: dict[str, float] = {}
+        """Plate id -> the energy stop test's tolerance on its link, for each plate whose
+        reading and vena contracta drop come from its solved head loss (``orifice_result``)."""
 
     # ------------------------------------------------------------------ helpers
     def head(self, key: str) -> float:
@@ -837,6 +859,14 @@ class _Mapper:
         head rise (the shutoff head when dead-headed) and shutoff head at speed s, and the side
         closed off when it is dead-headed (``closedOff``, as PUMP_SETPOINT_NOT_MET's).
 
+        Dead-headed, the head across it is its shutoff head by construction and the side closed
+        off holds it at no flow, whatever closed that side: a check valve the system head keeps
+        shut, or a PRV its rule closed (R2 8 m above R1 behind a PRV set below R2's level, far
+        under a 32 m shutoff head). The words say only that, true of every dead-head: they no
+        longer say that flow would reverse and that the pump's check holds it at zero (proposal
+        solver-limits.md §3 D7; the code, severity and details are as before, and whether a
+        dead-head is flagged at all is the owner's question there).
+
         Held by a system head above its shutoff head but not above its curve's highest point
         (``PumpCurveModel.peak_not_exceeded``: s² H₀(0) < head <= s² H₀,max, whatever the
         curve does after that point), the pump may still meet the system where its curve is
@@ -851,11 +881,15 @@ class _Mapper:
         peak = None if cut_off is not None else pump.curve.peak_not_exceeded(head, s)
         if cut_off is not None:
             details["closedOff"] = cut_off  # the side the message names
-            why = (
-                f"its {cut_off} is closed off, so it runs dead-headed at its shutoff head "
-                f"({shutoff:.6g} m at speed {s:g}); flow would reverse"
+            return make_flag(
+                "PUMP_FLOW_REVERSAL",
+                "invalid",
+                f"pump '{comp.id}': its {cut_off} is closed off, so it runs dead-headed at its "
+                f"shutoff head ({shutoff:.6g} m at speed {s:g}) and is held at no flow",
+                component_id=comp.id,
+                details=details,
             )
-        elif peak is not None:
+        if peak is not None:
             details["peakHead"], details["peakFlow"] = peak.head, peak.flow
             why = (
                 f"the system head across it ({head:.6g} m) exceeds its shutoff head "
@@ -896,15 +930,15 @@ class _Mapper:
         if math.isnan(h_s) and math.isnan(h_d):
             if status == "no_flow":
                 # Held at no flow by the status rules, then closed off on both sides (e.g.
-                # between a foot valve and a discharge check valve): no heads to report, but
-                # the pump still cannot deliver against the system.
+                # between a foot valve and a discharge check valve, or a PRV its rule closed):
+                # no heads to report, so the words claim no system head against its shutoff
+                # head (proposal solver-limits.md §3 D7), and the pump delivers nothing.
                 self.flags.append(
                     make_flag(
                         "PUMP_FLOW_REVERSAL",
                         "invalid",
-                        f"pump '{comp.id}': the system head exceeds its shutoff head "
-                        f"({curve.shutoff_head(s):.6g} m at speed {s:g}); it is held at no "
-                        "flow, and both its sides are closed off",
+                        f"pump '{comp.id}': both its sides are closed off, so it is held at no "
+                        f"flow (its shutoff head: {curve.shutoff_head(s):.6g} m at speed {s:g})",
                         component_id=comp.id,
                         details={"shutoffHead": curve.shutoff_head(s), "closedOff": "both"},
                     )
@@ -1105,15 +1139,30 @@ class _Mapper:
             and valve.status == "active"
             and control.status is Status.CLOSED
         ):
+            if cracking_head_overflows(data):
+                # Its cracking head is not a finite number (proposals/solver-limits.md §5 SB-3):
+                # the words say why, and the details leave it out (JSON has no inf).
+                words = cracking_head_overflow_words(data, self.rho)
+                message = (
+                    f"check valve '{valve.id}' is closed: its cracking head Δp_c/(ρ g), {words}, "
+                    f"so the head across it ({h1 - h2:.6g} m) cannot exceed it in the forward "
+                    "direction"
+                )
+                details: dict[str, float | str] = {"headDifference": h1 - h2}
+            else:
+                message = (
+                    f"check valve '{valve.id}' is closed: the head across it "
+                    f"({h1 - h2:.6g} m) does not exceed its cracking head "
+                    f"({data.cracking_head:.6g} m) in the forward direction"
+                )
+                details = {"headDifference": h1 - h2, "crackingHead": data.cracking_head}
             self.flags.append(
                 make_flag(
                     "CHECK_VALVE_CLOSED",
                     "info",
-                    f"check valve '{valve.id}' is closed: the head across it "
-                    f"({h1 - h2:.6g} m) does not exceed its cracking head "
-                    f"({data.cracking_head:.6g} m) in the forward direction",
+                    message,
                     component_id=valve.id,
-                    details={"headDifference": h1 - h2, "crackingHead": data.cracking_head},
+                    details=details,
                 )
             )
         re = (
@@ -1220,6 +1269,22 @@ class _Mapper:
         q = float(self.flows[data.link_index])
         st = law.state(q)
         re = st.reynolds
+        head_loss = h1 - h2
+        # A reported flow of 0 with a head loss the solve resolves (proposals/solver-limits.md
+        # §5 OP-1/OP-2): a round-off flow, below the zero report, at which a plate with a tiny
+        # C takes the head, so the reading and the vena contracta drop come from h
+        # (``OrificeLaw.pressure_from_head``). Only beyond the energy stop test's tolerance of
+        # the law's h at a flow of 0 (CLAUDE.md D7): within it h is the heads' round-off, which
+        # the formula would only reproduce, and the reading at the reported flow, 0, stands. A
+        # plate on a dead-end link carries no flow by continuity and reads 0 whatever its h.
+        tolerance = float(
+            energy_tolerances(np.array([h1]), np.array([h2]), np.array([head_loss]))[0]
+        )
+        from_head = (
+            q == 0.0 and data.link_index not in self.dead_links and abs(head_loss) > tolerance
+        )
+        if from_head:
+            self.orifices_from_head[comp.id] = tolerance
         if q < 0.0:  # reported flows within the zero-flow rounding are exactly 0
             self.flags.append(
                 make_flag(
@@ -1230,6 +1295,21 @@ class _Mapper:
                     "taken as for forward flow at the same flow rate",
                     component_id=comp.id,
                     details={"limit": "reverseFlow", "flow": q},
+                )
+            )
+        elif from_head and head_loss < 0.0:
+            # A reverse head at a reported flow of 0: its round-off flow runs backwards, as a
+            # negative flow does; the flow is reported as 0, so the details give h instead.
+            self.flags.append(
+                make_flag(
+                    "CORRELATION_OUT_OF_RANGE",
+                    "warning",
+                    f"orifice '{comp.id}': its head loss is negative ({head_loss:.6g} m) at a "
+                    "reported flow of 0, so a round-off flow runs from outlet to inlet; ISO "
+                    "5167-2's coefficient is for flow onto the plate's upstream face, and the "
+                    "loss is taken as for forward flow at the same flow rate",
+                    component_id=comp.id,
+                    details={"limit": "reverseFlow", "headLoss": head_loss},
                 )
             )
         if law.uses_rhg:
@@ -1315,13 +1395,15 @@ class _Mapper:
                         },
                     )
                 )
-        head_loss = h1 - h2
+        differential = st.differential
+        if from_head and st.meter_c is not None:
+            differential = law.pressure_from_head(head_loss, st.meter_c, st.k)
         return OrificeResult(
             flow=q,
             head_loss=head_loss,
             pressure_loss=self.rho * self.g * head_loss,
             pressure_drop=self.static_pressure(data.inlet) - self.static_pressure(data.outlet),
-            differential_pressure=st.differential,
+            differential_pressure=differential,
             vena_contracta_pressure=p_vc,
             beta=law.beta,
             pipe_diameter=law.pipe_diameter,
@@ -1555,15 +1637,29 @@ class _Mapper:
             else "the section on its other side is closed off"
         )
         if isinstance(valve, CheckValve):
+            if cracking_head_overflows(data):
+                # proposals/solver-limits.md §5 SB-3: no crackingHead (JSON has no inf).
+                words = cracking_head_overflow_words(data, self.rho)
+                message = (
+                    f"check valve '{valve.id}' is closed: its cracking head Δp_c/(ρ g), {words}, "
+                    "so no head across it can exceed it in the forward direction, and "
+                    f"{other_side}"
+                )
+                details: dict[str, float | str] = {}
+            else:
+                message = (
+                    f"check valve '{valve.id}' is closed: the head across it does not exceed "
+                    f"its cracking head ({data.cracking_head:.6g} m) in the forward direction, "
+                    f"and {other_side}"
+                )
+                details = {"crackingHead": data.cracking_head}
             self.flags.append(
                 make_flag(
                     "CHECK_VALVE_CLOSED",
                     "info",
-                    f"check valve '{valve.id}' is closed: the head across it does not exceed "
-                    f"its cracking head ({data.cracking_head:.6g} m) in the forward direction, "
-                    f"and {other_side}",
+                    message,
                     component_id=valve.id,
-                    details={"crackingHead": data.cracking_head},
+                    details=details,
                 )
             )
         elif isinstance(valve, ControlValve):
@@ -1776,6 +1872,18 @@ def build_solved_state(
                 details["singularStepSlope"] = lost.slope
             if lost.coefficient is not None:
                 details["singularStepCoefficient"] = lost.coefficient
+        # Where it was singular with no lost weight found: the weight that is the smallest share
+        # of a sum, in units in the last place of the others there, and the iterate's largest
+        # flow in magnitude, with their links (gga.SmallestShare, gga.LargestFlow; proposal
+        # solver-limits.md §5 SB-2), finite values only.
+        if reported.smallest_share is not None:
+            details["singularStepWeakestAt"] = reported.smallest_share.element_id
+            if math.isfinite(reported.smallest_share.share):
+                details["singularStepWeakestShare"] = reported.smallest_share.share
+        if reported.largest_flow is not None:
+            details["singularStepLargestFlowAt"] = reported.largest_flow.element_id
+            if math.isfinite(reported.largest_flow.flow):
+                details["singularStepLargestFlow"] = abs(reported.largest_flow.flow)
         mapper.flags.append(
             make_flag(
                 "NOT_CONVERGED",
@@ -1863,6 +1971,7 @@ def build_solved_state(
             boundaries=boundaries,
             flags=mapper.flags,
             dead_links=mapper.dead_links,
+            orifices_from_head=mapper.orifices_from_head,
         )
     )
     return SolvedState(

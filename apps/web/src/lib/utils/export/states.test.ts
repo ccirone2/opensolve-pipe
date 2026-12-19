@@ -133,6 +133,64 @@ describe('a solve that did not converge (item 4)', () => {
 		);
 	});
 
+	/** A solve that did not converge with `message` and the report's list `named` (test inputs). */
+	const namedBy = (message: string, named: string[]) =>
+		workspace(pumpTransferExample(), () =>
+			response(
+				pumpTransferSolved({
+					converged: false,
+					convergence: {
+						innerIterations: 100,
+						outerIterations: 30,
+						message,
+						oscillatingComponents: named,
+						maxContinuityResidual: { value: 0.001, elementId: 'P1:suction' },
+						maxEnergyResidual: { value: 0.02, elementId: 'L3' }
+					},
+					flags: [flag({ code: 'NOT_CONVERGED', severity: 'invalid', message: 'did not converge' })]
+				})
+			)
+		);
+	/** About's row of what the convergence message names, and that no other label holds it. */
+	async function namedRow(ws: Workspace): Promise<unknown> {
+		await ws.store.solve();
+		const about = readSheet(bundleOf(ws), 'about');
+		for (const old of ['Oscillating components', 'Components named in the convergence message']) {
+			expect(about.rows.some((r) => r[1] === old)).toBe(false);
+		}
+		return about.rows.find(
+			(r) => r[1] === 'Components and connections named in the convergence message'
+		)?.[2];
+	}
+
+	it("names the convergence report's components as named in its message, not as oscillating", async () => {
+		// The report's list is what the message names as the cause, at every exit (over-control,
+		// assigned flows it cannot pass, fallbacks returned from, a status cycle), so About gives
+		// it under that name (proposals/solver-limits.md §3 D1); this message names them unquoted.
+		const cycle = 'statuses oscillate between states already solved (components: P1, V1)';
+		expect(await namedRow(namedBy(cycle, ['V1', 'P1']))).toBe('V1; P1');
+	});
+
+	it('lists the components the message quotes where the report lists none', async () => {
+		// A part no reservoir reaches, closed off by a valve's status rule: the message quotes
+		// them and the report's list is empty (apps/api test_system_curve_reasons.py's
+		// assigned-flow node and check valve, with this project's ids). The row is what the
+		// convergence card links (flag-text.ts convergenceNamedIds), never "None" beside them.
+		const closedOff =
+			"no reservoir or reference node reaches 'P1' through open elements, so no steady state " +
+			"carries that flow; closed around it: check valve 'V1' (closed by its status rule)";
+		expect(await namedRow(namedBy(closedOff, []))).toBe('P1; V1');
+		expect(await namedRow(namedBy('the iteration diverged', []))).toBe('None');
+	});
+
+	it('lists the ids the message quotes, then the report’s others, each once', async () => {
+		// Over-control: the message quotes a valve, a port of the pump and a pipe connection, and
+		// names the report's list unquoted; V1 is in both (test inputs).
+		const overControl =
+			"over-controlled: valve 'V1' and 'P1:discharge' hold 'L3' (control valves: V1, R2)";
+		expect(await namedRow(namedBy(overControl, ['V1', 'R2']))).toBe('V1; P1; L3; R2');
+	});
+
 	it('the same when it is out of date too (caseStatus says "stale")', async () => {
 		const ws = workspace(twoScenarios(), (id) => (id === null ? notConverged() : converged()));
 		await ws.store.solveAll();

@@ -166,9 +166,16 @@ ABOUT_GROUP_ROWS = [
         "Pump groups: duty checks",
         "Duty check: whether the group curve at the duty's rise gives the solve's flows, the "
         "station's and every pump's, within 0.5 % or 1×10⁻⁶ m³/s; System duty check: whether the "
-        "group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m. "
-        "The curves' values there are their rows marked At the duty rise and At the duty flow. "
-        "The Group curve and Group system curve columns say why a curve is not in the file.",
+        "group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m, "
+        "or, where the curve is vertical at that flow (its row's Open-valve rise bound lower or "
+        "upper), whether the solve's rise lies on the vertical's side of its Open-valve rise (at "
+        "or above it for lower, at or below it for upper), within the same 0.5 % or 0.01 m; "
+        "where any rise holds there (bound both), it agrees on any rise, the Open-valve rise "
+        "then being one state's rise and no bound. Open-valve rise bound: lower, every rise at or "
+        "above the Open-valve rise holds at that flow; upper, every rise at or below it; both, "
+        "every rise. The curves' values there are their rows marked At the duty rise and At the "
+        "duty flow. The Group curve and Group system curve columns say why a curve is not in the "
+        "file.",
     ),
 ]
 SHARE_UNITS = (

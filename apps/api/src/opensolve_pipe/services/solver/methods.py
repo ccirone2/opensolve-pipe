@@ -8,6 +8,8 @@ assumptions; and the software versions, with the calculation-method version. Eve
 is a constant the solver uses or a value of this solve.
 """
 
+from collections.abc import Sequence
+
 import CoolProp
 import fluids
 import numpy as np
@@ -35,6 +37,7 @@ from .gga import (
     ENERGY_TOL,
     JACOBIAN_FLOOR_RELATIVE,
     ZERO_FLOW_RTOL,
+    UnresolvedRule,
 )
 from .labels import fitting_name, pipe_name
 from .library import load_pipe_materials
@@ -70,8 +73,32 @@ from .relief import (
     SIMSCAPE,
     VISCOSITY_LIMIT,
 )
-from .status import HTOL, K_TOL, MAX_OUTER_ITERATIONS, OFFSET_TOL, QTOL, OuterLoopResult
-from .system_curve import DEFAULT_RANGE_FACTOR
+from .status import (
+    CLOSED_TIE_HEAD,
+    CLOSED_TIE_ULPS,
+    HTOL,
+    K_TOL,
+    MAX_OUTER_ITERATIONS,
+    OFFSET_TOL,
+    QTOL,
+    SEARCH_HALVINGS,
+    SEARCH_XTOL,
+    DroppedRun,
+    OuterLoopResult,
+    SearchMiss,
+    SearchTrigger,
+    cracking_head_overflows,
+    rerun_bound_reason,
+)
+from .system_curve import (
+    ANCHOR_SOLVES,
+    D6_HEAD_FLOOR,
+    D6_RTOL,
+    DEFAULT_RANGE_FACTOR,
+    LEVEL_REACH,
+    LEVEL_REACH_RATE,
+    MOVE_CHECKS,
+)
 from .valves import IDEAL_CONTROL_VALVE
 from .version import METHOD_VERSION
 
@@ -99,6 +126,11 @@ FORD_FULKERSON = (
     "Mathematics 8, 1956, 399-404 (the max-flow min-cut theorem: the flows no state carries "
     "through a pump on its system curve)."
 )
+DINIC = (
+    "Dinic, E. A. Algorithm for solution of a problem of maximum flow in a network with power "
+    "estimation. Soviet Math. Doklady 11, 1970, 1277-1280 (blocking flows: the maximum flow, "
+    "exactly, that bounds the flow through a pump on its system curve)."
+)
 FRITSCH_CARLSON = (
     "Fritsch, F. N., and R. E. Carlson. Monotone piecewise cubic interpolation. SIAM J. Numer. "
     "Anal. 17(2), 1980, 238-246."
@@ -113,6 +145,10 @@ USSA_1976 = "U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1
 BRENT = (
     "Brent, R. P. Algorithms for Minimization without Derivatives. Prentice-Hall, 1973, ch. 4 "
     "(scipy.optimize.brentq)."
+)
+TARJAN = (
+    "Tarjan, R. E. A note on finding the bridges of a graph. Information Processing Letters "
+    "2(6), 1974, 160-161 (the links that alone join a part of the network to its fixed heads)."
 )
 EPANET_SPECIFIC_FLOW = (
     "Rossman, L. A., et al. EPANET 2.2 User Manual, ch. 13 (Frequently Asked Questions, "
@@ -246,6 +282,19 @@ def _spec_values(spec: PipeSpec, roughness: float | None) -> str:
 
 def _uses(users: list[str]) -> str:
     return f"used by {', '.join(users)}"
+
+
+def _overflowing_check_valves(built: BuiltNetwork) -> str:
+    """The sentence for active check valves whose cracking head is not a finite number
+    (proposals/solver-limits.md §5 SB-3, ``status.cracking_head_overflows``), or ''."""
+    ids = [cid for cid, data in built.valves.items() if cracking_head_overflows(data)]
+    if not ids:
+        return ""
+    return (
+        " An active check valve whose cracking head Δp_c/(ρg) is above the largest "
+        "floating-point number at the fluid's density starts closed and stays closed: no head "
+        f"across it can exceed it ({', '.join(repr(cid) for cid in ids)})."
+    )
 
 
 def library_section(built: BuiltNetwork) -> MethodsSection | None:
@@ -510,6 +559,129 @@ def relief_section(built: BuiltNetwork) -> MethodsSection | None:
     )
 
 
+TRIGGER_LABELS = {
+    "retry": "retried alone",
+    "zero_flow": "open at zero flow",
+    "closed_tie": "closed at the tie",
+}
+"""Why a pump was searched (``status.SearchTrigger``), as the methods items name it beside the pump
+(CLAUDE.md D10; the review of slice A, TRACEABILITY-3)."""
+
+
+def _searched(pump_id: str, trigger: SearchTrigger | None) -> str:
+    """A searched pump and why it was searched, '<id> (<trigger>)'."""
+    return pump_id if trigger is None else f"{pump_id} ({TRIGGER_LABELS[trigger.kind]})"
+
+
+def _miss_detail(pump_id: str, miss: SearchMiss, trigger: SearchTrigger | None) -> str:
+    """One pump's search that found no crossing, for ``search_record_items``."""
+    why = (
+        "m > 0 at every scanned flow"
+        if miss.reason == "no_crossing"
+        else f"m ≤ 0 down to Q = {miss.flow:.6g} m³/s"
+        if miss.reason == "halvings"
+        else f"no head at Q = {miss.flow:.6g} m³/s"
+    )
+    return (
+        f"{_searched(pump_id, trigger)}: {why}, {miss.solves} solve(s) at fixed flows, "
+        f"{miss.iterations} Newton iterations"
+    )
+
+
+def runs_counted(outer: OuterLoopResult) -> str:
+    """The runs of the loop whose iterations the answer's counts include
+    (``OuterLoopResult.runs``), in words, with how many (CLAUDE.md D10): 'both runs' where there
+    are two, one of them a run again with bridge steps or neither; else 'all N runs of the loop',
+    with how many were run again taking bridge steps where any were. A run replaced by slice A's
+    chain (the run from a crossing, 1.6.6's run with its forward step) and a run again with bridge
+    steps can both be counted, up to three runs in each pass, where 'both runs' had been written
+    (the merge review of slices A and C)."""
+    again = outer.rerun_runs
+    first = outer.runs - again
+    if outer.runs == 2 and again in (0, 1):
+        return "both runs"
+    if again == 0:
+        return f"all {outer.runs} runs of the loop"
+    return (
+        f"all {outer.runs} runs of the loop ({first} first, {again} run again taking bridge steps)"
+    )
+
+
+def _replaced_detail(run: DroppedRun) -> str:
+    """A run of the chain that the next one replaced, for ``search_record_items``."""
+    return (
+        f"{run.inner_iterations} Newton iterations in {run.outer_iterations} outer iteration(s) "
+        f"in the run replaced: {run.message}"
+    )
+
+
+def search_record_items(outer: OuterLoopResult) -> list[str]:
+    """Pumps-section items for the Newton iterations a solve spent on a fixed-speed pump on a
+    curve that rises at zero flow without setting where its answer's open state started
+    (CLAUDE.md D10; method 1.6.7; proposal solver-limits.md §4): searches for the first crossing
+    at the scanned flows that found none (``OuterLoopResult.missed``, the answer's run and the
+    runs replaced), runs replaced by the chain (``dropped``), and 1.6.6's solve from a retried
+    pump's curve's highest point's flow (``forwarded``). [] where there is none."""
+    items: list[str] = []
+    records: list[DroppedRun | OuterLoopResult] = [*outer.dropped, outer]
+    missed = {
+        pid: (miss, record.triggers.get(pid))
+        for record in records
+        for pid, miss in sorted(record.missed.items())
+    }
+    if missed:
+        items.append(
+            "A search for the first crossing at the scanned flows (the curve's points and four "
+            "equal parts of each rising piece) of a fixed-speed pump's own head balance, "
+            "m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s) with the network solved at each fixed flow Q as "
+            "for its system curve, made where its curve rises at zero flow and it was retried "
+            "alone with no pump held, or was the only such pump, both its sides reached from a "
+            "reservoir or reference node, with which the solve would end open at zero flow or "
+            "closed with the head across it within the closed tie's band about its shutoff head, "
+            "found none: m > 0 at every scanned "
+            f"flow, m ≤ 0 at the first scanned flow and at each of its {SEARCH_HALVINGS} halvings "
+            "toward zero flow, or a solve at a fixed flow with no head across the pump. The pump "
+            "is then where the solve takes it without the search, as on 1.6.6, and the Newton "
+            "iterations of the search's solves at fixed flows are counted (this solve: "
+            + "; ".join(_miss_detail(pid, miss, why) for pid, (miss, why) in missed.items())
+            + ")."
+        )
+    for run in outer.dropped:
+        if run.without == "search":
+            starts = ", ".join(
+                f"{pid} at Q = {crossing.flow:.6g} m³/s"
+                for pid, crossing in sorted(run.searches.items())
+            )
+            items.append(
+                f"The solve from the first crossing at the scanned flows ({starts}) did not "
+                "converge, so the network was solved again without the search, as on 1.6.6, and "
+                f"that answer stands; the Newton iterations of {runs_counted(outer)} are counted ("
+                + _replaced_detail(run)
+                + ")."
+            )
+        else:
+            items.append(
+                "The solve with a retried pump solved once more from its curve's highest point's "
+                f"flow, s Q₀,peak (method 1.6.6; {', '.join(run.forwarded)}), no search for the "
+                "first crossing at the scanned flows having started it, did not converge, so the "
+                "network was solved again without that step, as on 1.6.5, and that answer "
+                "stands; the Newton iterations of every run are counted ("
+                + _replaced_detail(run)
+                + ")."
+            )
+    if outer.forwarded:
+        items.append(
+            "A fixed-speed pump on a curve that rises at zero flow, retried (its rule closed it "
+            "on reverse flow alone in a cycle, and re-opened it) and left open at zero flow by "
+            "its open state's solve from zero flow through it, a balance it does not keep, was "
+            "solved once more from its curve's highest point's flow, s Q₀,peak (method 1.6.6), "
+            "no search for the first crossing at the scanned flows having started it: two pumps "
+            "retried at once, one retried beside a held pump, a search that found none, or a "
+            "solve run again without the search (this solve: " + ", ".join(outer.forwarded) + ")."
+        )
+    return items
+
+
 def libraries() -> dict[str, str]:
     """Versions of the software that produced the results."""
     return {
@@ -519,6 +691,134 @@ def libraries() -> dict[str, str]:
         "numpy": np.__version__,
         "scipy": scipy.__version__,
     }
+
+
+BRIDGE_STEPS = (
+    "A Newton step whose matrix SuperLU finds singular can be taken block by block where links "
+    "alone join parts of the network with no fixed or held head to the rest (as where a nearly "
+    "closed valve's weight 1/(dh/dQ) is lost in rounding beside far larger ones before a dead end "
+    "or an assigned flow): every such link (a bridge, Tarjan's algorithm) is cut, the part's flow "
+    "follows from its own continuity and its head from the bridge's own law at that flow, solved "
+    "exactly, and the rest is solved as usual."
+)
+"""The bridge step (``gga.bridge_step``; proposal solver-limits.md §5 SB-1, method 1.6.7), worded
+by what triggers it, any singular step on which a bridge step is available (the slice's review,
+W1: the fuzz solves that run again met theirs in runaway iterates, none at a nearly closed
+valve)."""
+
+
+def _unresolved_words(rules: Sequence[UnresolvedRule]) -> str:
+    """The status rules a run again decided within the round-off of the EGLs at their elements'
+    ends (``status._note_unresolved``), in words: "the status rule of check valve 'CV' decided
+    within the round-off of the EGLs at its ends (±393 m, 4ε times the larger of them)"."""
+    if len(rules) == 1:
+        [rule] = rules
+        return (
+            f"the status rule of {rule.kind} '{rule.element_id}' decided within the round-off of "
+            f"the EGLs at its ends (±{rule.roundoff:.3g} m, 4ε times the larger of them)"
+        )
+    named = [f"{u.kind} '{u.element_id}' (±{u.roundoff:.3g} m)" for u in rules]
+    listed = ", ".join(named[:-1]) + " and " + named[-1]
+    return (
+        f"the status rules of {listed} decided within the round-off of the EGLs at their "
+        "elements' ends (4ε times the larger of them)"
+    )
+
+
+def _bridge_items(outer: OuterLoopResult) -> list[str]:
+    """The methods item of a solve run again with bridge steps (``status.run_outer_loop``, step
+    4; ``OuterLoopResult.bridge_rerun``), saying what triggered it and which answer stands and
+    why, or, where the bound of its request or call kept it from running again, that it did not
+    and why (``status.RerunBound``, ``status.rerun_bound_reason``; the slice's review, F4, and
+    F4-F1); none otherwise (the slice's review, W1 and W4)."""
+    if outer.bridge_rerun is None:
+        return []
+    again = (
+        "Its first run did not converge and met a singular Newton step on which a bridge step was "
+        "available; run again taking bridge steps"
+    )
+    both = f"the iterations of {runs_counted(outer)} counted."
+    unresolved = (
+        _unresolved_words(outer.bridge_unresolved) if outer.bridge_rerun == "unresolved" else ""
+    )
+    left_out = (
+        rerun_bound_reason(*outer.left_out_by, owner="this")
+        if outer.left_out_by is not None
+        else rerun_bound_reason("request", None, owner="this")
+    )
+    stands = {
+        "converged": (
+            f"{again} ({outer.bridge_steps} taken), it converged, and that answer stands, the "
+            f"Newton and outer iterations of {runs_counted(outer)} counted."
+        ),
+        "its_reason": (
+            "Its first run ended on a singular Newton step; run again taking bridge steps, its "
+            "inner solves got past it, and it ended for the reason its message gives, which "
+            f"stands, {both}"
+        ),
+        "first_stands": (
+            f"{again}, it did not converge either, and the first run's message stands, {both}"
+        ),
+        "unresolved": (
+            f"{again}, {unresolved}, where no head difference "
+            "smaller than that can be told, so neither its answer nor its reason stands, and the "
+            f"first run's message stands, {both}"
+        ),
+        "overflow": (
+            f"{again}, it converged, but its EGLs give pressures beyond the largest "
+            f"floating-point number ({float(np.finfo(np.float64).max):.6g} Pa) in magnitude, so "
+            f"its answer does not stand, and the first run's message stands, {both}"
+        ),
+        "out_of_time": (
+            f"{again}, the request's time budget ran out, and the first run's answer stands as "
+            "it was, its iteration counts the first run's alone (the run again's are not "
+            "counted)."
+        ),
+        "left_out": (
+            "Its first run did not converge and met a singular Newton step on which a bridge "
+            f"step was available; it was not run again taking bridge steps: {left_out}, and the "
+            "first run's answer stands as it was."
+        ),
+    }[outer.bridge_rerun]
+    return [f"{BRIDGE_STEPS} {stands}"]
+
+
+def _anchor_probe_words() -> str:
+    """The system-curve item's sentences on a point at a bound whose cut the status rules close
+    from every start (``system_curve._anchored_closed_cut``; docs/proposals/solver-limits.md
+    §6.3 B-closed), its numbers rendered from the constants the probe reads (the second review
+    of B-closed, W5: CLAUDE.md D8, cited, not typed), its spans and refusals as built (W4, and
+    BC2-A1's cut-off flow)."""
+    d6 = f"{D6_RTOL * 100:g} % of the head or {D6_HEAD_FLOOR:g} m"
+    span = f"{LEVEL_REACH:,.0f} m × max(1, |{{}}| × {LEVEL_REACH_RATE:g})"
+    return (
+        "At the limit or its floor, where the cut passes nothing and the point's solve converges "
+        "from no start (the status rules close the cut, and nothing fixes the pressure on one "
+        "side of the pump), that side's port is held at fixed levels as a reservoir would hold "
+        "it, each a solve from the initial state by the outer loop as 1.6.6 ran it (searching no "
+        "pump's head balance for a crossing, running no solve again): its elevation first, then "
+        "the levels at which an element bordering its part, or a PRV or PSV in it, reaches its "
+        f"switch, bisected, then levels doubling from {D6_HEAD_FLOOR:g} m within "
+        f"{span.format('the elevation')}; a level where the held port passes no flow (the "
+        f"status rules' {QTOL:g} m³/s, or the solve's flow resolution) is a steady state of the "
+        "network, and one does not hold where the port passes more, or where the solve ends with "
+        "no steady state on that side. From a level that "
+        "holds, the move test shows the ray the bound's way and, where it shows the other way "
+        "too (at a floor equal to the limit, on the floor's cut) and no level tried failed, any "
+        "head holds; elsewhere the foot is found "
+        "by halving between a level that holds and one that does not (searched by the switch "
+        f"levels below it, then levels doubling from {d6} below it within "
+        f"{span.format('head')}), to within {d6}, the flow the held port takes only growing past "
+        "one that does not, the message quoting what that one showed. No claim is made at a "
+        "floor equal to the limit but any head, where both ports or neither are left with no "
+        "fixed level, where a level ends without converging otherwise, where no level holds, or "
+        "none fails, within those spans, where one fails beyond one that holds, where the move "
+        "test shows no ray from the level found, where a level tried for any head does not hold, "
+        f"where a pump group's duty lies past the foot, or past {ANCHOR_SOLVES} such solves for "
+        "the request, these solves running after every other point of the request (none in a "
+        "solve's own curves). In the move test an FCV of setpoint 0 passes no flow whatever the "
+        "heads at its ends."
+    )
 
 
 def methods_summary(
@@ -621,12 +921,17 @@ def methods_summary(
             " With assigned-flow nodes, the cut counts their flows as fixed demands and supplies "
             "(Gale): a demand on the pump's side of the cut takes part of the forced flow, and "
             "one beyond it adds to what the cut must pass. Read the other way, the cut bounds the "
-            "flow from below: a flowing point below the least flow that assigned flows need "
+            "flow from below: a point below the least flow that assigned flows need "
             "through the pump (a demand on its discharge side that a one-way element keeps every "
             "reservoir and reference node from feeding, or a supply on its suction side that one "
             "keeps from draining) has no steady state either and is not solved again, and one at "
             "that floor is solved with each FCV of the cut held open too. A side of the pump "
-            "that reaches only assigned-flow nodes has no point with a head."
+            "that reaches only assigned-flow nodes has no point with a head. Where the pump's "
+            "side is held at fixed levels (above), a level whose solve ends with no steady state "
+            "on that side shows nothing where the status rules closed, between an assigned flow "
+            "there and a fixed level, an element that the flow would open (a check or relief "
+            "valve, a pump, an FCV of a setpoint, a PSV holding its inlet or a PRV its outlet on "
+            "the flow's side), and no claim is made."
         )
     held_items: list[str] = []
     if outer is not None and outer.held_pumps:
@@ -643,6 +948,40 @@ def methods_summary(
             "flow above s² H₀(0), no other status changing), that closed state holds and "
             "EPANET's rule closes it.",
         ]
+    searched = outer is not None and bool(outer.searches)
+    if outer is not None and outer.searches:
+        held_items.append(
+            "A fixed-speed pump on a curve that rises at zero flow, retried alone with no pump "
+            "held in the same step (its rule closed it on reverse flow, and re-opened it), or "
+            "converged open at zero flow, the only such pump, or, with no such pump, converged "
+            "closed with the head across it within the closed tie's band about its shutoff head, "
+            f"|EGL_d − EGL_s − s² H₀(0)| ≤ max({CLOSED_TIE_ULPS} ulp of s² H₀(0), "
+            f"{CLOSED_TIE_HEAD:g} m), a band that holds the round-off of the inputs and of the "
+            f"linear solve, and genuine offsets below {CLOSED_TIE_HEAD:g} m too, the only such "
+            "pump, and re-opened (whether its rule re-opened it may have been decided by that "
+            "round-off), its rule then re-opening it within the band for the rest of the solve, "
+            "each of the last two counted only with both its sides reached from a reservoir or "
+            "reference node through open elements (a pump closed off from them has no head across "
+            "it and is at no tie), had its open state solved from the first crossing at the "
+            "scanned flows: the curve's points and four equal parts of each rising piece (this "
+            "solve: "
+            + ", ".join(_searched(pid, outer.triggers.get(pid)) for pid in sorted(outer.searches))
+            + "). There "
+            "its own head balance m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s), the right side from the "
+            "network solved with the pump's flow fixed at Q as for its system curve, first turns "
+            f"from + to − (the first scanned flow already at m ≤ 0 halved toward zero flow, at "
+            f"most {SEARCH_HALVINGS} times), and Brent's method refines it to "
+            f"{SEARCH_XTOL:g} × s x_last. A pump started from rest reaches its lowest stable "
+            "root; Newton's step from zero flow or from a reverse flow, which a running pump's "
+            "slope floor in the Jacobian makes long, does not choose one, and at a static head "
+            "equal to the shutoff head the linear solve's last bits decided it. A stable crossing "
+            "and the next, unstable, one inside one scanned part are not seen, and a later "
+            "crossing is used. Where the solve from the crossing does not converge, the network "
+            "is solved again without the search and that answer stands; the Newton iterations of "
+            "every solve, those at fixed flows included, are counted.",
+        )
+    if outer is not None:
+        held_items += search_record_items(outer)
     reliefs = relief_section(built)
     equipment = equipment_section(built)
     orifices = orifice_section(built)
@@ -653,6 +992,7 @@ def methods_summary(
             f"{outer.outer_iterations} outer iteration(s); "
             + ("converged." if outer.converged else f"did not converge ({outer.message}).")
         )
+        iteration_items += _bridge_items(outer)
     return MethodsSummary(
         method_version=METHOD_VERSION,
         sections=[
@@ -696,7 +1036,11 @@ def methods_summary(
                     "(flagged).",
                     *assigned_items,
                 ],
-                references=[TODINI_PILATI, *assigned_references],
+                references=[
+                    TODINI_PILATI,
+                    *assigned_references,
+                    *([TARJAN] if outer is not None and outer.bridge_rerun else []),
+                ],
             ),
             MethodsSection(
                 title="Pipe friction",
@@ -799,21 +1143,45 @@ def methods_summary(
                     "keeps its first result) and the next point starting from the result used; "
                     "a flowing point is not solved again when its flow exceeds what every way "
                     "from the pump's discharge back to its suction can pass that way (an FCV at "
-                    "most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: a "
-                    "cut, Ford and Fulkerson), since no steady state carries it, and one whose "
+                    "most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: the "
+                    "least such cut, Ford and Fulkerson, the most any steady state carries, a "
+                    "maximum flow found exactly by blocking flows, Dinic), since no steady state "
+                    "carries it, and one whose "
                     "flow is that limit, where every steady state passes each FCV of the cut at "
                     "its setpoint, is also solved with each such FCV held open, to find whether "
                     "it sits at its switch. A point has no head where no "
                     "steady state carries its flow, where its head is undetermined (a side of "
                     "the pump with no fixed pressure, a control valve in series at its "
-                    "switch, which could also hold the flow throttled with any higher head, or, "
-                    "at that limit, every element across the cut passing no flow, open at zero "
-                    "flow or a PRV or PSV at its setting, which could also be closed with any "
-                    "higher head where nothing else fixes the pressure between them and the "
-                    "pump and nothing that pressure moves changes its status; where heads below "
-                    "the one solved may hold too, or something bounds that move, the point keeps "
-                    "the head as solved) or where its solve does not converge; its message says "
-                    "which." + system_curve_control + system_curve_assigned,
+                    "switch, which could also hold the flow throttled with any higher head (any "
+                    "lower one where it delivers into the discharge's part or draws from the "
+                    "suction's), or, at that limit, every element across the cut passing no "
+                    "flow, open at zero flow or a PRV or PSV at its setting, which could also be "
+                    "closed with any higher head where nothing else fixes the pressure between "
+                    "them and the pump (and, at the floor, where every element across its cut "
+                    "passes no flow, any lower one; at a floor equal to the limit, any head where "
+                    "a ray is shown each way from one state, the limit's cut taking the head up "
+                    "and the floor's down, the point's own solve read first, then one with every "
+                    "FCV of both cuts held open together, each only where no FCV of either cut "
+                    "passes more than its setpoint); the last two only where that pressure can "
+                    "move any "
+                    "distance with no element changing its status: a one-way element passing no "
+                    "flow bounds the move only where its own rule would change, a part beyond it "
+                    "with no fixed level moving with it where it must, and an open PRV or PSV "
+                    "passing flow inside the part that moves holds the side beyond it at its "
+                    "setting where that side holds no port of the pump, each set of such valves "
+                    "that may have reached their settings on the way checked (so every order in "
+                    "which they may reach them), the elements nearest the pump first, up to "
+                    f"{MOVE_CHECKS} moves for a point; where heads below the one solved may hold "
+                    "too (above it, at the floor: an FCV passing exactly its setpoint is taken as "
+                    "free to throttle as the head across it rises), or something may bound that "
+                    "move (only a segment of heads may hold; a "
+                    "closed PRV or PSV with a forward head, or an open PRV or PSV that is no "
+                    "bridge, inside the part that moves is taken as one that may change), or "
+                    "showing the move would take more moves than that, the point keeps the head "
+                    "as solved) or where its solve does not converge; its message says which. "
+                    + _anchor_probe_words()
+                    + system_curve_control
+                    + system_curve_assigned,
                     *speed_control_items,
                 ],
                 references=[
@@ -821,9 +1189,11 @@ def methods_summary(
                     FRITSCH_BUTLAND,
                     EPANET_STATUS,
                     FORD_FULKERSON,
+                    DINIC,
                     *([GALE] if assigned else []),
                     *speed_control_references,
                     *([PUMP_STATUS_DECISION] if held_items else []),
+                    *([BRENT] if searched and BRENT not in speed_control_references else []),
                 ],
             ),
             MethodsSection(
@@ -838,7 +1208,7 @@ def methods_summary(
                     "their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the "
                     "cracking head). A check valve locked open by the user has the open loss "
                     "K v²/(2g) only, with no cracking head and no check action; locked closed, "
-                    "it passes no flow.",
+                    "it passes no flow." + _overflowing_check_valves(built),
                     "PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or "
                     "flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the "
                     "energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; "

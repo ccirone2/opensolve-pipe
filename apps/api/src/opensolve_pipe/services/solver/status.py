@@ -87,23 +87,68 @@ only where the fluids function steps (K jumps) between them, and only while the 
 stays between them; on a smooth stretch the update is under-relaxed instead. A fixed-speed pump
 that its own rule closes when it runs above its shutoff head and re-opens when closed is held
 running (the fifth departure above); one closed only on reverse flow, on a curve that rises at
-zero flow, has its open state solved once more from zero flow through it, since Newton's start
-can land on a reverse root of the start tangent that a pump starting from rest never reaches
-(``_no_fixed_point``); where that retry ends with the pump open at zero flow, a balance it does
-not keep (the head across it its shutoff head), it is solved once more from its curve's highest
-point's flow (``_forward_flow``, method 1.6.6).
+zero flow, has its open state solved once more, since Newton's start can land on a reverse root
+of the start tangent that a pump starting from rest never reaches (``_no_fixed_point``); where
+that retry ends with the pump open at zero flow, a balance it does not keep (the head across it
+its shutoff head), it is solved once more from its curve's highest point's flow
+(``_forward_flow``, method 1.6.6).
+
+Which running point (method 1.6.7; CLAUDE.md D9: a pump started from rest reaches the lowest
+stable root): on a rising part of its curve a running pump's slope in the Jacobian is the GGA's
+floor (``gga.jacobian_slopes``), so Newton's step on its flow is long and takes the residual's
+sign, at a tie the round-off one, which the linear solve's last bits decide and which differs
+between processors' math libraries. So where a retry retries one pump and holds none, where the
+loop would return converged with one open fixed-speed pump at zero flow on a curve that rises
+there, and, with no such pump, where it would return with one such pump closed with the head
+across it within the closed tie's band of its shutoff head (``closed_tie_band``: whether its rule
+re-opened it may have been decided by round-off, of the inputs or of those bits), that pump's open
+state starts from the first crossing of its own head balance at the scanned flows, the curve's
+points and four equal parts of each rising piece, found by solves with its flow fixed as for its
+system curve (``_first_running_point``); a pump so re-opened has its rule re-open it within the
+band for the rest of the run (``_update_controls``' ``tied``). At convergence
+only a pump whose sides both reach a reservoir or reference node through open elements is counted
+(``_boundary_head_across``): one in a closed-off section has no head across it and is at no tie.
+Where the run from there does not converge, the loop is run again without searching, as on 1.6.6,
+and that answer stands (``run_outer_loop``). The result records every search that found no
+crossing, every run the chain replaced and every pump solved from its curve's highest point's
+flow (``OuterLoopResult.missed``, ``dropped``, ``forwarded``), whose iterations the counts include
+and the trace and the methods summary explain, and why each pump was searched
+(``OuterLoopResult.triggers``; CLAUDE.md D10). The solves of one curve's points search together at
+most about as many solves at fixed flows as the curve has points (``search_allowance``).
+
+A nearly closed valve before a dead end or an assigned flow (method 1.6.7; proposal
+solver-limits.md §5 SB-1): its weight 1/(dh/dQ) in the Newton step is lost beside far larger
+ones, the step is singular, and the solve fails though its steady state is determined. Where the
+runs above end not converged and an inner solve met such a step on which a bridge step is
+available (``gga.bridge_step``: every dangling bridge cut, its far part's flow from its own
+continuity and its head from the bridge's own law), they run again taking bridge steps; that
+answer stands where it converges, or where the first ended on a singular step and it ends for
+another reason; otherwise the first stands (``run_outer_loop``). Within one API request (or one
+call outside a request), once its runs again without a converged answer that stands outnumber
+those that converged by two, its later solves take none and keep their first run's answer
+(``rerun_bound``; the slice's review, F4, and F4-F1); a system curve's point outside the window
+between its floor and its flow limit takes none at all, a solve read for a finding takes one
+whenever it is due, and a group system curve's case and duty solves and a point's held-open
+solves after one that failed so are not counted (``RerunRole``; the review of F4-F1). Where the
+answer that stands did not converge, an active PRV or PSV whose active solve diverged on its
+held head, or on a balance at it, and which the loop left out of that state is named before the
+message (SB-4, ``_held_head_note``).
 """
 
 import itertools
 import math
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
+from functools import partial
 from typing import Literal, NamedTuple
 
 import numpy as np
+from scipy.optimize import brentq
 
 from ...models.components import (
     CheckValve,
@@ -116,17 +161,21 @@ from ...models.components import (
 from ...models.project import SolverOptions
 from ...models.results import Flag
 from .branches import BranchGeometry, BranchSolution, branch_solution, crane_k, path_k
-from .budget import check_budget
+from .budget import SolveDeadlineError, check_budget
 from .builder import BuiltNetwork, PumpControlData, ValveData
 from .elements import HeadOffsetLaw, ValveLaw
 from .flags import make_flag
 from .gga import (
     CONTINUITY_ATOL,
     CONTINUITY_RTOL,
+    ENERGY_ROUNDOFF,
+    SINGULAR,
     STEADY_DECLINE_ITERATIONS,
+    BridgeSteps,
     FloatArray,
     GgaResult,
     SteadyDecline,
+    UnresolvedRule,
     disconnected_message,
     solve_gga,
 )
@@ -220,6 +269,32 @@ def check_valve_status(status: Status, dh: float, q: float, cracking_head: float
     if q < -QTOL:
         return Status.CLOSED
     return status
+
+
+def cracking_head_overflows(data: ValveData) -> bool:
+    """An active check or stop-check valve whose cracking head h_c = Δp_c/(ρ g) is not a finite
+    number (proposals/solver-limits.md §5 SB-3): above the largest double, which the schema's
+    cracking pressure (up to 1e7 Pa) reaches in a density below about 5.67e-303 kg/m³. No head
+    can exceed it, so ``check_valve_status`` never opens the valve (dh − h_c = −inf, or NaN
+    against a head running away to ±inf, which keeps it closed); it starts closed
+    (``initial_controls``) and stays closed, the state its rule gives at the finite side of the
+    edge, where h_c is the largest double. Started open, its law h_c + c Q|Q| was not a finite
+    number at the first iterate and the solve stopped as diverged (to 1.6.6). The cracking head
+    of a valve the user locked is 0 (``builder``), so it is never one."""
+    return isinstance(data.component, CheckValve) and not math.isfinite(data.cracking_head)
+
+
+def cracking_head_overflow_words(data: ValveData, density: float) -> str:
+    """Why such a valve's cracking head has no value (``cracking_head_overflows``), for its flag
+    and trace: '…, at a cracking pressure of 1e+06 Pa and the fluid's density of 5e-305 kg/m³,
+    is above the largest floating-point number (1.79769e+308 m)'. No text prints 'inf'."""
+    valve = data.component
+    assert isinstance(valve, CheckValve)
+    return (
+        f"at a cracking pressure of {valve.cracking_pressure:g} Pa and the fluid's density of "
+        f"{density:g} kg/m³, is above the largest floating-point number "
+        f"({float(np.finfo(np.float64).max):.6g} m)"
+    )
 
 
 def pump_status(status: Status, gain: float, q: float, shutoff: float) -> Status:
@@ -453,7 +528,10 @@ def initial_controls(
                 cid, "isolation", data.link_index, Status.CLOSED if closed else Status.OPEN, True
             )
         elif isinstance(valve, CheckValve):
-            status = Status.CLOSED if valve.status == "locked_closed" else Status.OPEN
+            # An active one whose cracking head is not a finite number starts closed: no head
+            # can exceed it, so its rule never opens it (``cracking_head_overflows``).
+            closed = valve.status == "locked_closed" or cracking_head_overflows(data)
+            status = Status.CLOSED if closed else Status.OPEN
             controls[cid] = Control(cid, "check", data.link_index, status, valve.status != "active")
         elif isinstance(valve, ReliefValve):
             # Closed, its normal state (decision 11): started open, a pump deadheaded behind a
@@ -560,12 +638,31 @@ def _update_controls(
     branches: "dict[str, BranchTracker] | None" = None,
     held_pumps: Collection[str] = (),
     record: dict[str, PumpTest] | None = None,
+    tied: Collection[str] = (),
+    bridges: BridgeSteps | None = None,
 ) -> list[str]:
     """Apply the status rules (design §5.1-5.3); the ids of the elements that changed.
     ``branches``: the Crane branches, whose held legs bound the free-level sections their ports
     lie in (``_border_constraints``). ``held_pumps``: fixed-speed pumps held running above
     their shutoff head, which follow ``held_pump_status`` (``_no_fixed_point``). ``record``
     collects each fixed-speed pump's test where its own rule is applied (``PumpTest``).
+    ``tied``: fixed-speed pumps re-opened at the closed tie (``_outer_loop``, the third trigger),
+    whose rule re-opens them closed at a head within the closed tie's band of their shutoff head
+    (``at_closed_tie``), as at or below it (``_closed_tie_rule``): the tie the trigger decided
+    stays decided for the rest of the run (the review of slice A, CORRECTNESS-1: where the inputs'
+    doubles put the static head a few ulp above the shutoff head, the rule closed the pump again
+    at its crossing and its closed state then held at the same gain).
+    ``bridges``: the record of a run taking bridge steps, in which each rule applied with its
+    element's heads is checked against their round-off (``_note_unresolved``): the rule that
+    decides the element's status, so for a closed pump in ``tied`` its rule with the tie decided,
+    not its own rule, which at a typed or exact tie is decided within that round-off by
+    construction (the merge review of slices A and C, finding 1; ``_closed_tie_rule`` gives the
+    exact criterion). Any other closed fixed-speed pump on a curve that rises at zero flow is
+    checked by its own rule, which decides its status, and where that rule is decided within the
+    round-off and its rule with the tie decided is not, so that the heads put it at its closed tie
+    whichever way it went, the record is made as a closed tie's (``gga.BridgeSteps.at_tie``),
+    which the run withdraws where it ends with the pump running from its search's crossing
+    (``_settle_ties``; the review of the merge review's fixes, F1 and F2).
 
     Sections whose level is free (``closed_off_sections``) have exact head differences inside:
     a closed-off section's zero-flow heads, a floating section's solved heads (on an arbitrary
@@ -631,39 +728,58 @@ def _update_controls(
                 levelled.append(control)
         elif control.kind == "pump":
             pump = built.pumps[control.component_id]
-            gain = head(pump.discharge) - head(pump.suction)
+            h_d, h_s = head(pump.discharge), head(pump.suction)
+            gain = h_d - h_s
+            q = float(flows[control.link])
             if pump.control is None:
                 s = pump.component.speed
                 shutoff = pump.curve.shutoff_head(s)
-                q = float(flows[control.link])
                 peak = pump.curve.highest_point(s) if control.component_id in held_pumps else None
-                control.status = (
-                    pump_status(old, gain, q, shutoff)
-                    if peak is None
-                    else held_pump_status(old, gain, q, shutoff, peak.head)
+                pump_rule = partial(
+                    _fixed_speed_rule, old, q, shutoff, None if peak is None else peak.head
                 )
+                tie_rule = None
+                if old is Status.CLOSED and control.component_id in tied:
+                    pump_rule = partial(_closed_tie_rule, pump_rule, shutoff)  # ``tied``
+                elif (
+                    old is Status.CLOSED
+                    and bridges is not None
+                    and bridges.take
+                    and _rises_at_zero_flow(built, control.component_id)
+                ):
+                    tie_rule = partial(_closed_tie_rule, pump_rule, shutoff)  # a closed tie's
+                control.status = pump_rule(h_d, h_s)
+                _note_unresolved(bridges, control, h_d, h_s, pump_rule, tie_rule)
                 if record is not None:
                     record[control.component_id] = PumpTest(old, control.status, gain, q)
             else:
-                q = float(flows[control.link])
-                control.status = controlled_pump_status(old, gain, q, pump.control)
+                pump_rule = partial(_speed_controlled_rule, old, q, pump.control)
+                control.status = pump_rule(h_d, h_s)
+                _note_unresolved(bridges, control, h_d, h_s, pump_rule)
         else:
             data = built.valves[control.component_id]
             h1 = head(data.inlet)
             h2 = head(data.outlet)
             q = float(flows[control.link])
             if control.kind in ONE_WAY:
-                control.status = check_valve_status(old, h1 - h2, q, data.cracking_head)
+                valve_rule = partial(_one_way_rule, old, q, data.cracking_head)
             elif control.kind == "fcv":
                 valve = data.component
                 assert isinstance(valve, ControlValve)
-                control.status = fcv_status(
-                    old, h1, h2, q, valve.setpoint, open_loss(data, valve.setpoint)
+                valve_rule = partial(
+                    _fcv_rule, old, q, valve.setpoint, open_loss(data, valve.setpoint)
                 )
             else:
-                hset = setpoint_head(built, data, flows)
-                rule = prv_status if control.kind == "prv" else psv_status
-                control.status = rule(old, h1, h2, hset, open_loss(data, q), q)
+                valve_rule = partial(
+                    _held_rule,
+                    prv_status if control.kind == "prv" else psv_status,
+                    old,
+                    setpoint_head(built, data, flows),
+                    open_loss(data, q),
+                    q,
+                )
+            control.status = valve_rule(h1, h2)
+            _note_unresolved(bridges, control, h1, h2, valve_rule)
         if control.status is not old:
             changed.append(control.component_id)
     if levelled:
@@ -686,6 +802,188 @@ def _update_controls(
             controls[cid].status = status
             changed.append(cid)
     return changed
+
+
+def _fixed_speed_rule(
+    old: Status, q: float, shutoff: float, peak: float | None, h_d: float, h_s: float
+) -> Status:
+    """A fixed-speed pump's rule at the heads of its discharge and suction (``pump_status``, or
+    ``held_pump_status`` with its curve's highest point ``peak`` where it is held running)."""
+    gain = h_d - h_s
+    if peak is None:
+        return pump_status(old, gain, q, shutoff)
+    return held_pump_status(old, gain, q, shutoff, peak)
+
+
+def _speed_controlled_rule(
+    old: Status, q: float, control: PumpControlData, h_d: float, h_s: float
+) -> Status:
+    """A speed-controlled pump's rule at the heads of its discharge and suction."""
+    return controlled_pump_status(old, h_d - h_s, q, control)
+
+
+def _one_way_rule(old: Status, q: float, cracking_head: float, h1: float, h2: float) -> Status:
+    """A check or relief valve's rule at the heads of its inlet and outlet."""
+    return check_valve_status(old, h1 - h2, q, cracking_head)
+
+
+def _fcv_rule(old: Status, q: float, q_set: float, hml: float, h1: float, h2: float) -> Status:
+    """An FCV's rule at the heads of its inlet and outlet."""
+    return fcv_status(old, h1, h2, q, q_set, hml)
+
+
+def _held_rule(
+    rule: Callable[[Status, float, float, float, float, float], Status],
+    old: Status,
+    hset: float,
+    hml: float,
+    q: float,
+    h1: float,
+    h2: float,
+) -> Status:
+    """A PRV's or PSV's rule (``prv_status``, ``psv_status``) at the heads of its inlet and
+    outlet."""
+    return rule(old, h1, h2, hset, hml, q)
+
+
+def _closed_tie_rule(
+    rule: Callable[[float, float], Status], shutoff: float, h_d: float, h_s: float
+) -> Status:
+    """A closed fixed-speed pump's rule with the closed tie decided (``_update_controls``'
+    ``tied``; proposal solver-limits.md §4 T3): its own ``rule`` (``pump_status``: CLOSED → OPEN
+    if EGL_d − EGL_s ≤ s²H₀(0)), re-opened where the head across it lies within the closed tie's
+    band of its shutoff head (``at_closed_tie``). This is the rule that decides the status of a
+    pump re-opened at the closed tie for the rest of its run, so it is the rule the round-off
+    check of a run taking bridge steps reads for it (``_note_unresolved``; the merge review of
+    slices A and C, finding 1). For any other closed pump on a curve rising at zero flow the check
+    reads its own rule, which decides its status, and this one beside it: where the own rule is
+    decided within the round-off and this one is not, the heads put the pump at its closed tie
+    whichever way its own rule went, and its search decides the tie (``_settle_ties``; the review
+    of the merge review's fixes, F1 and F2).
+
+    With S = s²H₀(0) (``shutoff``), b = closed_tie_band(S) and g = EGL_d − EGL_s as the doubles
+    give it, it is OPEN where g ≤ S + b (g ≤ S by its own rule, S < g ≤ S + b by the band:
+    |g − S| ≤ b) and CLOSED where g > S + b (or g is NaN): one edge, S + b, where the own rule's
+    edge S lies inside its OPEN side. So the check, which moves each head by
+    r = 4ε max(|EGL_d|, |EGL_s|) and asks whether the result changes, records such a pump exactly
+    where a moved gain, fl(fl(EGL_d ± r) − EGL_s) or fl(EGL_d − fl(EGL_s ∓ r)), lies on the other
+    side of S + b than g: decided OPEN, where g + r (as the doubles give it) passes S + b, that
+    is where r exceeds the band's margin above the gain, S + b − g, about; decided CLOSED, where
+    g − r reaches S + b or below. Where r is not smaller than b (heads above about 1.1e6 m at a
+    shutoff head below 2²⁰ m, so beyond a nearly closed valve), every gain the band holds above
+    S is within r of its edge and is recorded; at t_7_1's typed tie, g one ulp above S = 19.7 m
+    and r = 4ε × 25.411 m = 2.26e-14 m, the edge lies 1e-9 m away and nothing is recorded, where
+    its own rule, whose edge S lies one ulp away, was (the merge review's tie_connected.py,
+    whose run again, converged, then did not stand)."""
+    if at_closed_tie(h_d - h_s, shutoff):
+        return Status.OPEN
+    return rule(h_d, h_s)
+
+
+def _decided_within_roundoff(
+    h1: float, h2: float, rule: Callable[[float, float], Status]
+) -> float | None:
+    """r = ENERGY_ROUNDOFF × max(|h1|, |h2|) where ``rule``'s result at the heads (h1, h2)
+    changes with either of them moved by r (``_note_unresolved``); None where it does not."""
+    r = ENERGY_ROUNDOFF * max(abs(h1), abs(h2))
+    decided = rule(h1, h2)
+    moved = ((h1 - r, h2), (h1 + r, h2), (h1, h2 - r), (h1, h2 + r))
+    return r if any(rule(a, b) is not decided for a, b in moved) else None
+
+
+def _note_unresolved(
+    bridges: BridgeSteps | None,
+    control: Control,
+    h1: float,
+    h2: float,
+    rule: Callable[[float, float], Status],
+    tie: Callable[[float, float], Status] | None = None,
+) -> None:
+    """In a run taking bridge steps, record a status rule decided within the round-off of the
+    EGLs at its element's ends (``gga.BridgeSteps.unresolved``; the slice's review, F1 and F2):
+    its result, ``rule`` at the heads (h1, h2) it reads, changes with either of them moved by
+    r = ENERGY_ROUNDOFF × max(|h1|, |h2|), the energy stop test's round-off term there
+    (``gga.energy_tolerances``), which is all the solve determines a head, or the difference of
+    two across a link, to (``_decided_within_roundoff``). Beyond a nearly closed valve the EGLs
+    reach 1e16 m and more, where r is metres to hundreds of metres: a check valve's head
+    difference, a few metres of loss and a cracking head of 0.1 m, is lost in them, and its rule
+    reads 0 m across it and closes it, though the steady state has it open (the review's loop,
+    EGLs of −4.4e17 m, r about 390 m). Such a decision decides nothing, and an answer that rests
+    on it does not stand (``_bridge_rerun``). ``rule`` is the rule that decides the element's
+    status: for a pump at the closed tie, its rule with the tie decided (``_closed_tie_rule``).
+    ``tie``: for any other closed fixed-speed pump on a curve that rises at zero flow, that rule
+    with the tie decided; where ``rule`` is decided within r and ``tie`` is not, the head across
+    the pump lies within the closed tie's band about its shutoff head with either head moved by r,
+    on one side of its shutoff head or the other, and so the pump is at its closed tie whichever
+    way its own rule went (re-opened, it is retried and searched, T1; kept closed, the closed
+    tie's trigger searches it, T3): the record is made as a closed tie's
+    (``gga.BridgeSteps.at_tie``), which its run withdraws where it ends converged with the pump
+    running from the crossing its search found, and keeps otherwise (``_settle_ties``; the review
+    of the merge review's fixes, F1 and F2). The first such decision of each element is kept, but
+    a closed tie's record is not withdrawn where a later decision of its element was made within
+    r not as one. Nothing is recorded in any other run, so every solve that converges without
+    bridge steps is unchanged, nor by the search's solves at fixed flows, which keep a record of
+    their own (``_first_running_point``; the merge review of slices A and C, finding 2)."""
+    if bridges is None or not bridges.take:
+        return
+    cid = control.component_id
+    recorded = any(u.element_id == cid for u in bridges.unresolved)
+    if recorded and cid not in bridges.at_tie:
+        return  # the first such decision of each element is kept
+    r = _decided_within_roundoff(h1, h2, rule)
+    if r is None:
+        return
+    at_tie = tie is not None and _decided_within_roundoff(h1, h2, tie) is None
+    if recorded:
+        if not at_tie:
+            bridges.at_tie.discard(cid)  # decided within r otherwise too: not withdrawn
+        return
+    bridges.unresolved.append(UnresolvedRule(cid, KIND_NAMES[control.kind], r))
+    if at_tie:
+        bridges.at_tie.add(cid)
+
+
+def _settle_ties(
+    bridges: BridgeSteps | None,
+    converged: bool,
+    controls: Mapping[str, Control],
+    closed_ties: Collection[str],
+    searched: Mapping[str, "FirstRunningPoint | None"],
+) -> None:
+    """At the end of a run of the outer loop taking bridge steps (``_outer_loop``), settle the
+    records made as a closed tie's (``gga.BridgeSteps.at_tie``, ``_note_unresolved``): each is
+    withdrawn where the run converged with its pump open (running, or held at its crossing) and
+    a search in that run found its crossing, at a retry or at zero flow (``searched``, T1 and T2)
+    or at the closed tie (``closed_ties``, T3). Whether the open state the run ended in still
+    started from that crossing, where the pump closed and re-opened after its search, is not
+    checked: the plugged families converged within D6 of the line alone. Its own rule's decision
+    at the tie, within round-off, then decided only which of slice A's ways led to that search:
+    re-opened, it is retried (T1), and kept closed, the closed tie's trigger re-opens it at a
+    convergence (T3), each from the crossing of its own head balance at the scanned flows
+    (proposal solver-limits.md §4); a pump searched before in a run gets the same crossing again.
+    Every other is kept, a rule decided within round-off like any other (``_bridge_rerun``): a run
+    that did not converge, or one where the pump ended closed, or open with no search behind it,
+    as a hold of 1.6.6's (``_no_fixed_point``) that can end on a later root than the search's
+    crossing (A-4; the prover's P2, the drooping line at an exact tie). Measured (the review of
+    the merge review's fixes): t_7_1 tested closed at its typed tie while another line's pump was
+    retried, then re-opened at the closed tie (F1); typed ties of t_7_1 one ulp below and at its
+    shutoff head, whose own rule re-opened the pump, retried and searched, with either OpenBLAS
+    kernel (F2); exact ties retried and searched (rl_110 and the two-maxima line at speed 0.8,
+    the prover's P1): each run again converged and now stands. Kept: typed ties one ulp above
+    whose pump, its first closed test one ulp low with SkylakeX's kernels, was retried and
+    searched and then closed again at its tie, where the closed tie's trigger does not re-open a
+    pump searched before in its run (7 of 200 typed ties), its pass converged at no flow."""
+    if bridges is None or not bridges.at_tie:
+        return
+    if converged:
+        decided = {
+            cid
+            for cid in bridges.at_tie
+            if controls[cid].status is Status.OPEN
+            and (cid in closed_ties or searched.get(cid) is not None)
+        }
+        bridges.unresolved[:] = [u for u in bridges.unresolved if u.element_id not in decided]
+    bridges.at_tie.clear()
 
 
 def _runaway_status(
@@ -1885,6 +2183,214 @@ class HeldPump:
     that closed state: no closed state is shown to hold (``closed_head`` is None)."""
 
 
+SEARCH_PARTS = 4
+"""Equal parts of each piece of a pump's curve between two of its points where the curve rises,
+whose flows the search for its first crossing scans (``_first_running_point``): 3 flows inside
+each such piece besides the curve's points (proposal solver-limits.md §4)."""
+SEARCH_HALVINGS = 12
+"""Halvings of the first scanned flow toward zero flow where its balance is already ≤ 0
+(``_first_running_point``; proposal solver-limits.md §4)."""
+SEARCH_XTOL = 1.0e-8
+"""brentq's absolute flow tolerance on a crossing, as a fraction of the curve's last flow at its
+speed, s x_last (``_first_running_point``). The design's 'lean' tolerance (with 2 parts it gave the
+same answers as 1e-12 on all 687 × 2 retried line runs of the 1.6.6 review's families, with both
+OpenBLAS kernels; design A-first-root, option (b)'s variants; proposal solver-limits.md §4).
+Measured with SEARCH_PARTS = 4 as built (T1 and T2), over the five families and the k166 sweep with
+both kernels: every searched line answer (1,371) at its first root by brentq on the line's own
+laws, a median of 11 solves per search that found a crossing (1,509 searches; the design's 4 parts
+at 1e-12 took 15); against 1e-12 in the design's and the review's prototypes, three parallel
+stations at the tie end in another of the states their rules keep (round-off decides it, A-3). The
+crossing is only the open state's start: the solve from there converges to the project's own
+tolerance."""
+CLOSED_TIE_ULPS = 8
+"""ulps of a closed pump's shutoff head s²H₀(0) within which the head across it is a tie decided by
+round-off (``closed_tie_band``)."""
+CLOSED_TIE_HEAD = 1.0e-9
+"""m: the least band of the closed tie (``closed_tie_band``), about 1e-5 Pa of water."""
+
+
+def closed_tie_band(shutoff: float) -> float:
+    """m: the round-off band about a closed fixed-speed pump's shutoff head s²H₀(0) within which
+    the head across it, EGL_d − EGL_s, is a tie: max(CLOSED_TIE_ULPS ulp of s²H₀(0),
+    CLOSED_TIE_HEAD), so 1e-9 m wherever s²H₀(0) is below 2²⁰ m (about 1.05e6 m; proposal
+    solver-limits.md §4, the closed tie's trigger, T3).
+
+    Measured (the T3 measurement over the 1.6.6 review's five families, 3,284 networks, with
+    OpenBLAS's Haswell and default kernels): the closed rising pumps at convergence sit, at the
+    round-off ties, 1 to 8 ulp of the shutoff head from it (random lines, two at exactly 8),
+    1 to 3 (parallel stations), and 2 to 4 (series) plus one at 28 ulp (9.95e-14 m, a series pump
+    whose heads either side are near 62 m: the round-off of a gain scales with those heads, not
+    with the shutoff head, hence the 1e-9 m floor). The smallest genuine offset in the families is
+    1e-6 m (R2 at +1e-6 m, where CS-2's held-at-no-flow state is the owner's answer), then 1.3e-3 m
+    (parallel) and 1e-2 m (series): three orders and more above the band, and with it the trigger
+    never fired there. The 8-ulp band alone gave the same answers, but two ties sit on its edge and
+    one beyond it. A user's genuine offset below 1e-9 m would also count as a tie; none exists in
+    the families. HTOL (1e-4 m), the design review's band, fired on 86 networks per kernel at
+    +1e-6 m.
+
+    The band also holds the inputs' round-off, which no solve changes: levels typed 5.711 m and
+    25.411 m differ by 19.700000000000003 m as doubles, 3.6e-15 m above a 19.7 m shutoff head (the
+    review of slice A, CORRECTNESS-1: 43 of 600 random typed ties were so above it). A pump
+    re-opened at the closed tie keeps the tie so decided: its rule re-opens it at a head within the
+    band for the rest of the run (``_update_controls``' ``tied``), so that from its crossing it is
+    held running, as at an exact tie (``_no_fixed_point``), where its rule would otherwise close it
+    again at its crossing and its closed state hold at the same gain. So a genuine offset below
+    1e-9 m runs too (the review's two-maxima line 1e-10 m above the tie at its first crossing)."""
+    return max(CLOSED_TIE_ULPS * math.ulp(shutoff), CLOSED_TIE_HEAD)
+
+
+def at_closed_tie(gain: float, shutoff: float) -> bool:
+    """Whether a closed fixed-speed pump's head gain EGL_d − EGL_s, as its rule saw it
+    (``pump_status``: CLOSED -> OPEN if gain <= s²H₀(0)), lies within the closed tie's band of its
+    shutoff head (``closed_tie_band``), where round-off, of the inputs or of the linear solve's last
+    bits, may decide whether its rule re-opens it. A gain that is not finite is never a tie: NaN
+    where a side of the pump has no head (closed off), which ``zero_flow_openings`` re-tests, and an
+    infinite one."""
+    return math.isfinite(gain) and abs(gain - shutoff) <= closed_tie_band(shutoff)
+
+
+@dataclass(frozen=True, eq=False)
+class FirstRunningPoint:
+    """The first crossing of a fixed-speed pump's own head balance at the scanned flows
+    (``_first_running_point``): the flow at which its open state's solve starts (method 1.6.7)."""
+
+    flow: float
+    """Q, m³/s: the crossing Brent's method found within ``bracket``."""
+    flows: FloatArray
+    """Every link's flow, m³/s, of the network solved with the pump's flow fixed at ``flow``."""
+    bracket: tuple[float, float]
+    """(Q_low, Q_high), m³/s: neighbouring flows of the scan (or the halvings toward zero flow),
+    the balance m(Q_low) > 0 ≥ m(Q_high), with m > 0 at every scanned flow below Q_low."""
+    solves: int
+    """Solves of the network at fixed flows the search ran."""
+
+
+SearchMissReason = Literal["no_crossing", "halvings", "no_head"]
+
+
+@dataclass(frozen=True, eq=False)
+class SearchMiss:
+    """A search for the first crossing at the scanned flows that found none
+    (``_first_running_point``): the pump stays where the run takes it without the search, as on
+    1.6.6, and the search's solves at fixed flows are counted (CLAUDE.md D10: the trace and the
+    methods summary say so)."""
+
+    reason: SearchMissReason
+    """'no_crossing': m > 0 at every scanned flow (no crossing within the curve's points);
+    'halvings': m ≤ 0 at the first scanned flow and at each of its SEARCH_HALVINGS halvings toward
+    zero flow; 'no_head': a solve at a fixed flow had no head across the pump."""
+    flow: float
+    """Q, m³/s: the last fixed flow solved: the curve's last point ('no_crossing'), the last
+    halving ('halvings'), or the flow whose solve had no head ('no_head')."""
+    solves: int
+    """Solves of the network at fixed flows the search ran."""
+    iterations: int
+    """Newton iterations of those solves."""
+
+
+SearchTriggerKind = Literal["retry", "zero_flow", "closed_tie"]
+
+
+class SearchTrigger(NamedTuple):
+    """Why a fixed-speed pump was searched for its first crossing (``_outer_loop``; CLAUDE.md
+    D10: its trace opens with it, the review of slice A, TRACEABILITY-3)."""
+
+    kind: SearchTriggerKind
+    """'retry' (the first trigger): its rule closed it on reverse flow alone in a cycle and
+    re-opened it, the only pump retried in that step, none held (``_no_fixed_point``);
+    'zero_flow' (the second): converged open at |Q| ≤ Qtol; 'closed_tie' (the third): converged
+    closed with the head across it within ``closed_tie_band`` (``OuterLoopResult.closed_ties``)."""
+    flow: float
+    """Q through it, m³/s, in the solve that decided the search."""
+
+
+@dataclass
+class SearchAllowance:
+    """The solves at fixed flows that the searches for a first crossing (``_first_running_point``)
+    of one curve's point solves may run together (``search_allowance``; the review of slice A,
+    ADVERSARIAL-2): every point of a system curve or a pump group's curve is a solve, in which a
+    pump is searched as in a solve, and a search that finds nothing at one point is made again at
+    the next. Once the searches have run ``solves``, the curve's later runs of the outer loop take
+    no search, the loop of 1.6.6 (``run_outer_loop``). Counted in the order the points are solved,
+    so the same request leaves out the same runs on every host."""
+
+    solves: int
+    """The solves at fixed flows the curve's searches may run, its number of points: one per
+    point, so that the searches add at most about the curve's own solves, and one search more
+    (a design choice, reversible under CLAUDE.md D14). As first built, with no allowance, the
+    review's /system-curve of a pump beside a second tie line whose 50-point curve rises to its
+    end, and a 40-rung Crane ladder, searched that line at every point, 196 solves at fixed flows
+    each finding nothing, and lost 23 to 24 of its 41 points to the 45 s budget (8 s before)."""
+    spent: int = 0
+    """The solves at fixed flows the curve's searches have run."""
+    left_out: int = 0
+    """The runs of the outer loop that took no search because ``spent`` had reached ``solves``."""
+
+
+_allowance: ContextVar[SearchAllowance | None] = ContextVar("search_allowance", default=None)
+
+
+@contextmanager
+def search_allowance(points: int) -> Iterator[SearchAllowance]:
+    """The searches of the solves run inside, a curve's ``points`` points, share one allowance of
+    solves at fixed flows (``SearchAllowance``); outside any, a solve searches without one. One
+    entered inside another shares the outer allowance, so that a curve's searches are bounded once.
+    A pump group's system curve enters two one after the other, never nested: its group curve's
+    rises that set a default flowMax have one, and its grid and limit points another, which its
+    case's solve, its duty's point and its duty's first start, solves its pump's own curve does
+    not make, do not spend, so that its grid's starts where a pump's own /system-curve's does
+    (``pump_groups.group_system_curve``; CLAUDE.md D21; the cross-slice review of the solver
+    limits, CR-1: as built through b5aa17d the group curve's rises shared the curve's allowance,
+    and the duty's point spent it too)."""
+    outer = _allowance.get()
+    if outer is not None:
+        yield outer
+        return
+    allowance = SearchAllowance(points)
+    token = _allowance.set(allowance)
+    try:
+        yield allowance
+    finally:
+        _allowance.reset(token)
+
+
+def search_allowance_words(allowance: SearchAllowance, points: str) -> str:
+    """CLAUDE.md D10: where a curve's ``search_allowance`` left the search out of runs of its
+    points' solves, how many and why; ``points`` names the points ('its points')."""
+    return (
+        f"the search for a first crossing (method 1.6.7) was left out of {allowance.left_out} of "
+        f"{points}' solves, the searches of the points before having run {allowance.spent} solves "
+        f"at fixed flows, at least the curve's allowance of {allowance.solves}, one per point "
+        "(status.search_allowance)"
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class DroppedRun:
+    """A run of ``run_outer_loop``'s chain that ended without converging and that the next run
+    replaced (proposal solver-limits.md §4, the chain): its iterations are counted in the answer's
+    (CLAUDE.md D10: the trace and the methods summary say so)."""
+
+    searches: dict[str, FirstRunningPoint]
+    """The pumps whose open state the run started from the first crossing at the scanned flows."""
+    missed: dict[str, SearchMiss]
+    """The pumps whose search in the run found no crossing."""
+    forwarded: tuple[str, ...]
+    """The retried pumps the run solved once more from their curve's highest point's flow
+    (``_forward_flow``; method 1.6.6)."""
+    triggers: dict[str, SearchTrigger]
+    """Why each pump of ``searches`` and ``missed`` was searched."""
+    without: Literal["search", "forward step"]
+    """What the next run left out: the search (1.6.6's loop) where a search in this run found a
+    crossing, else the forward step (1.6.5's loop)."""
+    outer_iterations: int
+    """The run's own outer iterations."""
+    inner_iterations: int
+    """The run's own Newton iterations, its searches' solves at fixed flows included."""
+    message: str
+    """The run's own words for why it did not converge."""
+
+
 class ClosedTrial(NamedTuple):
     """The closed-state check of a held pump (``_closed_state_holds``)."""
 
@@ -1899,6 +2405,203 @@ class ClosedTrial(NamedTuple):
     """Newton iterations over every solve of the trial."""
 
 
+BridgeRerun = Literal[
+    "converged",
+    "its_reason",
+    "first_stands",
+    "unresolved",
+    "overflow",
+    "out_of_time",
+    "left_out",
+]
+"""Which answer stands after the runs again with bridge steps (``run_outer_loop``, step 4;
+``_bridge_rerun``): 'converged', theirs, converged; 'its_reason', theirs, not converged, where the
+first ended on a singular step and they end for a reason of the network's, not on an inner
+solve that failed; 'first_stands', the first's, they too not converged; 'unresolved', the
+first's, where theirs would stand but rests on a status rule decided within the round-off of
+the EGLs at its element's ends (``gga.BridgeSteps.unresolved``); 'overflow', the first's, where
+they converged with EGLs whose pressures are not finite numbers (``_pressures_finite``);
+'out_of_time', the first's, the request's deadline reached during them; 'left_out', the
+first's, not run again: the bound's runs again without a converged answer that stands had come
+to outnumber those that converged by two, or one had run out of the request's time budget
+(``RerunBound``)."""
+
+RerunRole = Literal["answer", "outside", "finding", "aside"]
+"""What a solve is to the bound on the run again with bridge steps (``run_outer_loop``'s
+``rerun``; F4-F1, docs/proposals/solver-limits.md §10, decided on the design's measurement, and
+the review of F4-F1):
+- 'answer': its answer is an answer reported, or the state one is read from, or the next solve's
+  start (a solve, a curve point's solve from a neighbour or the initial state inside the window
+  and its retries, a pump group's group-curve case and rises, a goal seek's trial): it runs again
+  where step 4 says, unless the bound has ended, and counts against the bound;
+- 'outside': a system curve point's solve below the floor or beyond the flow limit, by more than
+  the margin (``system_curve._below_floor``, ``_beyond_limit``), which no steady state carries
+  (B-bounds' least cuts) and whose answer the refusal replaces unless it converges at a switch:
+  it never runs again (of 10,643 such runs again in the bare runs of the merge of B-bounds' 167
+  meeting networks, 5,322 with SkylakeX's OpenBLAS kernel and 5,321 with Haswell's, none
+  converged, nor 29 in the corpus), and counts for nothing;
+- 'finding': a solve read for a claim, for words or, where the move engine keeps a held-open FCV
+  at its switch (``system_curve.KeptSwitch``), for the point's head, never as the next solve's
+  start (a point's states with FCVs held open at a limit or floor, until one of them has run
+  again without a converged answer that stands, ``system_curve._held_solve``; a group system
+  curve's first start at its duty, ``system_curve.first_start``; a point's anchor probe's held
+  levels, ``system_curve._anchored_closed_cut``, which pass ``bridges`` and so take no step 4 at
+  all: the merge of B-closed and F4-F1): it runs again wherever step 4 says, the bound ended or
+  not, and counts for nothing;
+- 'aside': a solve the bound does not count but does stop: it runs again where step 4 says unless
+  the bound has ended ('left_out'), and counts for nothing. A group system curve's case solve and
+  its duty's point (``pump_groups.group_system_curve``), which its pump's own /system-curve does not
+  solve: not counted, its grid starts from the bound the pump's own curve starts from, so that a
+  station of one pump gives its pump's /system-curve bit for bit at every flow of its grid but the
+  duty's own (CLAUDE.md D21; the review of F4-F1, F-1: counted, a converged run again of the case
+  kept the group's grid running again where the pump's own curve had ended its bound, 9 of 11 points
+  apart on F4's comb of 20 gates before a plug); the case's solve comes first in its request or
+  call, and before the duty's point only the group curve's rises that set a default flowMax run
+  (counted, so they can end the bound there; for a station of one pump none ran again in the
+  measured sets, and with flowMax given none run). And a point's held-open states after one of them
+  has run again without a converged answer that stands (``system_curve._held_solve``; F-2: 20 FCVs
+  across a cut beside F4's failing comb, each such state running again and failing, took the whole
+  45 s budget with Haswell's kernel, the limit point not computed)."""
+
+RerunScope = Literal["request", "call"]
+"""Whose bound it is (``rerun_bound``): an API request's (``workers.run_solve``), or, outside any
+request, one call's of ``solve_project``, ``system_curve``, ``pump_groups.group_curve``,
+``pump_groups.group_system_curve`` or ``goal_seek.goal_seek_case``."""
+
+
+@dataclass
+class RerunBound:
+    """The runs again with bridge steps (``run_outer_loop``, step 4) of one API request's solves,
+    or of one call's outside a request (``rerun_bound``; the slice's review, F4, decided at the
+    merge of slices A and C, and F4-F1, as an engineering bound, like a curve's
+    ``SearchAllowance``, a designers' choice reversible under CLAUDE.md D14). A request that
+    solves many times (a system curve's points, a pump group's curves, a goal seek's trials,
+    /solve's own system curves) runs again at every solve that ends not converged on a bridgeable
+    singular step; where those runs again fail, each costs what it costs once: the review's comb
+    of 100 nearly closed gates behind one, whose /system-curve took 0.38 s on 1.6.6, ran again at
+    every one of its 41 points (about 2.8 s each with SkylakeX's OpenBLAS kernel) and ran out of
+    the 45 s budget with 25 or 26 points not computed.
+
+    Its 'answer' solves (``RerunRole``) count: once those whose run again ended without a
+    converged answer that stands (any ``BridgeRerun`` but 'converged': its own reason, the first's
+    message, round-off or overflow) outnumber those that converged by two (``failed >
+    converged + 1``), or at once where one ran out of the request's time budget ('out_of_time',
+    after which nothing can be computed anyway), the bound has ended: the later 'answer' solves
+    take none and keep their first run's answer ('left_out'). 'outside' solves never run again,
+    'finding' solves always may, and 'aside' solves may until the bound has ended; none of them
+    counts. Counted in the order the solves run, so the same request leaves out the same runs on
+    every host.
+
+    F4 ended the bound at the first failed run again. A request's first failing run again is most
+    often its q = 0 point's (the zero-flow tie, slice C's round-off guard) or a limit point's own
+    status-logic case, and in the measured sets the next one converges and carries the curve
+    (F4-F1's design: slice A's family networks beside a plugged gate, 1,564 to 1,604 points
+    recovered of 15,662; F4's combs, every head that running again everywhere gives). Its price:
+    where every run again fails, two are paid instead of one (the comb of 100 gates); where they
+    alternate, failing and converging, every one runs, and a request can reach its 45 s budget
+    where F4 answered fewer points sooner (Haswell's kernel: a comb of 3 nearly closed gates
+    before an assigned flow, 15 components, about 30 s a request where F4 took 1 s; a comb of 2
+    gates beside a chain of 600 open valves, the whole 45 s); a point's held-open states, which
+    the bound does not count, run again until one of them fails so once the bound has ended,
+    and each of them before (one per held set: each FCV across the cut, and both cuts' together);
+    and a later solve whose own run again would converge keeps its first run's answer where,
+    before it, the failures outnumbered the convergences by two (one point of slice A's family
+    networks beside a plugged gate; F4's combs before a plug where two failing points come before
+    the first converging one, a bare call keeping none of the heads it kept unbounded: the review
+    of F4-F1, F-1; docs/proposals/solver-limits.md §7 and §10, F4-F1)."""
+
+    scope: RerunScope = "request"
+    """An API request's bound, or one call's outside any (``RerunScope``); the words say which."""
+    ended: BridgeRerun | None = None
+    """How the run again that ended the bound ended; None while it has not ended."""
+    failed: int = 0
+    """The 'answer' solves whose run again ended without a converged answer that stands."""
+    converged: int = 0
+    """The 'answer' solves whose run again converged, its answer standing."""
+    left_out: int = 0
+    """The 'answer' and 'aside' solves that took no run again because ``ended`` was set."""
+
+    def count(self, outcome: BridgeRerun) -> None:
+        """An 'answer' solve's run again ended so: counted, ending the bound where its failures
+        now outnumber its convergences by two, or at once where it ran out of time."""
+        if outcome == "converged":
+            self.converged += 1
+            return
+        self.failed += 1
+        if self.ended is None and (outcome == "out_of_time" or self.failed > self.converged + 1):
+            self.ended = outcome
+
+
+_reruns: ContextVar[RerunBound | None] = ContextVar("rerun_bound", default=None)
+
+
+@contextmanager
+def rerun_bound(scope: RerunScope = "request") -> Iterator[RerunBound]:
+    """The solves run inside share one ``RerunBound``: an API request's (``workers.run_solve``
+    enters it once per request, beside its time budget), or, outside any, one call's
+    (``solve_project``, ``system_curve``, ``pump_groups.group_curve``,
+    ``pump_groups.group_system_curve`` and ``goal_seek.goal_seek_case`` enter it as ``scope``
+    'call', F4-F1: slice C and F4 set none there, so that a bare curve ran again at every failing
+    point, fuzzaf_20279's corpus dump 13.9 s against 3.0 s on ``bcdc71d``). A bound entered inside
+    another shares the outer one, so that one request or call is bounded once and a bare call
+    answers as the app does. Outside any (a bare ``system_curve_points`` or ``run_outer_loop``)
+    every solve runs again where step 4 says."""
+    outer = _reruns.get()
+    if outer is not None:
+        yield outer
+        return
+    bound = RerunBound(scope)
+    token = _reruns.set(bound)
+    try:
+        yield bound
+    finally:
+        _reruns.reset(token)
+
+
+def current_rerun_bound() -> RerunBound | None:
+    """The ``RerunBound`` of the request or call the caller runs in; None outside any."""
+    return _reruns.get()
+
+
+def rerun_bound_reason(
+    scope: RerunScope, ended: BridgeRerun | None, owner: str = "the", curves: bool = True
+) -> str:
+    """CLAUDE.md D10: why a bound of ``scope`` that ended so leaves a solve's run again out, from
+    ``owner`` ('the', or 'this' in a solve's own methods item) to the code that does it: "the
+    request's runs again without a converged answer that stands had come to outnumber those that
+    converged by two, after which no solve of the request runs again but …", the solves that
+    still may ('finding', ``RerunRole``), named only where the solves of ``scope`` can hold them
+    (``curves``: a goal seek's trials solve no system curve, the review of F4-F1, RB-9). "Without a
+    converged answer that stands": a run again that converged and does not stand ('unresolved',
+    'overflow') counts as a failure, so "did not converge" would be false."""
+    if ended == "out_of_time":
+        why = f"a run again of {owner} {scope} ran out of its time budget"
+    else:
+        why = (
+            f"{owner} {scope}'s runs again without a converged answer that stands had come to "
+            "outnumber those that converged by two"
+        )
+    still = (
+        " but, at a point of a system curve's flow limit or floor, its solves with FCVs held open "
+        "until one of them has run again without a converged answer that stands, and a group "
+        "system curve's first start at its duty"
+        if curves
+        else ""
+    )
+    return f"{why}, after which no solve of the {scope} runs again{still} (status.rerun_bound)"
+
+
+def rerun_bound_words(bound: RerunBound, left_out: int, solves: str, curves: bool = True) -> str:
+    """CLAUDE.md D10: where ``bound`` left the run again out of ``left_out`` of the solves of
+    ``solves`` (words naming their owners: 'its points'), and why (``rerun_bound_reason``;
+    ``curves`` as there)."""
+    why = rerun_bound_reason(bound.scope, bound.ended, curves=curves)
+    return (
+        f"the run again with bridge steps (method 1.6.7) was left out of {left_out} of {solves}' "
+        f"solves, each keeping its first run's answer: {why}"
+    )
+
+
 @dataclass
 class OuterLoopResult:
     gga: GgaResult
@@ -1907,6 +2610,12 @@ class OuterLoopResult:
     inner_iterations: int
     converged: bool
     oscillating_components: list[str]
+    """The controls and branches ``message`` names as the cause, at every exit that names any
+    (``_outer_loop``'s ``finish``): a cycle's members, those still changing at the outer cap,
+    the active controls whose fallbacks the rules return from (a solve still converging
+    included), and controls over-controlled or alone feeding assigned flows they cannot pass
+    (``_over_control_note``). Not only statuses that oscillate (proposal solver-limits.md §3 D1;
+    ``models.results.ConvergenceReport.oscillating_components``)."""
     message: str
     controls: dict[str, Control] = field(default_factory=dict)
     branches: dict[str, BranchTracker] = field(default_factory=dict)
@@ -1920,6 +2629,52 @@ class OuterLoopResult:
     """Fixed-speed pumps of a converged solve that run above their shutoff head, EGL_d − EGL_s >
     s²H₀(0) + Htol, held running because their own rule has no state it can keep
     (``_no_fixed_point``; CLAUDE.md D9, a deliberate departure from EPANET 2.2)."""
+    searches: dict[str, FirstRunningPoint] = field(default_factory=dict)
+    """The fixed-speed pumps whose open state this run started from the first crossing of their
+    own head balance at the scanned flows (``_first_running_point``; method 1.6.7), and where."""
+    closed_ties: dict[str, float] = field(default_factory=dict)
+    """Of ``searches``, the pumps re-opened at the closed tie (``_outer_loop``, the third trigger):
+    EGL_d − EGL_s across each, m, as its rule saw it closed, within ``closed_tie_band`` of its
+    shutoff head."""
+    missed: dict[str, SearchMiss] = field(default_factory=dict)
+    """The fixed-speed pumps whose search in this run found no crossing (``_first_running_point``):
+    each stays where the run took it without the search."""
+    forwarded: tuple[str, ...] = ()
+    """The retried pumps this run solved once more from their curve's highest point's flow
+    (``_forward_flow``; method 1.6.6), where its retry left them open at zero flow."""
+    dropped: tuple[DroppedRun, ...] = ()
+    """The runs of ``run_outer_loop``'s chain before this one, in order, that ended without
+    converging and that the next run replaced; the counts include their iterations."""
+    triggers: dict[str, SearchTrigger] = field(default_factory=dict)
+    """Why each pump of ``searches`` and ``missed`` was searched (``SearchTrigger``)."""
+    held_divergences: dict[str, GgaResult] = field(default_factory=dict)
+    """The active PRVs and PSVs whose active inner solve, in this run, diverged on its held head
+    (``gga.NonFiniteLaw`` 'held head') or on an energy balance at the head it holds
+    (``gga.NonFiniteBalance`` fixed by it), and the first such solve of each (proposal
+    solver-limits.md §5 SB-4; ``_held_head_note``)."""
+    bridge_rerun: "BridgeRerun | None" = None
+    """Where the runs were due to run again with bridge steps (``run_outer_loop``, step 4;
+    proposal solver-limits.md §5 SB-1), which answer stands and why, 'left_out' where the
+    ``RerunBound`` kept them from it; None where they were not due to (a system curve's point
+    outside the window, ``RerunRole`` 'outside', never is)."""
+    left_out_by: "tuple[RerunScope, BridgeRerun] | None" = None
+    """Where ``bridge_rerun`` is 'left_out', the scope of the bound that left it out and how the
+    run again that ended that bound ended, for the words (``rerun_bound_reason``); None
+    otherwise."""
+    bridge_steps: int = 0
+    """The bridge steps taken by the inner solves of the run whose answer stands
+    (``gga.BridgeSteps.taken``)."""
+    bridge_unresolved: tuple[UnresolvedRule, ...] = ()
+    """Where ``bridge_rerun`` is 'unresolved', the status rules of the runs again decided within
+    the round-off of the EGLs at their elements' ends (``gga.BridgeSteps.unresolved``)."""
+    runs: int = 1
+    """The runs of the loop (``_outer_loop``) whose iterations ``outer_iterations`` and
+    ``inner_iterations`` count: one pass of ``run_outer_loop``'s steps 1 to 3 (one run, and one
+    more for each it replaced, up to three), and, where step 4's runs again are counted too
+    (``bridge_rerun`` set, but for 'out_of_time' and 'left_out'), theirs (``rerun_runs``): up to
+    six in all. The words say how many (CLAUDE.md D10; the merge review of slices A and C)."""
+    rerun_runs: int = 0
+    """Of ``runs``, those of step 4's pass, taking bridge steps."""
 
     @property
     def residual_solve(self) -> GgaResult:
@@ -1968,6 +2723,9 @@ def run_outer_loop(
     open_valves: bool = False,
     held_open: Collection[str] = (),
     forced_links: Mapping[int, float] | None = None,
+    search: bool = True,
+    bridges: BridgeSteps | None = None,
+    rerun: RerunRole = "answer",
 ) -> OuterLoopResult:
     """The outer loop (module docstring). ``forced_flows``: pump id -> flow, m³/s, for a
     system-curve solve: each such pump is replaced by a fixed flow (design §13) and takes no
@@ -1976,28 +2734,67 @@ def run_outer_loop(
     station's virtual link, CLAUDE.md D21), fixed likewise (``link_states``).
     ``warm``: a converged solve of the same network to start from (``_warm_start``).
     ``open_valves``: active control valves start open; ``held_open``: these control valves are
-    held open, out of the rules (``initial_controls``).
+    held open, out of the rules (``initial_controls``). ``search``: False to take no search for
+    a first crossing (``_first_running_point``), the loop of 1.6.6; the search's own solves at
+    fixed flows run so, and searches never nest. ``bridges``: None for steps 1 to 4 below; given,
+    steps 1 to 3 alone, every inner solve taking bridge steps or not as it says and recording
+    those it meets in it (``gga.BridgeSteps``): the search's solves at fixed flows run so, with a
+    record of their own whose counts alone join it (``_first_running_point``), and a step 4 never
+    nests.
 
-    A retried pump that its retry left open at zero flow is solved once more from its curve's
-    highest point's flow (``_forward_flow``; method 1.6.6). Where the loop then ends without
-    converging, it is run again without that step, exactly as on 1.6.5, and that answer stands,
-    its iteration counts those of both runs (every inner solve run is counted, review H2): the
-    step replaces a zero-flow balance by a running point where the solve from there converges,
-    and never a converged answer by none."""
-    forwarded: set[str] = set()
-    outcome = _outer_loop(
-        built,
-        tolerance=tolerance,
-        max_iterations=max_iterations,
-        forced_flows=forced_flows,
-        warm=warm,
-        open_valves=open_valves,
-        held_open=held_open,
-        forced_links=forced_links,
-        forwarded=forwarded,
-    )
-    if forwarded and not outcome.converged:
-        outcome = _outer_loop(
+    The runs, in order (proposal solver-limits.md §4 and §5; every run's Newton iterations count,
+    the search's solves at fixed flows included, every inner solve run being counted, review H2):
+    1. the loop with the search (method 1.6.7): a retried pump, one converged open at zero flow,
+       or one converged closed at the tie within its band, starts from the first crossing of its
+       own head balance at the scanned flows (``_outer_loop``);
+    2. where a search found a crossing and that run ended without converging, the loop with no
+       search, exactly 1.6.6's, whose answer stands: a search replaces where a pump starts, and
+       never a converged answer of 1.6.6 by none;
+    3. where that loop solved a retried pump once more from its curve's highest point's flow
+       (``_forward_flow``; method 1.6.6) and then ended without converging, the loop without that
+       step either, exactly as on 1.6.5, whose answer stands;
+    4. where steps 1 to 3 end without converging and an inner solve of theirs met a singular
+       Newton step on which a bridge step was available (``gga.bridge_step``; method 1.6.7,
+       proposal solver-limits.md §5 SB-1), steps 1 to 3 again, every inner solve taking bridge
+       steps (``_bridge_rerun``). Last, so that steps 1 to 3 without it are the path of every
+       solve that converges without it, bit for bit, and it runs only where they fail; around
+       all three, so that the search and 1.6.6's and 1.6.5's fallbacks act on the network with
+       its bridges solved, as on any other. Not where ``rerun`` is 'outside' (a system curve's
+       point below the floor or beyond the limit, which no steady state carries: the answer of
+       steps 1 to 3 stands, ``bridge_rerun`` None, F4-F1); nor, for an 'answer' solve, inside a
+       ``RerunBound`` that has ended (its runs again without a converged answer that stands
+       outnumbering those that converged by two, or one out of time): there the answer of steps
+       1 to 3 stands, its ``bridge_rerun`` 'left_out' (the slice's review, F4, and F4-F1), nor,
+       there, for an 'aside' one (a group system curve's case and duty solves, a point's held-open
+       solves after one that failed so: the review of F4-F1). A 'finding' solve runs again
+       whatever the bound, and only an 'answer' solve counts (``RerunRole``).
+    A run in which no search found a crossing is the 1.6.6 loop's own (its forced solves leave
+    nothing behind but their counts, the bridge steps' counts among them: since the merge review of
+    slices A and C, finding 2, no round-off record), so step 2 is taken only after one that did.
+    The answer records each run of steps 1 to 3 it replaced (``OuterLoopResult.dropped``), with
+    its own counts and words, so that the trace and the methods summary say where the iterations
+    went (CLAUDE.md D10); a step 4's other pass is counted and named by
+    ``OuterLoopResult.bridge_rerun``, and ``OuterLoopResult.runs`` counts every run of the loop
+    the counts include, up to three in each pass. Where the answer
+    that stands did not converge, the active PRVs and PSVs its run could not solve active are named
+    before its message (``_held_head_note``; SB-4).
+
+    Inside a curve's ``search_allowance`` whose solves at fixed flows are spent, the run takes no
+    search (``search`` False), counted in the allowance's ``left_out``; read once per call, so that
+    a step 4 searches as the run it repeats did. ``rerun``: what the solve is to the bound on the
+    run again (``RerunRole``), given at each call site."""
+    allowance = _allowance.get()
+    if search and allowance is not None and allowance.spent >= allowance.solves:
+        allowance.left_out += 1
+        search = False
+
+    def run(
+        forwarded: set[str] | None,
+        searches: dict[str, FirstRunningPoint] | None,
+        spent: tuple[int, int],
+        steps: BridgeSteps,
+    ) -> OuterLoopResult:
+        return _outer_loop(
             built,
             tolerance=tolerance,
             max_iterations=max_iterations,
@@ -2006,10 +2803,290 @@ def run_outer_loop(
             open_valves=open_valves,
             held_open=held_open,
             forced_links=forced_links,
-            forwarded=None,
-            spent=(outcome.outer_iterations, outcome.inner_iterations),
+            forwarded=forwarded,
+            searches=searches,
+            spent=spent,
+            bridges=steps,
         )
-    return outcome
+
+    def dropped(
+        outcome: OuterLoopResult, spent: tuple[int, int], without: Literal["search", "forward step"]
+    ) -> DroppedRun:
+        return DroppedRun(
+            searches=dict(outcome.searches),
+            missed=dict(outcome.missed),
+            forwarded=outcome.forwarded,
+            triggers=dict(outcome.triggers),
+            without=without,
+            outer_iterations=outcome.outer_iterations - spent[0],
+            inner_iterations=outcome.inner_iterations - spent[1],
+            message=outcome.message,
+        )
+
+    def runs(steps: BridgeSteps, spent: tuple[int, int]) -> OuterLoopResult:
+        """Steps 1 to 3, counting from ``spent`` (outer, Newton), with the runs they replaced
+        (``OuterLoopResult.dropped``)."""
+        found: dict[str, FirstRunningPoint] = {}
+        forwarded: set[str] = set()
+        replaced: list[DroppedRun] = []
+        outcome = run(forwarded, found if search else None, spent, steps)
+        if found and not outcome.converged:
+            replaced.append(dropped(outcome, spent, "search"))
+            spent = (outcome.outer_iterations, outcome.inner_iterations)
+            forwarded = set()
+            outcome = run(forwarded, None, spent, steps)
+        if forwarded and not outcome.converged:
+            replaced.append(dropped(outcome, spent, "forward step"))
+            outcome = run(None, None, (outcome.outer_iterations, outcome.inner_iterations), steps)
+        outcome.dropped = tuple(replaced)
+        outcome.runs = 1 + len(replaced)
+        return replace(outcome, bridge_steps=steps.taken) if steps.taken else outcome
+
+    if bridges is not None:
+        return runs(bridges, (0, 0))
+    first_steps = BridgeSteps(take=False)
+    first = runs(first_steps, (0, 0))
+    if first.converged or not first_steps.available or rerun == "outside":
+        return _held_head_note(built, first)
+    bound = _reruns.get()
+    if bound is not None and bound.ended is not None and rerun in ("answer", "aside"):
+        bound.left_out += 1
+        by = (bound.scope, bound.ended)
+        return _held_head_note(built, replace(first, bridge_rerun="left_out", left_out_by=by))
+    outcome = _bridge_rerun(built, first, runs)
+    if bound is not None and rerun == "answer" and outcome.bridge_rerun is not None:
+        bound.count(outcome.bridge_rerun)
+    return _held_head_note(built, outcome)
+
+
+def _bridge_rerun(
+    built: BuiltNetwork,
+    first: OuterLoopResult,
+    runs: Callable[[BridgeSteps, tuple[int, int]], OuterLoopResult],
+) -> OuterLoopResult:
+    """Step 4 of ``run_outer_loop`` (proposal solver-limits.md §5 SB-1, with the design review's
+    changes and the slice's review's): the runs again, every inner solve taking bridge steps,
+    their counts after the first's. Which answer stands (``OuterLoopResult.bridge_rerun``):
+    - theirs where they converge;
+    - theirs where they do not, the first ended on a singular step (``_ends_singular``), and
+      they end for another reason, not on an inner solve that failed (``_ends_failed``): no
+      steady state carrying an assigned flow, controls over-controlled, statuses that
+      oscillate. That ending is the status rules' own, as 1.6.6's loop ends where no singular
+      step stops it, and as reliable as that loop: with no steady state beyond a nearly closed
+      valve, a check valve facing the wrong way or an active PSV there, the first run blames the
+      valve, which isolating would not mend, and theirs says that no reservoir reaches the
+      assigned flow and what closes it off (the design review's change 1). The loop can end on a
+      false "no steady state" where a control was closed by its failed-solve fallback
+      (``_open_bad_valves``), as 1.6.6's does: two PRVs in series before nearly closed valves
+      (the slice's review, C2-2: its fuzz seed 610 as listed, whose reversed listing converges
+      with the first PRV active and the second open, a state every rule keeps; 1.6.6 itself ends
+      so at the third valve's Cv 3e-5, in both listings);
+    - but neither of those where a status rule of theirs was decided within the round-off of the
+      EGLs at its element's ends (``gga.BridgeSteps.unresolved``, ``_note_unresolved``; the
+      slice's review, F1 and F2): beyond a nearly closed valve the EGLs reach 1e16 m and more, a
+      check valve's head difference is lost in them, and its rule closed it there, giving a
+      converged answer with the wrong flow split and reasons ("no reservoir … reaches …",
+      "statuses oscillate …") where a steady state with it open exists. The first's answer
+      stands ('unresolved'), the rules named in the methods summary;
+    - nor a converged answer whose EGLs give a static pressure, or a difference of two, that is
+      not a finite number (``_pressures_finite``; the slice's review, F3): its pressures would be
+      reported as '-inf Pa' and null. The first's answer stands ('overflow');
+    - otherwise the first's, its message bit for bit, its counts those of both (review H2):
+      where they too end on an inner solve that failed (a singular step that no bridge step
+      reaches, as two nearly closed valves in parallel into one dead part, a 2-edge cut; or their
+      own iterate running away, as ``plugged_branch`` at c = 1e240 and 1e274 s²/m⁵ does, to
+      flows of 9.0e186 and 9.4e220 m³/s in its pipes), the singular step the first names,
+      lost weights and all, is the cause found, and a divergence of the bridged iteration would
+      blame a pipe.
+    The network's branch laws are those of the run whose answer stands (``_set_laws``).
+
+    The request's time budget (D10, 45 s; ``budget.py``): the solver checks it at every outer and
+    Newton iteration, so a re-run that reaches the deadline stops at its next check, and the
+    first's not-converged answer stands as it is, with its own counts (the re-run's iterations
+    are not counted: they are lost with the exception), never a deadline error in its place: a
+    solve's own result is unchanged. Its time still comes out of the request's budget, so later
+    work of the same request (a system curve's further points, a goal seek's further trials, a
+    pump group's further curves) can reach the deadline sooner and be reported as not computed,
+    as any work past the deadline is. Within one API request (or one call outside a request),
+    solves run again only until its runs again without a converged answer that stands outnumber
+    those that converged by two, or one runs out of time (``RerunBound``; the slice's review, F4:
+    a comb of 100 nearly closed gates behind one, 306 components, ran again at each of its
+    /system-curve's 41 points, 0.38 s on 1.6.6, and ran out of the whole 45 s, 25 or 26 of its
+    points not computed; F4-F1). Only failing solves with a bridgeable singular step re-run (6 of
+    the 9,000 fuzz seeds with SkylakeX's OpenBLAS kernel, 5 with Haswell's, in the measurement);
+    a client that has gone still cancels it (SolveCancelledError is not caught)."""
+    steps = BridgeSteps(take=True)
+    try:
+        again = runs(steps, (first.outer_iterations, first.inner_iterations))
+    except SolveDeadlineError:
+        _restore_laws(built, first)
+        return replace(first, bridge_rerun="out_of_time")
+    outcome: BridgeRerun = "first_stands"
+    total, of_again = first.runs + again.runs, again.runs  # every run counted
+    if again.converged or (_ends_singular(first) and not _ends_failed(again)):
+        if steps.unresolved:
+            outcome = "unresolved"
+        elif not again.converged:
+            return replace(again, bridge_rerun="its_reason", runs=total, rerun_runs=of_again)
+        elif _pressures_finite(built, again):
+            return replace(again, bridge_rerun="converged", runs=total, rerun_runs=of_again)
+        else:
+            outcome = "overflow"
+    _restore_laws(built, first)
+    return replace(
+        first,
+        outer_iterations=again.outer_iterations,
+        inner_iterations=again.inner_iterations,
+        bridge_rerun=outcome,
+        bridge_unresolved=tuple(steps.unresolved) if outcome == "unresolved" else (),
+        runs=total,
+        rerun_runs=of_again,
+    )
+
+
+def _pressures_finite(built: BuiltNetwork, outcome: OuterLoopResult) -> bool:
+    """Whether every total pressure ρ g (H − z) that the EGLs H of ``outcome``'s answer give at
+    the network's nodes with a head (NaN: closed off), and the difference of the largest and
+    the least, is a finite number (the slice's review, F3). Not so, the result would report its
+    nodes' pressures and a valve's pressure drop as '-inf Pa' in words and null for the declared
+    numbers: an EGL of −1e306 m in water (c = 1e306 s²/m⁵ before 1 m³/s out) is finite, ρ g times
+    it is not. Every static pressure is ρ g (H − z) less the port's dynamic pressure, finite at
+    the flows of a converged answer."""
+    heads = np.asarray(outcome.gga.heads, dtype=np.float64)
+    known = ~np.isnan(heads)
+    if not np.any(known):
+        return True
+    z = np.array([node.elevation for node in built.network.nodes], dtype=np.float64)
+    with np.errstate(over="ignore", invalid="ignore"):
+        p = built.fluid.density * built.g * (heads[known] - z[known])
+        spread = float(np.max(p)) - float(np.min(p))
+    return bool(np.all(np.isfinite(p))) and math.isfinite(spread)
+
+
+def _ends_singular(outcome: OuterLoopResult) -> bool:
+    """Whether the message reports an inner solve stopped on a singular Newton step (``SINGULAR``,
+    the solve the result reports)."""
+    reported = outcome.residual_solve.message
+    return reported.startswith(SINGULAR) and reported in outcome.message
+
+
+def _ends_failed(outcome: OuterLoopResult) -> bool:
+    """Whether the message reports an inner solve that failed (a singular step, a divergence, its
+    iteration limit): it quotes the message of the solve the result reports, which did not
+    converge. Not where the loop's own rules end it (no steady state carrying an assigned flow,
+    over-control, statuses that oscillate), whose inner solve converged or is not quoted."""
+    reported = outcome.residual_solve
+    return not reported.converged and reported.message in outcome.message
+
+
+def _restore_laws(built: BuiltNetwork, outcome: OuterLoopResult) -> None:
+    """Put back the branch laws of ``outcome``'s trackers in the network (``_set_laws``), where
+    a later run changed them and ``outcome``'s answer stands."""
+    for tracker in outcome.branches.values():
+        _set_laws(built, tracker, tracker.solution)
+
+
+def _held_head_note(built: BuiltNetwork, outcome: OuterLoopResult) -> OuterLoopResult:
+    """Where the answer that stands did not converge, its message with each active PRV or PSV
+    named before it whose active inner solve diverged on its held head z + p/(ρ g), or on an
+    energy balance at that head, and which the loop left out of that state
+    (``OuterLoopResult.held_divergences``; proposal solver-limits.md §5 SB-4, method 1.6.7). The
+    cause is the pressure head p/(ρ g) of its setpoint, which overflows at the schema's bounds
+    (−1e5 Pa(g) in a fluid below about 5.67e-305 kg/m³, 1e8 Pa(g) below about 5.67e-302 kg/m³),
+    or lies at the largest double with the balance at it overflowing (the design review's
+    wording: the head, not the density); a valve whose setpoint head is not beyond half the
+    largest double is not named (``_setpoint_head_overflows``; the slice's review, C2-3). "PRV
+    'V1' could not be solved active: the pressure head p/(ρ g) of its setpoint, p = -100000 Pa(g)
+    at ρ = 5e-305 kg/m³, is above the largest floating-point number, 1.79769e+308 m, in
+    magnitude, and the solve with it active diverged (that solve's message); the solve ends with
+    it closed: " and the message, several such notes joined by "; ". The final reason is
+    unchanged after them. Refusal was rejected: such a valve between two reservoirs converges
+    with a meaningful answer, and a held head at the largest double is finite. No text prints
+    'inf'."""
+    if outcome.converged or not outcome.held_divergences:
+        return outcome
+    notes: list[str] = []
+    for cid, failed in sorted(outcome.held_divergences.items()):
+        control = outcome.controls.get(cid)
+        if control is None or control.status is Status.ACTIVE:
+            continue
+        valve = built.valves[cid].component
+        assert isinstance(valve, ControlValve)
+        notes.append(
+            f"{valve.valve_type.upper()} '{cid}' could not be solved active: "
+            f"{setpoint_head_words(built, valve)}, and the solve with it active diverged "
+            f"({failed.message}); the solve ends with it {control.status.value}"
+        )
+    if not notes:
+        return outcome
+    return replace(outcome, message="; ".join(notes) + ": " + outcome.message)
+
+
+def setpoint_head_words(built: BuiltNetwork, valve: ControlValve) -> str:
+    """The pressure head p/(ρ g) of a PRV's or PSV's setpoint, the term of its held head
+    z + p/(ρ g) + v²/(2g) (``active_state``) that overflows at the schema's bounds, in words
+    (proposal solver-limits.md §5 SB-4; ``_held_head_note`` and the trace): "the pressure head
+    p/(ρ g) of its setpoint, p = -100000 Pa(g) at ρ = 5e-305 kg/m³, is above the largest
+    floating-point number, 1.79769e+308 m, in magnitude", or "…, is -1.79769e+308 m" where it is
+    a finite number. No text prints 'inf'."""
+    density = built.fluid.density
+    head = valve.setpoint / (density * built.g)
+    size = (
+        f"is {head:.6g} m"
+        if math.isfinite(head)
+        else "is above the largest floating-point number, "
+        f"{float(np.finfo(np.float64).max):.6g} m, in magnitude"
+    )
+    return (
+        f"the pressure head p/(ρ g) of its setpoint, p = {valve.setpoint:g} Pa(g) at "
+        f"ρ = {density:g} kg/m³, {size}"
+    )
+
+
+def _held_heads_diverged(
+    built: BuiltNetwork, controls: dict[str, Control], result: GgaResult
+) -> list[str]:
+    """The active PRVs and PSVs of a failed inner solve that diverged on the head each holds: its
+    held head not a finite number (``gga.NonFiniteLaw`` 'held head'), or an energy balance at
+    the head it holds not one (``gga.NonFiniteBalance``, fixed by it), where the pressure head
+    of its setpoint can be why (``_setpoint_head_overflows``); each once, in the order the solve
+    names them (proposal solver-limits.md §5 SB-4; ``_held_head_note``)."""
+    named = [x.element_id for x in result.nonfinite_laws if x.value == "held head"]
+    named += [
+        holder
+        for x in result.nonfinite_balances
+        for holder in (x.start_holder, x.end_holder)
+        if holder is not None
+    ]
+    found: list[str] = []
+    for cid in named:
+        data = built.valves.get(cid)
+        control = controls.get(cid)
+        if (
+            cid not in found
+            and data is not None
+            and isinstance(data.component, ControlValve)
+            and data.component.valve_type in ("prv", "psv")
+            and control is not None
+            and control.status is Status.ACTIVE
+            and _setpoint_head_overflows(built, data.component)
+        ):
+            found.append(cid)
+    return found
+
+
+def _setpoint_head_overflows(built: BuiltNetwork, valve: ControlValve) -> bool:
+    """Whether the pressure head p/(ρ g) of a PRV's or PSV's setpoint can itself be why its held
+    head z + p/(ρ g) + v²/(2g), or an energy balance at that head, is not a finite number: it is
+    not one, or it exceeds half the largest double in magnitude (the slice's review, C2-3 and
+    F5). |a − b| ≤ |a| + |b|, so a sum or difference of two heads overflows only if one of them
+    exceeds half the largest double; below that, the overflow came from another term, the
+    velocity head v²/(2g) at a flow that ran away (the review's fuzz seeds 34 and 211, at flows of
+    9.3e185 and 1.9e203 m³/s, a PSV at 5.1088 m and a PRV at 20.4352 m, both named before as if
+    their setpoint were the cause), and the valve is not named for it. 4a and 4b (not a finite
+    number) and 4e (−1.79769e308 m) are named."""
+    head = valve.setpoint / (built.fluid.density * built.g)
+    return not math.isfinite(head) or abs(head) > float(np.finfo(np.float64).max) / 2.0
 
 
 def _outer_loop(
@@ -2024,11 +3101,52 @@ def _outer_loop(
     forced_links: Mapping[int, float] | None,
     forwarded: set[str] | None,
     spent: tuple[int, int] = (0, 0),
+    searches: dict[str, FirstRunningPoint] | None = None,
+    bridges: BridgeSteps | None = None,
 ) -> OuterLoopResult:
-    """``run_outer_loop``'s loop. ``forwarded``: filled with the retried pumps solved once more
+    """``run_outer_loop``'s loop. ``bridges``: whether every inner solve of the run, its search's
+    solves at fixed flows and closed trials included, takes bridge steps, and the run's record
+    (``gga.BridgeSteps``; proposal solver-limits.md §5 SB-1), which its closed trials share and
+    to which its search's solves add their counts alone (``_first_running_point``); None for
+    neither.
+    ``forwarded``: filled with the retried pumps solved once more
     from their curve's highest point's flow (``_forward_flow``; method 1.6.6); None to take no
     such step (1.6.5's loop). ``spent``: the outer and Newton iterations of a run before this
-    one, which the counts this run reports include."""
+    one, which the counts this run reports include. ``searches``: filled with the pumps whose
+    open state this run starts from the first crossing of their own head balance
+    (``_first_running_point``; method 1.6.7), where it finds one; None to search for none (1.6.6's
+    loop). A pump is searched at most once per run, at one of three points (proposal
+    solver-limits.md §4, T1 to T3):
+    - at a retry (``_no_fixed_point``) of that pump alone, with no pump held in the same step (a
+      search there discarded the held pump's start, measured), its open state started from the
+      crossing's solution in place of zero flow through it;
+    - where the loop would return converged with exactly one open fixed-speed pump on a curve
+      that rises at zero flow at |Q| ≤ Qtol, not forced, both its sides reached from a reservoir
+      or reference node (``_boundary_head_across``), and no retried pump left there
+      (``_forward_flow``'s case): the balance at the tie it does not keep (CLAUDE.md D9), reached
+      straight from Newton's start, by the linear solve's last bits (the design review's tie line
+      beside a Crane-tee ladder); the loop goes on from the crossing's solution;
+    - where the loop would return converged with no such open pump and exactly one closed
+      fixed-speed pump on a curve that rises at zero flow, not forced, both its sides reached from
+      a reservoir or reference node, whose own rule saw the head across it within the closed
+      tie's band of its shutoff head (``_closed_at_tie``): whether that rule re-opened it
+      (gain ≤ s²H₀(0)) may have been decided by round-off, the linear solve's last bits (the
+      design review's A-2 line splits) or the inputs' doubles (the review of slice A,
+      CORRECTNESS-1); it is re-opened, the loop goes on from the crossing's solution, and for the
+      rest of the run its rule re-opens it within the band (``closed_ties``, ``_update_controls``'
+      ``tied``), so that it is held at its crossing where its rule closes it there by its head. A
+      genuine offset above the band keeps CS-2's held-at-no-flow state.
+    The pumps of the last two points are counted only with both sides so reached, before the
+    'exactly one': a pump in a closed-off section is at no tie and never blocks one that is. The
+    first point takes no such test: the retry is 1.6.5's, decided on the pump's own rule having
+    closed it on reverse flow in the cycle, so that it carried flow there, and the search only
+    chooses where its open state starts, its own solves reading a head only where there is one
+    (``_first_running_point``). Measured, every one of the 1,478 searches at a retry in the 1.6.6
+    review's families with both kernels had a head across the pump from the fixed heads in the
+    solve that decided it.
+    Speed-controlled pumps (CLAUDE.md D11) are never searched. ``OuterLoopResult.missed`` and
+    ``forwarded`` record the searches that found no crossing and the pumps solved from their
+    curve's highest point's flow, and ``triggers`` why each pump was searched (CLAUDE.md D10)."""
     controls = initial_controls(built, forced_flows, open_valves=open_valves, held_open=held_open)
     branches = initial_branches(built)
     forced = dict(forced_flows or {})
@@ -2069,6 +3187,67 @@ def _outer_loop(
     """The fixed-speed pump tests of each state's latest solve (``_update_controls``)."""
     state_flows: dict[StatusVector, FloatArray] = {}
     """The flows of each state's latest converged solve."""
+    searched: dict[str, FirstRunningPoint | None] = {}
+    """Every pump searched in this run and what its search found (``_first_running_point``)."""
+    missed: dict[str, SearchMiss] = {}
+    """The pumps whose search in this run found no crossing (``OuterLoopResult.missed``)."""
+    closed_ties: dict[str, float] = {}
+    """The pumps this run re-opened at the closed tie, and the head across each closed
+    (``OuterLoopResult.closed_ties``): their rule re-opens them within the band for the rest of
+    the run (``_update_controls``' ``tied``)."""
+    triggers: dict[str, SearchTrigger] = {}
+    """Why each pump this run searched was searched (``OuterLoopResult.triggers``)."""
+    held_divergences: dict[str, GgaResult] = {}
+    """The active PRVs and PSVs whose active solve diverged on the head they hold
+    (``OuterLoopResult.held_divergences``)."""
+
+    def search(pump_id: str, trigger: SearchTrigger) -> FirstRunningPoint | None:
+        """The first crossing of the pump's own head balance (``_first_running_point``), its
+        Newton iterations counted; a pump searched before in this run gets the same answer
+        again, which depends on nothing the run has changed. Its solves at fixed flows set the
+        branches' leg laws of the network to their own: those of this run's trackers are put
+        back (``_set_laws``), as after a closed trial, so the search leaves only its counts.
+        ``trigger`` says why it is searched; its solves at fixed flows are charged to the curve's
+        ``search_allowance``, if any."""
+        nonlocal inner
+        if pump_id in searched:
+            return searched[pump_id]
+        triggers[pump_id] = trigger
+        try:
+            outcome, spent_inner = _first_running_point(
+                built,
+                pump_id,
+                forced=forced,
+                links_forced=links_forced,
+                open_valves=open_valves,
+                held_open=held_open,
+                tolerance=tolerance,
+                max_iterations=max_iterations,
+                bridges=bridges,
+            )
+        finally:
+            for tracker in branches.values():
+                _set_laws(built, tracker, tracker.solution)
+        inner += spent_inner
+        allowance = _allowance.get()
+        if allowance is not None:
+            allowance.spent += outcome.solves
+        found = outcome if isinstance(outcome, FirstRunningPoint) else None
+        searched[pump_id] = found
+        if isinstance(outcome, SearchMiss):
+            missed[pump_id] = outcome
+        if found is not None and searches is not None:
+            searches[pump_id] = found
+        return found
+
+    def retried_alone(pump_id: str, solve: GgaResult) -> SearchTrigger:
+        return SearchTrigger("retry", float(solve.flows[controls[pump_id].link]))
+
+    def zero_flow(pump_id: str, solve: GgaResult) -> SearchTrigger:
+        return SearchTrigger("zero_flow", float(solve.flows[controls[pump_id].link]))
+
+    def closed_tie(pump_id: str, solve: GgaResult) -> SearchTrigger:
+        return SearchTrigger("closed_tie", float(solve.flows[controls[pump_id].link]))
 
     def solved_before(changes: dict[str, Status]) -> bool:
         """Whether these status changes lead to a state already solved (``_level_changes``)."""
@@ -2089,6 +3268,7 @@ def _outer_loop(
         held: dict[str, HeldPump] | None = None,
     ) -> OuterLoopResult:
         assert result is not None
+        _settle_ties(bridges, converged, controls, closed_ties, searched)
         return OuterLoopResult(
             result,
             states,
@@ -2101,6 +3281,12 @@ def _outer_loop(
             branches,
             failed_solve=failed_solve,
             held_pumps=held or {},
+            searches=dict(searches or {}),
+            closed_ties=dict(closed_ties),
+            missed=dict(missed),
+            forwarded=tuple(sorted(forwarded or ())),
+            triggers=dict(triggers),
+            held_divergences=dict(held_divergences),
         )
 
     solved_statuses: list[tuple[Status, ...]] = []
@@ -2124,8 +3310,12 @@ def _outer_loop(
             tolerance=tolerance,
             max_iterations=max_iterations,
             initial_flows=flows,
+            bridges=bridges,
         )
         inner += result.iterations
+        if not result.converged:
+            for cid in _held_heads_diverged(built, controls, result):
+                held_divergences.setdefault(cid, result)  # SB-4 (``_held_head_note``)
         if not result.converged and retry_words is not None:
             return finish(outer, False, *retry_words)  # the retried open state has no solution
         retry_words = None
@@ -2162,8 +3352,19 @@ def _outer_loop(
                 # the solve stopped at its iteration limit still converging, the words say so
                 # (proposal loose-ends.md §3 CS-3), unless the message also says that no steady
                 # state exists (``_converging``, as below); at the cap they stay the solve's own.
+                # Where status rules govern elements, the words name the statuses reached
+                # (``_ruled``; proposal solver-limits.md §3 D4b), and where the loop updates
+                # crane-model branches' losses (``branches``, ``initial_branches``), the branch
+                # losses reached (the review of slice D, finding D4b-branch-updates).
                 decline = _converging(result, note) if counted < MAX_OUTER_ITERATIONS else None
-                tail = f"; {_converging_words(decline, '')}" if decline is not None else ""
+                tail = (
+                    "; "
+                    + _converging_words(
+                        decline, "", statuses=_ruled(controls), branch_losses=bool(branches)
+                    )
+                    if decline is not None
+                    else ""
+                )
                 return finish(outer, False, note + result.message + tail, named)
             if not opened[0]:
                 members = opened[1]
@@ -2206,7 +3407,16 @@ def _outer_loop(
         if not (sequential and changed):
             record: dict[str, PumpTest] = {}
             updates = _update_controls(
-                built, result, controls, states, solved_before, branches, held_pumps, record
+                built,
+                result,
+                controls,
+                states,
+                solved_before,
+                branches,
+                held_pumps,
+                record,
+                closed_ties,
+                bridges=bridges,
             )
             pump_tests[history[-1]] = record
             if single and len(set(updates)) > 1:
@@ -2243,6 +3453,8 @@ def _outer_loop(
                     result.flows,
                     tolerance=tolerance,
                     max_iterations=max_iterations,
+                    tied=closed_ties,
+                    bridges=bridges,
                 )
                 held[pid] = trial.held
                 inner += trial.iterations
@@ -2281,6 +3493,66 @@ def _outer_loop(
                 for cid in stuck:
                     forwarded.add(cid)
                     flows[controls[cid].link] = _forward_flow(built, cid)
+                history = [_vector(controls, branches)]
+                continue
+            zero = (
+                []
+                if searches is None
+                else [
+                    cid
+                    for cid, c in sorted(controls.items())
+                    if c.kind == "pump"
+                    and not c.fixed
+                    and cid not in forced
+                    and cid not in searched
+                    and c.status is Status.OPEN
+                    and built.pumps[cid].control is None
+                    and _rises_at_zero_flow(built, cid)
+                    and abs(float(result.flows[c.link])) <= QTOL
+                    and _boundary_head_across(built, result, cid) is not None
+                ]
+            )
+            if (
+                len(zero) == 1
+                and (found := search(zero[0], zero_flow(zero[0], result))) is not None
+            ):
+                # An open pump at zero flow on a curve that rises there, with a head across it
+                # from the fixed heads: the balance at the tie it does not keep (CLAUDE.md D9),
+                # reached straight from Newton's start, by the linear solve's last bits. Go on
+                # from its first crossing (method 1.6.7). A pump in a closed-off section is not
+                # counted (``_boundary_head_across``), so it never blocks a pump at a tie.
+                flows = np.asarray(found.flows, dtype=np.float64).copy()
+                history = [_vector(controls, branches)]
+                continue
+            tie = (
+                []
+                if searches is None or zero
+                else [
+                    cid
+                    for cid, c in sorted(controls.items())
+                    if c.kind == "pump"
+                    and not c.fixed
+                    and cid not in forced
+                    and cid not in searched
+                    and c.status is Status.CLOSED
+                    and built.pumps[cid].control is None
+                    and _rises_at_zero_flow(built, cid)
+                    and _closed_at_tie(built, cid, tests.get(cid))
+                    and _boundary_head_across(built, result, cid) is not None
+                ]
+            )
+            if len(tie) == 1 and (found := search(tie[0], closed_tie(tie[0], result))) is not None:
+                # A closed pump on a curve that rises at zero flow, the head across it within
+                # round-off of its shutoff head: whether its rule re-opened it was decided by the
+                # linear solve's last bits (the closed tie, proposal solver-limits.md §4 T3).
+                # Re-open it and go on from its first crossing (method 1.6.7). For the rest of
+                # the run its rule is the tie's (``tied``); in a run taking bridge steps, the
+                # round-off record of the test it re-opens it from is settled at the run's end
+                # (``_settle_ties``).
+                closed_ties[tie[0]] = tests[tie[0]].gain
+                controls[tie[0]].status = Status.OPEN
+                states = link_states(built, controls, branches, forced, links_forced)
+                flows = np.asarray(found.flows, dtype=np.float64).copy()
                 history = [_vector(controls, branches)]
                 continue
             _fill_held_pairs(built, branches, result)
@@ -2405,6 +3677,16 @@ def _outer_loop(
                     retried.add(cid)
                     link = controls[cid].link
                     start[link] = max(float(start[link]), 0.0)
+                if (
+                    searches is not None
+                    and len(retry) == 1
+                    and not hold
+                    and controls[retry[0]].kind == "pump"  # a fixed-speed pump's own balance
+                    and (found := search(retry[0], retried_alone(retry[0], result))) is not None
+                ):
+                    # One pump retried, none held: its open state starts from the first crossing
+                    # of its own head balance, not from zero flow through it (method 1.6.7).
+                    start = np.asarray(found.flows, dtype=np.float64).copy()
                 if retry:
                     retry_words = words, named
                 history = [_vector(controls, branches)]
@@ -2469,9 +3751,11 @@ def _no_fixed_point(
     reverse flow alone and re-opened when closed: a Newton solve from the default start can land
     on a reverse-flow root of the start tangent extended below Q = 0, which a pump that can only
     start forward (the head across it at zero flow within its shutoff head) does not reach. Their
-    open state is solved once more from zero flow through them (``run_outer_loop``), once per
-    pump (``retried``); where that ends with the pump open at zero flow, once more from its
-    curve's highest point's flow (``_forward_flow``; method 1.6.6)."""
+    open state is solved once more (``_outer_loop``), once per pump (``retried``): where the step
+    retries one pump and holds none, from the first crossing of its own head balance at the
+    scanned flows (``_first_running_point``; method 1.6.7); otherwise, or where that search finds
+    no crossing, from zero flow through them, and where that ends with the pump open at zero flow,
+    once more from its curve's highest point's flow (``_forward_flow``; method 1.6.6)."""
     hold: list[str] = []
     retry: list[str] = []
     for cid in members:
@@ -2521,10 +3805,269 @@ def _forward_flow(built: BuiltNetwork, pump_id: str) -> float:
     which differ between processors' math libraries: on 1.6.5 the two-maxima line at R2 32 m ran
     at 0.0 m³/s with OpenBLAS's AVX2 kernels and at 0.01235 m³/s with the default ones (CI's
     runners split). Only where the retry ends there is the pump started forward; elsewhere the
-    retry's answer stands unchanged."""
+    retry's answer stands unchanged.
+
+    Since method 1.6.7 a retry of one pump with none held starts from the first crossing of its
+    own head balance at the scanned flows (``_first_running_point``), so this step is left for the
+    retries that search does not start: two pumps retried at once, one retried beside a hold, one
+    whose search found no crossing, and the runs with no search (``run_outer_loop``). From
+    s x_peak, where dH/dQ = 0, the GGA Jacobian's floor on a running pump's slope makes Newton's
+    first step long, and it can pass the first root (proposal solver-limits.md §4)."""
     pump = built.pumps[pump_id]
     peak = pump.curve.highest_point(pump.component.speed)
     return 0.0 if peak is None else peak.flow
+
+
+def _rises_at_zero_flow(built: BuiltNetwork, pump_id: str) -> bool:
+    """Whether the pump's curve rises at zero flow at its speed, dH/dQ > 0 at Q = 0: zero flow
+    can then balance it at its shutoff head, a balance it does not keep (CLAUDE.md D9)."""
+    pump = built.pumps[pump_id]
+    return pump.curve.head(0.0, pump.component.speed)[1] > 0.0
+
+
+def _boundary_head_across(built: BuiltNetwork, result: GgaResult, pump_id: str) -> float | None:
+    """EGL_d − EGL_s across a pump in the solve ``result``, m, where both its ports reach a
+    reservoir or reference node through open elements; None where a port does not: closed off
+    (``GgaResult.isolated_nodes``, flagged ISOLATED_SECTION, whose heads are NaN), in a
+    disconnected section (unsolved, NaN), or in a floating one (a level that no fixed head sets).
+
+    The second and third triggers of the search (``_outer_loop``) are ties: the head the
+    network puts across the pump at zero flow equals its shutoff head s²H₀(0) to round-off. Only
+    a pump with this head can be at one. Inside a closed-off section the status rules see the
+    zero-flow head differences of the section (``closed_off_sections``), which put exactly
+    s²H₀(0) across an open pump there by its own law, not a tie; and the search's solves at fixed
+    flows, which start from the initial state, solve another network around it. Measured on the
+    1.6.6 review's five families with both kernels (the review of slice A): counted, such a pump
+    in the Crane-tee parallels (PA between two tee legs held at zero flow) was searched 39 times.
+    10 searches found no crossing, in 13 solves and about 1,000 to 1,300 Newton iterations each,
+    the head across PA there 0.49 m above its shutoff head. The other 29 came back to 1.6.6's
+    state, 23 of them not to its bits (flows within 1.4e-10 relative, or a PUMP_FLOW_REVERSAL
+    flag on PA, which has no result). Not counted, those 23 answers are 1.6.6's bit for bit, no
+    other answer changes, and every search at a tie that changed an answer is kept.
+
+    At a tie the head across an open pump at |Q| ≤ Qtol is within its link's energy tolerance of
+    s²H₀(Q/s) by the solve's own stop test, so no band about s²H₀(0) is added: every open rising
+    pump at zero flow with such a head at a convergence check in those families (106, the 34 at a
+    tie and 72 series pumps dead-headed behind a closed one) was within 1.9e-13 m of s²H₀(0),
+    against a tolerance of at least 1e-7 m, and a band would remove none of them."""
+    net = built.network
+    pump = built.pumps[pump_id]
+    suction, discharge = net.node_index[pump.suction], net.node_index[pump.discharge]
+    floating = set(result.floating_nodes)
+    if suction in floating or discharge in floating:
+        return None
+    head = float(result.heads[discharge] - result.heads[suction])
+    return head if math.isfinite(head) else None
+
+
+def _closed_at_tie(built: BuiltNetwork, pump_id: str, test: PumpTest | None) -> bool:
+    """Whether a closed fixed-speed pump's own rule, applied at the latest solve (``test``), saw
+    the head across it within the closed tie's band of its shutoff head (``at_closed_tie``). With
+    no test its rule saw no head (a side of it closed off or beside a disconnected section,
+    re-tested by ``zero_flow_openings`` and ``disconnected_openings``), and it is no tie: in the
+    1.6.6 review's families every closed rising pump at convergence with no test (690 over both
+    kernels' runs) had no finite head across it either (the T3 measurement). A test made with both
+    ports in one closed-off or floating section reads that section's head differences
+    (``_update_controls``), not a head from the fixed heads: the trigger also asks for one
+    (``_boundary_head_across``)."""
+    if test is None:
+        return False
+    pump = built.pumps[pump_id]
+    return at_closed_tie(test.gain, pump.curve.shutoff_head(pump.component.speed))
+
+
+class _NoHeadError(Exception):
+    """A solve of ``_first_running_point`` at a fixed flow has no head across the pump."""
+
+
+def _first_running_point(
+    built: BuiltNetwork,
+    pump_id: str,
+    *,
+    forced: Mapping[str, float],
+    links_forced: Mapping[int, float],
+    open_valves: bool,
+    held_open: Collection[str],
+    tolerance: float,
+    max_iterations: int,
+    bridges: BridgeSteps | None = None,
+) -> tuple[FirstRunningPoint | SearchMiss, int]:
+    """The first crossing at the scanned flows of a fixed-speed pump's own head balance, its
+    open state's start (method 1.6.7; proposal solver-limits.md §4; CLAUDE.md D9: a pump started
+    from rest reaches the lowest stable root). Returns (the crossing, or a SearchMiss saying why
+    none was found, the Newton iterations of every solve it ran).
+
+    The balance is m(Q) = s² H₀(Q/s) − (EGL_d − EGL_s), its right side from the network solved with
+    the pump's flow fixed at Q, as for its system curve (``run_outer_loop`` with ``forced_flows``):
+    every other element follows its rules, with the caller's own forced flows, forced links, open
+    valves and held-open valves, and with no search (``search=False``), so searches never nest; each
+    takes bridge steps as the calling run does (``bridges``, its record, ``gga.BridgeSteps``; None:
+    none taken), so a run again with bridge steps never nests either (proposal solver-limits.md §5
+    SB-1). They keep a record of their own, and only its counts join the calling run's, every
+    field of ``gga.BridgeSteps`` read so (the merge review of slices A and C, finding 2):
+    ``take``, the calling run's; ``available``, the singular steps met on which a bridge step was
+    available and not taken, added, since these solves are inner solves of the run and the run
+    again is due where any of them met one, as before; ``taken``, added, so that the bridge steps
+    the answer's counts include are all named (``OuterLoopResult.bridge_steps``, the methods
+    item); ``unresolved``, dropped: a rule decided within round-off in a state solved with the
+    pump's flow fixed is a hypothetical state's, not the answer's. The run goes on from the
+    crossing's flows (or, with none found, where it was), every rule applied again to its own
+    solves, and its final pass's rules are checked in its own record; the crossing only chooses
+    where the open state starts. As merged, they shared the run's record: R1 → a gate at Cv 1e-6
+    → a check valve → the two-maxima pump at the tie → R2, beside a plugged gate, recorded the
+    check valve at the EGLs of −1.1e15 m that the pump's fixed flow put beyond the gate, and its
+    run again, converged with or without the search, did not stand. Scan: the flows of the
+    curve's points at speed s (after zero flow), with SEARCH_PARTS − 1 more inside each piece
+    between points where the curve rises; the first scanned flow with m ≤ 0 closes the bracket,
+    its neighbour below opens it. Where the first scanned flow already has m ≤ 0, it is halved
+    toward zero flow, at most SEARCH_HALVINGS times, until m > 0. Refine: Brent's method
+    (scipy.optimize.brentq, xtol SEARCH_XTOL × s x_last) on the scan's values at the bracket's
+    ends, which have the signs that bracket a crossing (a solve from another start converges
+    within tolerance, not to the same bits), every further solve started from the solution at the
+    bracket's low end (``_warm_start``). Only the first scanned flow is
+    solved from the network's initial state: each later scanned flow starts from the solve at the
+    flow before it, and each halving from the solve at twice its flow (the review of slice A,
+    ADVERSARIAL-1: from the initial state each halving cost about a whole solve, 13 solves' worth
+    where zero flow is the balance the pump keeps and every halving has m ≤ 0, and beside a 100-rung
+    Crane ladder the request ran out of its 45 s budget).
+
+    A SearchMiss where no scanned flow has m ≤ 0 (no crossing within the curve's points,
+    'no_crossing'), where the halvings find no m > 0 ('halvings'), or where a solve at a fixed flow
+    has no head ('no_head'): it does not converge, the pump's link is starved, its head is not
+    finite, or its sides lie on different free levels (as a system-curve point reads it). Then the
+    caller's path of 1.6.6 runs unchanged, and the trace and the methods summary say why the search
+    found none (CLAUDE.md D10).
+
+    What it finds is the first crossing at the scanned flows: a stable root and the next,
+    unstable, one inside one scanned part leave m > 0 at both its ends, and a later crossing is
+    found (the design review's scan-miss line). A certified scan is in Later (§7)."""
+    steps = BridgeSteps(take=bridges is not None and bridges.take)
+    try:
+        return _scan_and_refine(
+            built,
+            pump_id,
+            forced=forced,
+            links_forced=links_forced,
+            open_valves=open_valves,
+            held_open=held_open,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            steps=steps,
+        )
+    finally:
+        if bridges is not None:  # its counts alone (above)
+            bridges.available += steps.available
+            bridges.taken += steps.taken
+
+
+def _scan_and_refine(
+    built: BuiltNetwork,
+    pump_id: str,
+    *,
+    forced: Mapping[str, float],
+    links_forced: Mapping[int, float],
+    open_valves: bool,
+    held_open: Collection[str],
+    tolerance: float,
+    max_iterations: int,
+    steps: BridgeSteps,
+) -> tuple[FirstRunningPoint | SearchMiss, int]:
+    """``_first_running_point``'s scan and refinement, its solves at fixed flows recording in
+    ``steps``, the search's own record."""
+    pump = built.pumps[pump_id]
+    s = pump.component.speed
+    link = pump.link_index
+    net = built.network
+    suction, discharge = net.node_index[pump.suction], net.node_index[pump.discharge]
+    xs = [p.flow * s for p in pump.curve.points.points]
+    if xs[0] > 0.0:
+        xs = [0.0, *xs]
+    grid: list[float] = []
+    for x0, x1 in itertools.pairwise(xs):
+        parts = SEARCH_PARTS if pump.curve.head(x1, s)[0] > pump.curve.head(x0, s)[0] else 1
+        grid += [x0 + (x1 - x0) * j / parts for j in range(1, parts + 1)]
+    spent = 0
+    solves = 0
+    last = 0.0
+    """The last fixed flow solved."""
+
+    def evaluate(q: float, warm: OuterLoopResult | None) -> tuple[float, OuterLoopResult]:
+        """m(q) and the solve at q, started from ``warm``; _NoHeadError where it has no head."""
+        nonlocal spent, solves, last
+        last = q
+        outer = run_outer_loop(
+            built,
+            tolerance=tolerance,
+            max_iterations=max_iterations,
+            forced_flows={**forced, pump_id: q},
+            warm=warm,
+            open_valves=open_valves,
+            held_open=held_open,
+            forced_links=links_forced or None,
+            search=False,
+            bridges=steps,
+        )
+        spent += outer.inner_iterations
+        solves += 1
+        if not outer.converged:
+            raise _NoHeadError
+        gga = outer.gga
+        head = float(gga.heads[discharge] - gga.heads[suction])
+        floating = {v: i for i, nodes in enumerate(gga.floating_sections) for v in nodes}
+        if (
+            not math.isfinite(head)
+            or link in gga.starved_links
+            or floating.get(suction) != floating.get(discharge)
+        ):
+            raise _NoHeadError
+        return pump.curve.head(q, s)[0] - head, outer
+
+    try:
+        low: tuple[float, float, OuterLoopResult] | None = None
+        high: tuple[float, float, OuterLoopResult] | None = None
+        for q in grid:
+            value, outer = evaluate(q, None if low is None else low[2])
+            if value <= 0.0:
+                high = q, value, outer
+                break
+            low = q, value, outer
+        if high is None:
+            return SearchMiss("no_crossing", last, solves, spent), spent
+        if low is None:  # the first scanned flow is already past a crossing: look nearer zero
+            q = high[0]
+            for _ in range(SEARCH_HALVINGS):
+                q /= 2.0
+                value, outer = evaluate(q, high[2])  # from the solve at twice its flow
+                if value > 0.0:
+                    low = q, value, outer
+                    break
+                high = q, value, outer
+            if low is None:
+                return SearchMiss("halvings", last, solves, spent), spent
+        warm = low[2]
+        known = {low[0]: low[1:], high[0]: high[1:]}
+        """The solves at the bracket's ends, whose values have the signs that bracket it."""
+
+        def balance(q: float) -> float:
+            if q not in known:
+                known[q] = evaluate(q, warm)
+            return known[q][0]
+
+        root = float(
+            brentq(
+                balance,
+                low[0],
+                high[0],
+                xtol=SEARCH_XTOL * xs[-1],
+                rtol=4.0 * float(np.finfo(float).eps),
+            )
+        )
+        balance(root)
+        outer = known[root][1]
+    except _NoHeadError:
+        return SearchMiss("no_head", last, solves, spent), spent
+    flows = np.asarray(outer.gga.flows, dtype=np.float64).copy()
+    return FirstRunningPoint(root, flows, (low[0], high[0]), solves), spent
 
 
 def _held_start(
@@ -2587,6 +4130,8 @@ def _closed_state_holds(
     *,
     tolerance: float,
     max_iterations: int,
+    tied: Collection[str] = (),
+    bridges: BridgeSteps | None = None,
 ) -> ClosedTrial:
     """Whether a pump held running above its shutoff head (``_no_fixed_point``) could stay
     closed instead, with every other element in its final status: the network solved with it
@@ -2602,7 +4147,9 @@ def _closed_state_holds(
     owner's CS-2 choice). Where another element's rule changes its status (a pump in parallel
     that would run beyond its curve's highest point), that closed state does not hold, and the
     held state, which does, is kept; where a solve fails, or the branches' losses still change
-    after MAX_OUTER_ITERATIONS solves, closed is not shown to hold either.
+    after MAX_OUTER_ITERATIONS solves, closed is not shown to hold either. ``tied``: the pumps
+    re-opened at the closed tie, whose rule re-opens them within its band (``_update_controls``),
+    in the trial as in the loop.
 
     Returns the outcome (``ClosedTrial``), with the Newton iterations of all its solves. The
     trial updates only copies of the trackers, but the branch laws it solves with are the
@@ -2625,6 +4172,7 @@ def _closed_state_holds(
                 tolerance=tolerance,
                 max_iterations=max_iterations,
                 initial_flows=start,
+                bridges=bridges,
             )
             iterations += result.iterations
             if not result.converged:
@@ -2643,7 +4191,16 @@ def _closed_state_holds(
             return ClosedTrial(False, unsettled, result, settled, iterations)
         record: dict[str, PumpTest] = {}
         changed = _update_controls(
-            built, result, trial, states, None, settled, set(held) - {pump_id}, record
+            built,
+            result,
+            trial,
+            states,
+            None,
+            settled,
+            set(held) - {pump_id},
+            record,
+            tied,
+            bridges=bridges,
         )
         test = record.get(pump_id)
         gain = None if test is None else test.gain
@@ -2931,7 +4488,19 @@ def _returning_words(failed: GgaResult, where: str, note: str) -> str:
     )
 
 
-def _converging_words(decline: SteadyDecline, back: str) -> str:
+def _ruled(controls: dict[str, Control]) -> bool:
+    """Whether the network has an element whose status its rule decides: a pump, check valve,
+    relief valve or control valve whose status the user did not fix (``Control.fixed``; a pump
+    a system-curve solve forces is fixed too). Once a solve in the statuses reached converges,
+    the rules may change those statuses (proposal solver-limits.md §3 D4b,
+    ``_converging_words``), as the branch-loss updates may change the losses of the crane-model
+    branches the outer loop updates (``initial_branches``)."""
+    return any(not control.fixed for control in controls.values())
+
+
+def _converging_words(
+    decline: SteadyDecline, back: str, *, statuses: bool = False, branch_losses: bool = False
+) -> str:
     """The words on an inner solve that stopped at its iteration limit while still converging
     steadily (``gga.steady_decline``; proposal loose-ends.md §3 CS-3), after its message: the
     decline that shows it, its largest flow change's and, where its energy test failed and that
@@ -2942,27 +4511,66 @@ def _converging_words(decline: SteadyDecline, back: str) -> str:
     (``SteadyDecline.further``), naming what the estimate counts (the flow change alone where the
     energy test was met, both, or the energy residual alone where the flow change is within its
     stop) and that the residuals it does not count must also meet their tolerances, and no number
-    elsewhere, each last value it says would reach its tolerance printed apart from that tolerance
-    (``_apart``); then ``back`` (the status updates leading back to its state, ``_returning_words``;
-    "" where no control is active) and a suggestion to raise Maximum iterations, at most to the
-    schema's largest, whatever the estimate: where it goes past that largest value the words say so,
-    and still suggest the raise. Where Maximum iterations is that value already, they say so
-    instead."""
+    elsewhere, each window's first and last value printed so that it reads as a fall, and each
+    last value it says would reach its tolerance apart from that tolerance (``_window``); then
+    ``back`` (the status updates leading back to its state, ``_returning_words``; "" where no
+    control is active) and a suggestion to raise Maximum iterations, at most to the schema's
+    largest, whatever the estimate: where it goes past that largest value the words say so, and
+    still suggest the raise. Where Maximum iterations is that value already, they say so instead.
+
+    With no control active (``back`` ""), only the solve in the statuses and branch losses
+    reached is known to be converging. Where the network has elements whose statuses their rules
+    decide (``statuses``, ``_ruled``), the words say so, "the solve in the statuses reached", and
+    that once it converges the status rules may change those statuses: on assigned-flow fuzz
+    seeds 20072 at Maximum iterations 12, 20297 at 11 and 12, 20306 at 11 and 20865 at 11, that
+    solve converges with more iterations (in 12 to 18), and the project converges at no limit up
+    to 1,000: it ends with no steady state at every limit from 13 (20297) or 12 (20306, 20865) to
+    1,000, and 20072 ends at its iteration limit at 13 to 17, with no words that it was still
+    converging, and with no steady state from 18 to 1,000 (proposal solver-limits.md §3 D4b;
+    measured on 1.6.7 at every limit from 10 to 1,000). Where the outer loop updates the losses
+    of crane-model branches (``branch_losses``: its ``branches``, ``initial_branches``), the
+    words say "the solve in the branch losses reached", and that once it converges the
+    branch-loss updates may change those losses: ``test_m3_solve``'s crane wye with its
+    lateral's reservoir at 1,000 m stops at Maximum iterations 11 still converging, and at every
+    limit from 12 to 1,000 the wye's update finds a flow pattern with no cited correlation and
+    the solve ends unsupported (the review of slice D, finding D4b-branch-updates; with a crane
+    tee in its place the network converges from 12, once the updates have changed the tee's
+    losses). With both, "the solve in the statuses and branch losses reached", after which the
+    status and branch-loss updates may change them. With neither, the words are as before, and
+    true: nothing then changes the statuses or the losses."""
     largest = MAX_ITERATIONS_ALLOWED
     changes, further = decline.changes, decline.further
     flow_out = changes[-1] > decline.stop
-    # A last value that the estimate says would reach its tolerance, and that tolerance, print
-    # apart (``_apart``); a flow change within its stop tolerance prints at or below it.
-    last, stop = (
-        _apart(changes[-1], decline.stop)
-        if flow_out and further is not None
-        else (f"{changes[-1]:.3g}", f"{decline.stop:.3g}")
+    ruled = statuses and not back
+    losses = branch_losses and not back
+    # The window's first and last values print as a fall; a last value that the estimate says
+    # would reach its tolerance, and that tolerance, print apart; a flow change within its stop
+    # tolerance prints at or below it (``_window``).
+    first, last, stop = _window(
+        changes[0], changes[-1], decline.stop, apart=flow_out and further is not None
     )
+    # What the outer loop may still change once the solve converges, and the words that say so.
+    reached, after = {
+        (False, False): ("", ""),
+        (True, False): (
+            " in the statuses reached",
+            ", after which the status rules may change those statuses",
+        ),
+        (False, True): (
+            " in the branch losses reached",
+            ", after which the branch-loss updates may change those losses",
+        ),
+        (True, True): (
+            " in the statuses and branch losses reached",
+            ", after which the status and branch-loss updates may change them",
+        ),
+    }[(ruled, losses)]
+    solve = "the solve of this state" if back else f"the solve{reached}"
     words = (
-        f"the solve{' of this state' if back else ''} was still converging when it reached "
-        f"Maximum iterations ({decline.limit}): its largest flow change fell in each of its last "
-        f"{STEADY_DECLINE_ITERATIONS} iterations, from {changes[0]:.3g} m³/s to {last} m³/s, "
-        f"each time to {_below_one(_largest_ratio(changes))} or less of the one before"
+        f"{solve} was still converging when it reached Maximum iterations ({decline.limit}): its "
+        f"largest flow change fell in each of its last {STEADY_DECLINE_ITERATIONS} iterations, "
+        f"from {first} m³/s to {last} m³/s, each time to "
+        f"{_below_one(_largest_ratio(changes))} or less of the one before"
     )
     if not flow_out:
         words += f", ending within its stop tolerance ({stop} m³/s)"
@@ -2972,14 +4580,12 @@ def _converging_words(decline: SteadyDecline, back: str) -> str:
         "tolerances"
     )
     if energies is not None and energy_tol is not None:  # both or neither (``SteadyDecline``)
-        elast, etol = (
-            _apart(energies[-1], energy_tol)
-            if further is not None
-            else (f"{energies[-1]:.3g}", f"{energy_tol:.3g}")
+        efirst, elast, etol = _window(
+            energies[0], energies[-1], energy_tol, apart=further is not None
         )
         words += (
             ", and its largest energy residual fell in each of them too, from "
-            f"{energies[0]:.3g} m to {elast} m, each time to "
+            f"{efirst} m to {elast} m, each time to "
             f"{_below_one(_largest_ratio(energies))} or less of the one before"
         )
     if further is not None:
@@ -3004,13 +4610,51 @@ def _converging_words(decline: SteadyDecline, back: str) -> str:
     if decline.limit >= largest:
         advice = f"Maximum iterations is already the largest allowed ({largest})"
     elif further is not None and decline.limit + further > largest:
+        past = "though the estimate goes past it"
         advice = (
-            f"raising Maximum iterations to its largest ({largest}) may let it converge, though "
-            "the estimate goes past it"
+            f"raising Maximum iterations to its largest ({largest}) may let it converge "
+            f"({past}){after}"
+            if after
+            else f"raising Maximum iterations to its largest ({largest}) may let it converge, "
+            f"{past}"
         )
     else:
-        advice = f"raising Maximum iterations (at most {largest}) may let it converge"
+        advice = f"raising Maximum iterations (at most {largest}) may let it converge{after}"
     return f"{words}; " + ", and ".join(part for part in (back, advice) if part)
+
+
+def _window(first: float, last: float, tolerance: float, *, apart: bool) -> tuple[str, str, str]:
+    """A falling window's first and last values and the last's tolerance as the words print them
+    (``_converging_words``; proposal solver-limits.md §3 D6a): all three at one number of
+    significant digits, the fewest from three at which the first prints apart from the last, the
+    last as ``_apart`` would have it (not four figures ending in a 5, ``_past_a_five``) and, where
+    ``apart`` (words that say the last would reach its tolerance), apart from its tolerance.
+    Rounding is monotone and the first is above the last, so at that number of digits the first
+    prints above the last, the last above its tolerance where ``apart`` (the last above it) and at
+    or below it where the flow change is within its stop (the last at or below it). Printed each
+    on its own (the first at three digits beside the last as ``_apart`` printed it), a window that
+    fell by less than one three-digit step read as a rise, 'from 1.23e-05 m³/s to 1.23478e-05
+    m³/s' (first 1.23490e-05, last 1.23478e-05, stop 1.23477e-05: the design of D6), or as no
+    fall; and a print of the first chosen alone to lie above the last's print is not enough,
+    where the last's print rounds up past the first (1.2251e-05 reads 1.23e-05 at three beside a
+    first of 1.2252e-05, and 1.23416e-05 reads 1.2342e-05 apart from a stop of 1.2341e-05: the
+    review of D6). Ten iterations falling by less than one three-digit step (under 1 % in all) are
+    a slow, steady decline, each ratio above about 0.999, which ``gga.steady_decline`` lets pass
+    (STEADY_DECLINE_SLOW), and near the root before it (ratios of 0.9999 hold there too).
+    Where no print of 15 digits or fewer qualifies, the first prints as its ``repr``, the last as
+    ``_exact_enough``'s and the tolerance as its ``repr`` (``_apart``), or as the last where it is
+    the same double (a flow change at its stop tolerance): each reads back as its own double, and
+    reading back is monotone too, so the order holds."""
+    for digits in range(3, 16):
+        shown = (f"{first:.{digits}g}", f"{last:.{digits}g}", f"{tolerance:.{digits}g}")
+        if (
+            shown[0] != shown[1]
+            and not _past_a_five(shown[1])
+            and not (apart and shown[1] == shown[2])
+        ):
+            return shown
+    last_shown = _exact_enough(last)
+    return repr(first), last_shown, last_shown if tolerance == last else repr(tolerance)
 
 
 def _apart(value: float, tolerance: float) -> tuple[str, str]:
@@ -3021,26 +4665,60 @@ def _apart(value: float, tolerance: float) -> tuple[str, str]:
     (an energy residual of 1.0014e-7 m against a tolerance of 1e-7 m reads 1e-07 at three: a
     0.3048 m spool of CS-3 at Tolerance 1e-3 and Maximum iterations 256; round 5's review of CS-3,
     B1). Rounding is monotone, so the value prints above its tolerance. A print of the value whose
-    figures, trailing zeros aside, are four ending in a 5 is passed over: 3.315e-11 m³/s reads
-    3.32e-11 rounded to three, where the message's first part prints the same value as 3.31e-11
-    (the last flow change of a 0.3146 m spool at Tolerance 1e-9 and Maximum iterations 325,
-    3.3147e-11 m³/s; round 6's review of CS-3, N1), and 12250 is such a print (round 7's review,
-    R1). Any other print of it rounds, half up and half even alike, to its three-digit print: a
-    rounding boundary between the value and its print would be a nearer print. Where no print of
-    15 digits or fewer qualifies, each is the shortest string that reads back as it (``repr``),
-    which can itself be four figures ending in a 5 where the value is the double nearest such a
-    print (0.3125, or the double nearest 1.015e-14; none in any recorded solve; round 7's review,
-    R2). The ``repr`` of distinct doubles reads back as distinct doubles, and so do distinct
-    prints of 15 digits or fewer of normal doubles (above 2.2e-308; the stop tolerances are 1e-14
-    or more): in the subnormals 1e-321 and 9.98e-322 read back as one double (round 8's review,
-    N10), and at 16 digits 1e-11 and the double above it print apart and read back alike (round
-    6's review, N2)."""
-    for digits in range(3, 16):
-        shown = (f"{value:.{digits}g}", f"{tolerance:.{digits}g}")
-        figures = Decimal(shown[0]).normalize().as_tuple().digits
-        if shown[0] != shown[1] and not (len(figures) == 4 and figures[3] == 5):
-            return shown
-    return repr(value), repr(tolerance)
+    figures, trailing zeros aside, are four ending in a 5 is passed over (``_past_a_five``):
+    3.315e-11 m³/s reads 3.32e-11 rounded to three, where the message's first part prints the same
+    value as 3.31e-11 (the last flow change of a 0.3146 m spool at Tolerance 1e-9 and Maximum
+    iterations 325, 3.3147e-11 m³/s; round 6's review of CS-3, N1), and 12250 is such a print
+    (round 7's review, R1). Any other print of it rounds, half up and half even alike, to its
+    three-digit print: a rounding boundary between the value and its print would be a nearer
+    print. Where no print of 15 digits or fewer qualifies, the tolerance is the shortest string
+    that reads back as it (``repr``), and the value too, unless that is itself four figures ending
+    in a 5 where the value is the double nearest such a print, not the print exactly (the double
+    nearest 1.015e-14; none in any recorded solve; round 7's review, R2): it then takes more
+    figures of its exact value (``_exact_enough``; proposal solver-limits.md §3 D6b), and only an
+    exact tie (0.3125) keeps such a ``repr``. The ``repr`` of distinct doubles reads back as
+    distinct doubles, and so do distinct prints of 15 digits or fewer of normal doubles (above
+    2.2e-308; the stop tolerances are 1e-14 or more): in the subnormals 1e-321 and 9.98e-322 read
+    back as one double (round 8's review, N10), and at 16 digits 1e-11 and the double above it
+    print apart and read back alike (round 6's review, N2). The words print a window's last value
+    beside its first too (``_window``); this is that print with no first value to tell apart, a
+    first above every print."""
+    _, shown, beside = _window(math.inf, value, tolerance, apart=True)
+    return shown, beside
+
+
+def _past_a_five(shown: str) -> bool:
+    """Whether a print's figures, trailing zeros aside, are four ending in a 5 (``_apart``): the
+    print of a three-digit rounding boundary, which rounds half up and half even apart."""
+    figures = "".join(map(str, Decimal(shown).as_tuple().digits)).rstrip("0")
+    return len(figures) == 4 and figures[3] == "5"
+
+
+def _exact_enough(value: float) -> str:
+    """The shortest string that reads back as ``value`` (``repr``), or, where that is four figures
+    ending in a 5 (``_past_a_five``) and the value is not that decimal exactly, the fewest more
+    figures of the value's exact decimal expansion that show its side of that tie (proposal
+    solver-limits.md §3 D6b): the double nearest 1.015e-14, 1.01499999999999996…e-14 exactly,
+    prints 1.01499999999999997e-14 (its ``repr``, 1.015e-14, rounds half up to 1.02e-14 beside
+    the 1.01e-14 of the message's first part). Rounded to those figures, the value lands on its
+    own side of the tie, no farther from it than the tie (a print that rounds it away from the tie
+    is within half a unit of its last figure, and the tie, at least that far, is on the other
+    side), so it reads back as the same double, as the tie does. An exact tie (0.3125, a dyadic
+    decimal) has no other side and keeps its ``repr``. The print is written as ``repr`` writes
+    a float: in plain decimals from 1e-4 to below 1e16, else with an exponent of at least two
+    digits."""
+    shown = repr(value)
+    exact = Decimal(value)
+    if not _past_a_five(shown) or exact == Decimal(shown):
+        return shown
+    for digits in range(5, len(exact.as_tuple().digits) + 1):
+        rounded = Decimal(f"{exact:.{digits - 1}e}")
+        if not _past_a_five(str(rounded)):
+            if -4 <= rounded.adjusted() < 16:
+                return f"{rounded:f}"
+            mantissa, _, power = f"{rounded:e}".partition("e")
+            return f"{mantissa}e{int(power):+03d}"
+    return shown  # not reached: the value's own figures are not the tie's
 
 
 def _largest_ratio(window: Sequence[float]) -> Fraction:

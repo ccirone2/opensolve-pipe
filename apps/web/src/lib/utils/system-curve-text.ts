@@ -19,13 +19,20 @@
  * station's inlet and outlet in place of the pump's suction and discharge and its rise in place
  * of the pump's head (`subject: 'station'`), as the API words them.
  *
- * `valve_at_switch` holds two cases with the same data (componentIds, openHead, openHeadBound),
- * so the API's sentence says which, in the words the published reason states for each
- * (docs/proposals/loose-ends.md §2 SC-3, since 1.6.3): a control valve at its switch, which
- * "could also hold it throttled" (`AT_SWITCH`); or, at the flow limit, every element across the
- * cut passing no flow (a check valve, an FCV with nothing to pass, a pump, open at zero flow; a
- * PRV or PSV at its setting), which could also be closed, any head at or above `openHead` holding
- * (`AT_LIMIT`). A sentence in neither's words is kept as the API's.
+ * `valve_at_switch` holds several cases with the same data (componentIds, openHead,
+ * openHeadBound), so the API's sentence says which, in the words the published reason states for
+ * each (docs/proposals/loose-ends.md §2 SC-3, since 1.6.3; docs/proposals/solver-limits.md §6.2,
+ * since 1.6.7): a control valve at its switch, which "could also hold it throttled"
+ * (`AT_SWITCH`); at the flow limit, every element across the cut passing no flow (a check valve,
+ * an FCV with nothing to pass, a pump, open at zero flow; a PRV or PSV at its setting), which
+ * could also be closed, any head at or above `openHead` holding (`AT_LIMIT`); at the floor, the
+ * same for the floor's cut, any head at or below it holding (`AT_FLOOR`); or, at a floor equal to
+ * the limit, the limit's cut and the floor's each holding one side, so any head holds
+ * (`AT_BOTH`, 'both'). A sentence in none of their words is kept as the API's, and so is one
+ * where no solve from the network's starts converged and the side the closed cut frees was held
+ * at fixed levels (since 1.6.7, solver-limits.md §6.3: 'lower', 'upper' or 'both', at a floor
+ * equal to the limit or at the limit or its floor alone, its sentence ending "(no solve from the
+ * network's starts converged here: …)"), whose words none of these tells.
  */
 import type { Component, Project, SystemCurveResponse, UnitPreferences } from '../api/types';
 import { readableText } from './flag-text';
@@ -105,6 +112,36 @@ const STARTS: Readonly<Record<string, string>> = {
  */
 const AT_LIMIT = / is undetermined: at this flow, the flow limit, /;
 const AT_SWITCH = /could also hold it throttled/;
+/**
+ * The floor's mirror of `AT_LIMIT` (system_curve.py `_closed_at_limit` with direction −1;
+ * solver-limits.md §6.2 B1-3): "… is undetermined: at this flow, the floor, check valve 'CV'
+ * passes no flow …, so it could also be closed, with any head across the pump at or below …".
+ */
+const AT_FLOOR = / is undetermined: at this flow, the floor, /;
+/**
+ * A floor equal to the flow limit where any head holds (system_curve.py `_both_ways`;
+ * solver-limits.md §6.2 B1-2, B1-4): "… is undetermined: at this flow, both the flow limit and its
+ * floor, any head across the pump holds: closed, check valve 'V1' (passing no flow, with it open at
+ * zero flow) could hold any head across the pump at or above 1.20091 m, and closed, check valve
+ * 'CVa' (…) any at or below it (…), and no reservoir or reference node fixes the pressure between
+ * them and the pump". Each side is an FCV at its switch, "throttled, FCV 'X' (passing exactly its
+ * setpoint flow)", or a cut's elements passing nothing, "closed, … (passing no flow, …)"
+ * (`_side_ray`).
+ */
+const AT_BOTH = / is undetermined: at this flow, both the flow limit and its floor, /;
+
+/** The API's names of the kinds a status rule closes (system_curve.py KIND_NAMES). */
+const KIND_NAMES: Readonly<Record<RuleKind, string>> = {
+	fcv: 'FCV',
+	prv: 'PRV',
+	psv: 'PSV',
+	check: 'check valve',
+	relief: 'relief valve',
+	pump: 'pump'
+};
+
+/** A string matched literally in a regular expression. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const way = (w: Words) =>
 	`a side of the ${w.noun} reaches no reservoir or reference node, nor the ${w.noun}'s other side, ` +
@@ -233,11 +270,19 @@ function told(point: SystemCurvePoint, context: SystemCurveTextContext): string 
 		}
 		case 'valve_at_switch': {
 			const head = point.openHead;
-			if (AT_LIMIT.test(point.message)) {
+			if (AT_BOTH.test(point.message))
+				return anyHeadWords(point, { w, ids, solved, units, name, rules });
+			const closedAt = AT_LIMIT.test(point.message)
+				? ({ where: 'the flow limit', bound: 'lower', side: 'above' } as const)
+				: AT_FLOOR.test(point.message)
+					? ({ where: 'the floor', bound: 'upper', side: 'below' } as const)
+					: null;
+			if (closedAt) {
 				// Every element across the cut passes no flow at the limit, and closed could hold any
-				// higher head (SC-3): always 'lower', each element's rule in the API's order.
+				// higher head (SC-3): always 'lower', each element's rule in the API's order; at the
+				// floor the mirror, any lower head, always 'upper' (solver-limits.md §6.2 B1-3).
 				const ruled = ids.length ? rules(ids) : null;
-				if (ruled === null || point.openHeadBound !== 'lower' || !finite(head)) return null;
+				if (ruled === null || point.openHeadBound !== closedAt.bound || !finite(head)) return null;
 				const one = ids.length === 1;
 				const [passes, it, them] = one ? ['passes', 'it', 'it'] : ['pass', 'they', 'them'];
 				// As solved, as the API's sentence ends: all open at zero flow, or all PRVs and PSVs at
@@ -257,9 +302,9 @@ function told(point: SystemCurvePoint, context: SystemCurveTextContext): string 
 						: null;
 				if (state === null) return null;
 				return (
-					`The ${w.head} across the ${w.noun} is undetermined: at this flow, the flow limit, ` +
+					`The ${w.head} across the ${w.noun} is undetermined: at this flow, ${closedAt.where}, ` +
 					`${names(ids)} ${passes} no flow (${ruled}), so ${it} could also be closed, with any ` +
-					`${w.head} across the ${w.noun} at or above ${formatValue(head, 'head', units)} ` +
+					`${w.head} across the ${w.noun} at or ${closedAt.side} ${formatValue(head, 'head', units)} ` +
 					`(${state}), and no reservoir or reference node fixes the pressure between ${them} ` +
 					`and the ${w.noun}.`
 				);
@@ -301,4 +346,91 @@ function told(point: SystemCurvePoint, context: SystemCurveTextContext): string 
 		default:
 			return null;
 	}
+}
+
+/**
+ * A floor equal to the flow limit, any head holding (`AT_BOTH`; solver-limits.md §6.2 B1-2,
+ * B1-4), told with names and in the display units: the API's sentence read side by side, each
+ * side's elements named by the ids it quotes, which together are the point's ids, each once
+ * (componentIds: the elements each side's ray names, in id order, the FCV at its switch or the
+ * cut's elements closed that pass no flow). Null, so the API's sentence is kept, where the
+ * sentence is not in the subject's words, the bound is not 'both', the open head is not finite, a
+ * side names an id of no rule or not among the point's ids, an id is on both sides or
+ * neither, a throttled side's element is no FCV, or a closed side's state is not all open at zero
+ * flow, nor all PRVs and PSVs at their settings.
+ */
+function anyHeadWords(
+	point: SystemCurvePoint,
+	{
+		w,
+		ids,
+		solved,
+		units,
+		name,
+		rules
+	}: {
+		w: Words;
+		ids: readonly string[];
+		solved: Project;
+		units: UnitPreferences;
+		name: (id: string) => string;
+		rules: (ids: readonly string[]) => string | null;
+	}
+): string | null {
+	const head = point.openHead;
+	if (point.openHeadBound !== 'both' || !finite(head) || ids.length < 2) return null;
+	const across = `${w.head} across the ${w.noun}`;
+	const sentence = new RegExp(
+		`^the ${literal(across)} is undetermined: at this flow, both the flow limit and its floor, ` +
+			`any ${literal(across)} holds: (.+?) could hold any ${literal(across)} at or above \\S+ m, ` +
+			`and (.+?) any at or below it \\(([^()]+)\\), and no reservoir or reference node fixes the ` +
+			`pressure between them and the ${literal(w.noun)}$`
+	).exec(point.message);
+	const ruled = rules(ids);
+	if (!sentence || ruled === null) return null;
+	const kind = (id: string) => ruleKind(componentById(solved, id));
+	/** One side: its ids (in the point's order) and its words with names, or null. */
+	const side = (words: string): { ids: string[]; told: string } | null => {
+		const quoted = ids.filter((id) => words.includes(`'${id}'`));
+		const throttled = /^throttled, FCV '(.+)' \(passing exactly its setpoint flow\)$/.exec(words);
+		if (throttled) {
+			const id = throttled[1]!;
+			if (quoted.length !== 1 || quoted[0] !== id || kind(id) !== 'fcv') return null;
+			return { ids: quoted, told: `throttled, ${name(id)} (passing exactly its flow setpoint)` };
+		}
+		const closed = /^closed, (.+) \(passing no flow, (.+)\)$/.exec(words);
+		if (!closed || !quoted.length) return null;
+		const kinds = quoted.map(kind);
+		if (kinds.some((k) => k === null)) return null;
+		// The API's names, kind and id (system_curve.py `_names`), for exactly these ids.
+		const named = quoted.map((id, i) => `${KIND_NAMES[kinds[i]!]} '${id}'`);
+		if (closed[1] !== andList(named)) return null;
+		const one = quoted.length === 1;
+		const open = `with ${one ? 'it' : 'them'} open at zero flow`;
+		const setting = one
+			? 'with it at its setting, passing no flow'
+			: 'with them at their settings, passing no flow';
+		const atSettings = kinds.every((k) => k === 'prv' || k === 'psv');
+		// As solved: all open at zero flow, or all PRVs and PSVs at their settings; a mix, which
+		// the API names one by one, keeps its sentence (as at the limit).
+		const state = closed[2] === open ? open : closed[2] === setting && atSettings ? setting : null;
+		if (state === null) return null;
+		return {
+			ids: quoted,
+			told: `closed, ${andList(quoted.map(name))} (passing no flow, ${state})`
+		};
+	};
+	const up = side(sentence[1]!);
+	const down = side(sentence[2]!);
+	if (!up || !down) return null;
+	// The two sides together name every id of the point, each once.
+	const sides = [...up.ids, ...down.ids];
+	if (sides.length !== ids.length || new Set(sides).size !== ids.length) return null;
+	return (
+		`The ${across} is undetermined: at this flow, both the flow limit and its floor, any ` +
+		`${across} holds: ${up.told} could hold any ${across} at or above ` +
+		`${formatValue(head, 'head', units)}, and ${down.told} any at or below it ` +
+		`(${ruled}), and no reservoir or reference node fixes the pressure between them and the ` +
+		`${w.noun}.`
+	);
 }

@@ -36,6 +36,7 @@ import type {
 	PlacedCurveLabel,
 	PxBox
 } from './pump-group-chart';
+import { holdingWords, lineDrawn, type RayBound } from './system-curve-line';
 
 /**
  * The chart's palette: categorical slots 1 and 2 of the dataviz reference palette (validated
@@ -68,9 +69,10 @@ export const HELD_LABEL = 'Held at zero flow';
 
 /**
  * A point of a dataset: a null head is a gap; `bound`, a system curve's vertical part's foot, its
- * head the bound of the heads that hold there (system-curve-line.ts; open-defects-2.md C1).
+ * head the bound of the heads that hold there (system-curve-line.ts; open-defects-2.md C1), or
+ * 'both' with a null head, a vertical across the plot (solver-limits.md §6.2).
  */
-export type ChartDatum = { x: number; y: number | null; bound?: 'lower' | 'upper' };
+export type ChartDatum = { x: number; y: number | null; bound?: RayBound };
 
 /** The configuration both the screen and the image draw (Chart.js 'line' with linear scales). */
 export type PumpChartConfig = ChartConfiguration<'line', ChartDatum[]>;
@@ -124,28 +126,32 @@ export interface PumpChartConfigOptions {
  * A system curve's vertical part as one drawing drew it (open-defects-2.md C1; the canvas's
  * `data-system-rays`): its dataset's label, its flow and foot as the data give them (display
  * units), its bound, and where it is drawn in CSS px: at `x`, from `y1` (its foot, or the edge of
- * its y axis where the foot lies beyond it) to `y2`, that axis's top ('lower') or foot ('upper').
+ * its y axis where the foot lies beyond it) to `y2`, that axis's top ('lower') or foot ('upper');
+ * where any head holds ('both', solver-limits.md §6.2), from the axis's foot to its top, `head`
+ * the API's openHead, one head of the any that hold, which sets no point of the drawing.
  */
 export interface SystemRayDrawn {
 	label: string;
 	flow: number;
 	head: number;
-	bound: 'lower' | 'upper';
+	bound: RayBound;
 	x: number;
 	y1: number;
 	y2: number;
 }
 
 /** A dataset's vertical parts (display units), as system-curve-line.ts gives them. */
-type RaysOf = { rays?: readonly { x: number; from: number; bound: 'lower' | 'upper' }[] };
+type RaysOf = { rays?: readonly { x: number; from: number; bound: RayBound }[] };
 
 /**
  * The system curves' vertical parts (system-curve-line.ts; open-defects-2.md C1), each drawn right
  * after its dataset's line, so every mark drawn later (the operating point, the Group's dot, a
  * ring) stays on top: at its flow, from its foot to the edge of its dataset's own y axis, the top
- * for 'lower' and the foot for 'upper', in the line's colour, width and dashes, clipped to the
- * plot's width and that axis (on the pump chart the head panel, never the panels stacked below);
- * none while its dataset is hidden. Each drawing tells `onrays` where they went.
+ * for 'lower' and the foot for 'upper', and from the axis's foot to its top where any head holds
+ * ('both': the designers' call 2, docs/proposals/solver-limits.md §1, §6.2), in the line's
+ * colour, width and dashes, clipped to the plot's width and that axis (on the pump chart the head
+ * panel, never the panels stacked below); none while its dataset is hidden. Each drawing tells
+ * `onrays` where they went.
  */
 function systemRays(onrays?: (drawn: SystemRayDrawn[]) => void): Plugin<'line'> {
 	let drawn: SystemRayDrawn[] = [];
@@ -181,8 +187,12 @@ function systemRays(onrays?: (drawn: SystemRayDrawn[]) => void): Plugin<'line'> 
 			for (const ray of rays) {
 				const px = x.getPixelForValue(ray.x);
 				if (px < area.left || px > area.right) continue;
-				const y1 = Math.min(bottom, Math.max(top, y.getPixelForValue(ray.from)));
-				const y2 = ray.bound === 'lower' ? top : bottom;
+				// Any head holds: bottom to top, whatever its openHead (which sets no point of it).
+				const y1 =
+					ray.bound === 'both'
+						? bottom
+						: Math.min(bottom, Math.max(top, y.getPixelForValue(ray.from)));
+				const y2 = ray.bound === 'upper' ? bottom : top;
 				// A foot beyond the edge it runs to: nothing of it lies inside the axis.
 				if (y1 === y2) continue;
 				ctx.beginPath();
@@ -226,11 +236,13 @@ export function flowAxisFloor(scale: { min: number; max: number }): void {
 
 /**
  * The tooltip's words for a vertical part's foot (open-defects-2.md C1): "rise at or above
- * 24.63 m, undetermined", never a bare head the API calls undetermined.
+ * 24.63 m, undetermined", never a bare head the API calls undetermined. A vertical where any head
+ * holds ('both', solver-limits.md §6.2) has no foot: its point draws no head, so no tooltip
+ * reaches it (the callers say nothing for a null head first).
  */
 function boundTooltip(
 	value: 'head' | 'rise',
-	bound: 'lower' | 'upper',
+	bound: Exclude<RayBound, 'both'>,
 	head: string,
 	unit: string
 ): string {
@@ -1145,8 +1157,9 @@ export function pumpChartConfig(
 					}
 				]
 			: []),
-		// Shown where some point is drawn: a curve that is only a vertical part's foot is too (C1).
-		...(d.system?.some((p) => p.y !== null)
+		// Shown where some point is drawn: a curve that is only a vertical part's foot is too (C1), and
+		// one that is only a vertical where any head holds (solver-limits.md §6.2).
+		...(d.system && lineDrawn(d.system)
 			? [
 					{
 						label: 'System curve',
@@ -1215,7 +1228,7 @@ export function pumpChartConfig(
 						}
 					]
 				: []),
-			...(c.system && c.system.some((p) => p.y !== null)
+			...(c.system && lineDrawn(c.system)
 				? [
 						{
 							label: `System curve, ${c.tag === 'Base' ? c.label : `case ${c.tag}`}`,
@@ -1628,7 +1641,7 @@ export function pumpChartConfig(
 									const unit =
 										axis === 'yEfficiency' ? '%' : axis === 'yPower' ? d.powerUnit : d.headUnit;
 									// A vertical part's foot: the heads that hold there (C1).
-									return p.bound
+									return p.bound && p.bound !== 'both'
 										? `${item.dataset.label}: ${fmt(p.x)} ${d.flowUnit}, ${boundTooltip('head', p.bound, fmt(p.y), unit)}`
 										: `${item.dataset.label}: ${fmt(p.x)} ${d.flowUnit}, ${fmt(p.y)} ${unit}`;
 								}
@@ -1902,7 +1915,7 @@ export function pumpGroupConfig(
 			: []),
 		// After the group curve and before the group system curve, as the page's legend lists them.
 		...family,
-		...(d.system?.some((p) => p.y !== null)
+		...(d.system && lineDrawn(d.system)
 			? [
 					{
 						label: GROUP_SYSTEM_CURVE_LABEL,
@@ -2123,10 +2136,11 @@ export function pumpGroupConfig(
 				for (const ray of rays) {
 					const px = x.getPixelForValue(ray.x);
 					const py = Math.min(area.bottom, Math.max(area.top, y.getPixelForValue(ray.from)));
+					// Where any rise holds ('both') the whole height of the plot (solver-limits.md §6.2).
 					marks.push({
 						left: px - 2,
 						right: px + 2,
-						top: ray.bound === 'lower' ? area.top : py,
+						top: ray.bound === 'upper' ? py : area.top,
 						bottom: ray.bound === 'lower' ? py : area.bottom
 					});
 				}
@@ -2135,10 +2149,27 @@ export function pumpGroupConfig(
 			chart.data.datasets.forEach((dataset, i) => {
 				const tag = (dataset as { curveTag?: string }).curveTag;
 				if (!tag || !chart.isDatasetVisible(i)) return;
-				/** Its drawn points inside the plot, in the curve's order; the last is its end. */
-				const along: { x: number; y: number; datum: ChartPoint }[] = [];
+				/**
+				 * Its drawn points inside the plot, in the curve's order; the last is its end. `any`: a
+				 * vertical's top where any rise holds, whose y is the axis's, no rise of the curve's.
+				 */
+				const along: { x: number; y: number; datum: ChartPoint; any?: true }[] = [];
 				chart.getDatasetMeta(i).data.forEach((el, k) => {
 					const datum = dataset.data[k] as ChartDatum | undefined;
+					// A vertical where any rise holds runs from the plot's foot to its top, no point of it
+					// a rise (solver-limits.md §6.2): its drawn end is its top, at the y axis's largest
+					// value, so the tag goes beside that end, or is named with its flow and "any rise",
+					// never the axis's top as if a rise (ui-guide C1; the review of B-bounds, F1).
+					if (datum?.bound === 'both') {
+						if (el.x >= area.left && el.x <= area.right)
+							along.push({
+								x: el.x,
+								y: area.top,
+								datum: { x: datum.x, y: chart.scales.y!.max },
+								any: true
+							});
+						return;
+					}
 					if (datum?.y == null) return;
 					const inside =
 						el.x >= area.left && el.x <= area.right && el.y >= area.top && el.y <= area.bottom;
@@ -2183,7 +2214,7 @@ export function pumpGroupConfig(
 						name: tag,
 						mark: 'end',
 						flow: `${fmt(at.datum.x)} ${d.flowUnit}`,
-						head: `${fmt(at.datum.y)} ${d.headUnit}`
+						head: at.any ? holdingWords('rise', 'both', '') : `${fmt(at.datum.y)} ${d.headUnit}`
 					});
 					return;
 				}
@@ -2410,7 +2441,7 @@ export function pumpGroupConfig(
 									const p = item.raw as ChartDatum;
 									if (p.y === null) return '';
 									// A vertical part's foot: the rises that hold there (C1).
-									return p.bound
+									return p.bound && p.bound !== 'both'
 										? `${item.dataset.label}: ${fmt(p.x)} ${d.flowUnit}, ${boundTooltip('rise', p.bound, fmt(p.y), d.headUnit)}`
 										: `${item.dataset.label}: ${fmt(p.x)} ${d.flowUnit}, ${fmt(p.y)} ${d.headUnit}`;
 								}

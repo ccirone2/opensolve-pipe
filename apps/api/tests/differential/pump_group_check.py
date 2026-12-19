@@ -201,7 +201,12 @@ active PRV or PSV inside does not refuse):
   control outside it, regulating in the case's solve, carries its whole flow (``at_switch``: a
   PRV, PSV or FCV active, or a speed-controlled pump holding its setpoint, in series, so that at
   Q_st it sits at its switch, D10's valve_at_switch, and every rise beyond the open valve's is a
-  steady state too); any other is a violation. The largest |H_sys(Q_st) − ΔH_st| of the checks
+  steady state too), or where the check says that the duty's point keeps its rise with a control
+  valve open at its switch and that heads from the curve's to at least the duty's hold
+  (``kept_switch``: the move engine refused that valve's vertical, solver-limits.md §6.1 B2-5;
+  confirmed here when the valve is a PRV, PSV or FCV outside the station that the case's solve
+  has active, so that it is throttled at the duty's rise, which lies on the side the words say);
+  any other is a violation. The largest |H_sys(Q_st) − ΔH_st| of the checks
   that agree is reported, and the largest |ΔH_st − openHead| of those on a vertical part.
 - (t2) invariance, every station with a duty: the same group's system curve on the same flows
   (the base's ``flowMin`` and ``flowMax``) after (a) every member's status set to 'off' and (b)
@@ -2670,10 +2675,13 @@ def _system_duty_check(
 ) -> list[str]:
     """(t1): the system duty check recomputed (a rise against the duty's, or the rises a vertical
     part holds, ``on_vertical``); a disagreement explained by the duty's flow
-    having no rise, by zero station flow, by a control in series at its switch, or by the rest
-    having no rise when solved once warm from the case's own solve (``warm_without_rise``: the
-    rise reported is then the state D10's rule finds from another start), the D13 message each
-    time, is counted and listed, any other is a violation."""
+    having no rise, by zero station flow, by a control kept at its switch whose segment of
+    rises reaches the duty's (``kept_switch``), by a control in series at its switch, or by the
+    rest having no rise when solved once warm from the case's own solve (``warm_without_rise``:
+    the rise reported is then the state D10's rule finds from another start), the D13 message
+    each time, is counted and listed, any other is a violation. A check worded as kept
+    (``KEPT_SWITCH``) that ``kept_switch`` does not confirm is a violation, explained by no
+    other category (the review of B-engine, F9)."""
     check = curve.system_duty_check
     if check is None:
         return [f"{label} a duty, but no system duty check"]
@@ -2721,6 +2729,22 @@ def _system_duty_check(
         rec.notes.append(
             f"system duty check at zero station flow (D13; {where}): H_sys(Q_st) {check.head:.6g} m"
         )
+    elif case is not None and (
+        kept := kept_switch(case(), curve.station, check.message, check.head, duty.head)
+    ):
+        rec.counts["system_disagrees: a control kept at its switch, a segment to the duty"] += 1
+        rec.notes.append(
+            f"system duty check where {kept}, active in the case, is open at its switch at the "
+            "curve's rise, and heads from the curve's to at least the duty's hold "
+            f"(solver-limits.md §6.1 B2-5; D13; {where}): H_sys(Q_st) {check.head:.6g} m"
+        )
+    elif KEPT_SWITCH.search(check.message) is not None:
+        # Kept words claim a segment only ``kept_switch`` confirms (the review of B-engine, F9):
+        # unconfirmed, no other category explains them.
+        problems.append(
+            f"{label} the system duty check disagrees, its kept words not confirmed ({where}): "
+            f"{check.message}"
+        )
     elif case is not None and (controls := at_switch(case(), curve.station, duty.flow)):
         rec.counts["system_disagrees: a control in series at its switch"] += 1
         rec.notes.append(
@@ -2745,8 +2769,8 @@ def on_vertical(at: PumpGroupSystemPoint | None, rise: float, allowance: float) 
     """(t1), C2 (docs/proposals/open-defects-2.md §3): whether the duty's ``rise`` is one of the
     rises the group system curve's vertical part holds at the duty's point ``at``, a control valve
     at its switch (``valve_at_switch`` with a finite ``openHead`` and a bound, D10): on the bound's
-    side of ``openHead`` within ``allowance``. None where ``at`` states no vertical part (no
-    point, a rise, another reason, no finite openHead or no bound)."""
+    side of ``openHead`` within ``allowance``; any rise with 'both'. None where ``at`` states no
+    vertical part (no point, a rise, another reason, no finite openHead or no bound)."""
     if at is None or at.head is not None or at.reason != "valve_at_switch":
         return None
     if at.open_head is None or not math.isfinite(at.open_head):
@@ -2755,6 +2779,8 @@ def on_vertical(at: PumpGroupSystemPoint | None, rise: float, allowance: float) 
         return rise >= at.open_head - allowance
     if at.open_head_bound == "upper":
         return rise <= at.open_head + allowance
+    if at.open_head_bound == "both":  # every rise holds (solver-limits.md §6.2 B1-2, B1-4)
+        return True
     return None
 
 
@@ -2790,6 +2816,35 @@ def warm_without_rise(project: Project, station: Station, flow: float) -> str | 
     if floating.get(s) != floating.get(d):
         return "a side on a free level"
     return None
+
+
+KEPT_SWITCH = re.compile(
+    r" with (?:PRV|PSV|FCV) '([^']+)' open at its switch, against the solve's [^:]*: a control "
+    r"at its switch: heads from the curve's (up|down) to at least the duty's hold"
+)
+"""The words of a system duty check whose duty's point keeps its rise with a control valve open
+at its switch (``pump_groups``, solver-limits.md §6.1 B2-5): the valve and the way the heads go."""
+
+
+def kept_switch(
+    state: SolvedState, station: Station, message: str, rise: float, duty: float
+) -> str | None:
+    """(t1): the control valve a system duty check says the duty's point keeps open at its
+    switch, with heads from the curve's ``rise`` to at least the ``duty``'s holding
+    (``KEPT_SWITCH``), where this module confirms it: a PRV, PSV or FCV outside ``station`` that
+    the case's solve has active (regulating at the duty's rise, so throttled there, where the
+    curve's point has it open: two steady states at one flow, D13), the duty's rise lying past
+    the curve's the way the words say. None otherwise."""
+    found = KEPT_SWITCH.search(message)
+    if found is None:
+        return None
+    vid, way = found.group(1), found.group(2)
+    result = state.valve_results.get(vid)
+    if vid in station.interior_component_ids or result is None:
+        return None
+    if result.valve_type not in ("prv", "psv", "fcv") or result.state != "active":
+        return None
+    return vid if (duty > rise if way == "up" else duty < rise) else None
 
 
 def at_switch(state: SolvedState, station: Station, flow: float) -> list[str]:

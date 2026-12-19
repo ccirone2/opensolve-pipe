@@ -4,11 +4,12 @@
  * conversions are computed here from the unit definitions.
  */
 import { describe, expect, it } from 'vitest';
-import type { Project } from '../api/types';
+import type { ConvergenceReport, Project } from '../api/types';
 import { assignedFlowProject } from '../testing/helpers';
 import { flag } from '../testing/results';
 import { gravityBranchExample, pumpTransferExample } from './examples';
 import {
+	convergenceNamedIds,
 	flagText,
 	messageText,
 	namedElements,
@@ -119,14 +120,24 @@ describe('flag text from code and details', () => {
 				componentId: 'P1',
 				details: { headRise, shutoffHead: 30, ...extra }
 			});
+		// Dead-headed, the side closed off holds it at zero flow, whatever closed it (a check valve
+		// the system head keeps shut, or a PRV its rule closed, where flow would go forward): no
+		// reversal and no check are claimed (proposals/solver-limits.md §3 D7).
 		const dead = (side: string) =>
-			`${side} is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow by its check.`;
+			`${side} is closed off, so it runs dead-headed at its shutoff head (${ft2(30)} ft), held at zero flow.`;
 		// The side closed off, from details.closedOff (loose ends CS-1).
 		expect(flagText(reversal(30, { closedOff: 'suction' }), us())).toBe(dead('Its suction'));
 		expect(flagText(reversal(30, { closedOff: 'discharge' }), us())).toBe(dead('Its discharge'));
 		// Without closedOff (an API before it), a head rise not above the shutoff head is a dead-head
 		// on a side the words do not name. This replaced 'Its discharge is closed off' for that case.
 		expect(flagText(reversal(30), us())).toBe(dead('One of its sides'));
+		for (const deadHead of [
+			reversal(30, { closedOff: 'suction' }),
+			reversal(30, { closedOff: 'discharge' }),
+			reversal(30)
+		]) {
+			expect(flagText(deadHead, us())).not.toMatch(/revers|check|exceeds/);
+		}
 		// Both sides closed off: the API gives the shutoff head alone (the pump has no result).
 		const both = flag({
 			code: 'PUMP_FLOW_REVERSAL',
@@ -135,9 +146,11 @@ describe('flag text from code and details', () => {
 			componentId: 'P1',
 			details: { shutoffHead: 30, closedOff: 'both' }
 		});
+		// No head is known on either side, so no system head is set against its shutoff head (D7).
 		expect(flagText(both, us())).toBe(
-			`Both its sides are closed off: the system head exceeds its shutoff head (${ft2(30)} ft), and it is held at zero flow.`
+			`Both its sides are closed off, so it is held at zero flow (its shutoff head: ${ft2(30)} ft).`
 		);
+		expect(flagText(both, us())).not.toMatch(/revers|check|exceeds/);
 		// A side this app does not know: the API's message (names for ids).
 		expect(flagText(reversal(30, { closedOff: 'sideways' }), us())).toBe('Made-up');
 		const above = `The system head across it (${ft2(35)} ft) exceeds its shutoff head (${ft2(30)} ft)`;
@@ -290,6 +303,32 @@ describe('flag text from code and details', () => {
 				{ project: pumpProject, prefs: SI_UNITS }
 			)
 		).toMatch(/closed off\): Transfer pump, Discharge isolation valve\./);
+	});
+
+	it('a check valve whose cracking head overflows: the API words, without crackingHead', () => {
+		// apps/api solver/results.py (proposals/solver-limits.md §5 SB-3): the cracking head is
+		// not a finite number, so the details leave it out and the text falls back to the message.
+		const overflow = flag({
+			code: 'CHECK_VALVE_CLOSED',
+			severity: 'info',
+			message:
+				"check valve 'V1' is closed: its cracking head Δp_c/(ρ g), at a cracking pressure of 1e+06 Pa and the fluid's density of 5e-305 kg/m³, is above the largest floating-point number (1.79769e+308 m), so the head across it (19 m) cannot exceed it in the forward direction",
+			componentId: 'V1',
+			details: { headDifference: 19 }
+		});
+		const si = { project: pumpProject, prefs: SI_UNITS };
+		const text = flagText(overflow, si);
+		expect(text).toBe(messageText(overflow, si));
+		// 1e6 Pa in kPa, and the largest double at four figures (RESULT_DIGITS) in metres.
+		expect(text).toBe(
+			`Check valve “Discharge isolation valve” is closed: its cracking head Δp_c/(ρ g), at a cracking pressure of ${1e6 / 1000} kPa and the fluid's density of 5e-305 kg/m³, is above the largest floating-point number (1.798×10³⁰⁸ m), so the head across it (19 m) cannot exceed it in the forward direction`
+		);
+		// In feet the largest double overflows, so it stays as the API quotes it, in metres.
+		const imperial = flagText(overflow, us());
+		expect(imperial).toBe(messageText(overflow, us()));
+		expect(imperial).toContain('is above the largest floating-point number (1.79769e+308 m)');
+		expect(imperial).toContain(`so the head across it (${sig4(19 / FT)} ft)`);
+		for (const shown of [text, imperial]) expect(shown).not.toMatch(/\binf\b|nan|infinity/i);
 	});
 });
 
@@ -487,6 +526,42 @@ describe('a solve that diverged (NOT_CONVERGED, CLAUDE.md D7)', () => {
 			{ kind: 'connection', id: 'L3' },
 			{ kind: 'component', id: 'P1' }
 		]);
+	});
+
+	it("names, for a convergence report, the ids its message quotes, then the report's list, each once", () => {
+		// What the convergence card links and the export's About sheet lists (proposals/solver-limits.md
+		// §3 D1): the report's oscillatingComponents are what the message names as the cause, in
+		// lists it does not always quote; the message can quote more (made-up test inputs shaped like
+		// the API's messages, with this project's ids).
+		const report = (message: string, oscillatingComponents: string[]): ConvergenceReport => ({
+			innerIterations: 40,
+			outerIterations: 3,
+			maxContinuityResidual: { value: 0, elementId: 'P1:suction' },
+			maxEnergyResidual: { value: 0, elementId: 'L1' },
+			oscillatingComponents,
+			message
+		});
+		// An empty list beside a message that quotes components (a part no reservoir reaches,
+		// closed by a valve): those components.
+		const closedOff =
+			"no reservoir or reference node reaches 'P1' through open elements, so no steady state " +
+			"carries that flow; closed around it: valve 'V1' (isolated)";
+		expect(convergenceNamedIds(report(closedOff, []), pumpProject)).toEqual(['P1', 'V1']);
+		// A list the message names without quotes: the list.
+		const cycle = 'statuses oscillate between states already solved (components: P1, V1)';
+		expect(convergenceNamedIds(report(cycle, ['V1', 'P1']), pumpProject)).toEqual(['V1', 'P1']);
+		// Both, overlapping: the quoted ids first (a port's key names its component, a pipe
+		// connection is named too, an id the project does not have is left out of the quoted
+		// ones), then the list's others; each once.
+		const both =
+			"over-controlled: valve 'V1' and 'P1:discharge' hold 'L3' and 'X9' (control valves: V1, R2)";
+		expect(convergenceNamedIds(report(both, ['V1', 'R2']), pumpProject)).toEqual([
+			'V1',
+			'P1',
+			'L3',
+			'R2'
+		]);
+		expect(convergenceNamedIds(report('converged in 12 iterations', []), pumpProject)).toEqual([]);
 	});
 
 	it("takes the energy balances and the lost weights from their own details, never the law's", () => {

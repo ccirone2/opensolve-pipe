@@ -1626,6 +1626,26 @@ def _case_heading(case: dict[str, Any]) -> str:
     return "Case: Base case" if case["id"] is None else f"Case: {case['name']} ({case['id']})"
 
 
+_NAMED_ROW = "Components and connections named in the convergence message"
+
+
+def _named_in_message(convergence: dict[str, Any], project: dict[str, Any]) -> list[str]:
+    """The components and pipe connections a convergence report's message names, each once: the
+    ids it quotes as the API quotes them ('V1', 'PU1:suction', 'L2'), a port's key for its
+    component, those the project has, in the order quoted; then the report's
+    oscillatingComponents (proposal solver-limits.md §3 D1)."""
+    components = {c["id"] for c in project["components"]}
+    connections = {c["id"] for c in project["connections"]}
+    quoted: list[str] = []
+    for found in re.findall(r"'([\w-]+(?::[\w#-]+)?)'", convergence["message"]):
+        component = found if found in components else found.split(":")[0]
+        if component in components:
+            quoted.append(component)
+        elif found in connections:
+            quoted.append(found)
+    return list(dict.fromkeys([*quoted, *convergence["oscillatingComponents"]]))
+
+
 def test_about_opens_with_how_to_read_the_file_and_records_the_export() -> None:
     rows = _about()
     assert rows[0][0] == "Reading this file"  # §2.7: the first section
@@ -1798,6 +1818,12 @@ def test_about_records_each_solve_with_the_api_values() -> None:
         assert next(r for r in block if "vapor pressure [" in r[1].lower())[1].endswith("[Pa(a)]")
         assert next(r for r in block if "atmospheric" in r[1].lower())[1].endswith("[Pa(a)]")
         assert [r[2] for r in block if r[2] is True or r[2] is False] == [ss["converged"]]
+        # Every component and connection the convergence message names, in the project as
+        # solved (proposal solver-limits.md §3 D1; the review of slice D, D-web-1): the ids it
+        # quotes (a port's key names its component), then the report's list, each once.
+        assert _about_value(heading, _NAMED_ROW) == (
+            "; ".join(_named_in_message(conv, as_solved(case))) or "None"
+        )
         texts = [r[2] for r in block if isinstance(r[2], str)]
         assert case["response"]["solvedState"]["timestamp"] in texts  # verbatim
         assert ss["methodVersion"] in texts

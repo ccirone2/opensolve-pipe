@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vitest';
 import { systemCurvePoint, systemCurveResponse } from '$lib/testing/results';
 import {
 	groupSystemCurvePoints,
+	holdingWords,
+	lineDrawn,
 	pointRay,
 	systemCurvePoints,
 	systemLine,
@@ -184,6 +186,102 @@ describe('the words for a vertical part', () => {
 		).toBe(', vertical at 5678 L/s from 24.63 m up, vertical at 3 L/s from 1 m down');
 		expect(verticalCell(24.626490325577457, 'lower')).toBe('≥ 24.63');
 		expect(verticalCell(24.626490325577457, 'upper')).toBe('≤ 24.63');
+	});
+});
+
+// docs/proposals/solver-limits.md §6.2 B1-2, B1-4 and the designers' call 2 (§1): at a floor
+// equal to the flow limit the API can state that any head holds (openHeadBound 'both'; openHead
+// the head of the state that shows it). The chart draws a vertical line across the whole plot
+// there, and the words say any head holds. The flows are those of the API's answers for its test
+// networks (H2 at 0.02 m³/s, openHead 1.2009 m; the corpus's fuzzaf_20590, openHead 14,272.2 m
+// at 0.0166315 m³/s, where the pump's shutoff head is 17.19 m), the rest of each point synthetic.
+describe('a vertical where any head holds (solver-limits.md §6.2)', () => {
+	const units = { flowUnit: 'L/s', headUnit: 'm' };
+
+	it('is a ray across the plot, its point a gap of the line that draws no head', () => {
+		expect(pointRay(atSwitch(0.02, 1.2009147309993544, 'both'))).toEqual({
+			from: 1.2009147309993544,
+			bound: 'both'
+		});
+		// Every other flow is below the floor or beyond the limit: no head anywhere else.
+		const drawn = systemLine(
+			[
+				point(0.0189, null, { reason: 'below_floor', limitFlow: 0.02 }),
+				atSwitch(0.02, 1.2009147309993544, 'both'),
+				point(0.0216, null, { reason: 'beyond_limit', limitFlow: 0.02 })
+			],
+			'L/s',
+			'm'
+		);
+		// openHead, one state's head of the any that hold, is kept with the ray and drawn as no
+		// head: in the line it would set the head axis's range (fuzzaf_20590's 14,272 m against a
+		// pump whose shutoff head is 17.19 m), and the vertical spans whatever range the rest sets.
+		expect(drawn.line).toEqual([
+			{ x: 18.9, y: null },
+			{ x: 20, y: null, bound: 'both' },
+			{ x: 21.6, y: null }
+		]);
+		expect(drawn.rays).toEqual([{ x: 20, from: 1.2009147309993544, bound: 'both' }]);
+		expect(drawn.missing).toBe(3);
+		expect(drawn.past).toEqual([
+			{ limit: 20, side: 'below', count: 1 },
+			{ limit: 20, side: 'beyond', count: 1 }
+		]);
+		// A line that is only that vertical is drawn; one of gaps only is not.
+		expect(lineDrawn(drawn.line)).toBe(true);
+		expect(lineDrawn([{ x: 1, y: null }])).toBe(false);
+		expect(lineDrawn([{ x: 1, y: 2, bound: 'lower' }])).toBe(true);
+		expect(lineDrawn([])).toBe(false);
+		const far = systemLine([atSwitch(0.0166315, 14272.19876615001, 'both')], 'L/s', 'm');
+		expect(far.line).toEqual([{ x: 16.6315, y: null, bound: 'both' }]);
+		// A non-finite openHead is no vertical, as for a one-sided bound.
+		expect(pointRay(atSwitch(0.02, null, 'both'))).toBeNull();
+		expect(pointRay(atSwitch(0.02, Number.NaN, 'both'))).toBeNull();
+	});
+
+	it('says any head holds, drawn from the foot to the top, and reads "any" in the cell', () => {
+		const drawn = systemLine(
+			[
+				point(0.0189, null, { reason: 'below_floor', limitFlow: 0.02 }),
+				atSwitch(0.02, 1.2009147309993544, 'both'),
+				point(0.0216, null, { reason: 'beyond_limit', limitFlow: 0.02 }),
+				point(0.0234, null, { reason: 'beyond_limit', limitFlow: 0.02 })
+			],
+			'L/s',
+			'm'
+		);
+		expect(verticalWords(drawn, { value: 'head', edge: 'the head axis', ...units })).toBe(
+			"at 20 L/s it is undetermined, any head holding, drawn as the curve's vertical part from the foot to the top of the head axis; at the flow sampled below 20 L/s no steady state carries the flow; at the 2 flows sampled beyond 20 L/s no steady state carries the flow"
+		);
+		expect(verticalSummary(drawn.rays, 'L/s', 'm')).toBe(
+			', vertical at 20 L/s across the whole plot'
+		);
+		expect(verticalCell(1.2009147309993544, 'both')).toBe('any');
+		expect(holdingWords('rise', 'both', '1.201 m')).toBe('any rise');
+		expect(holdingWords('rise', 'lower', '1.201 m')).toBe('any rise at or above 1.201 m');
+		expect(holdingWords('head', 'upper', '60.49 m')).toBe('any head at or below 60.49 m');
+	});
+
+	// The floor's vertical (§6.2 B1-3): 'upper', drawn down as before; the API's answer for its
+	// overflow network (tests/unit/test_system_curve_bounds.py `_overflow`): the floor 0.0125 m³/s,
+	// openHead 60.49096391169999 m, the 11 flows below it below_floor, every flow above a head.
+	it('draws the floor’s vertical down from its foot, the flows below it named', () => {
+		const drawn = systemLine(
+			[
+				point(0.0108, null, { reason: 'below_floor', limitFlow: 0.0125 }),
+				point(0.012, null, { reason: 'below_floor', limitFlow: 0.0125 }),
+				atSwitch(0.0125, 60.49096391169999, 'upper'),
+				point(0.0132, 61.1)
+			],
+			'L/s',
+			'm'
+		);
+		expect(drawn.rays).toEqual([{ x: 12.5, from: 60.49096391169999, bound: 'upper' }]);
+		expect(drawn.line[2]).toEqual({ x: 12.5, y: 60.49096391169999, bound: 'upper' });
+		expect(verticalWords(drawn, { value: 'head', edge: 'the head axis', ...units })).toBe(
+			"at 12.5 L/s it is undetermined, any head at or below 60.49 m holding, drawn as the curve's vertical part from there to the foot of the head axis; at the 2 flows sampled below 12.5 L/s no steady state carries the flow"
+		);
+		expect(verticalCell(60.49096391169999, 'upper')).toBe('≤ 60.49');
 	});
 });
 

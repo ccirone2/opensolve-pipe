@@ -286,8 +286,8 @@ class PumpGroupCurvePoint(OutputModel):
     message: str = Field(description="Why the point has no flow ('' when it has one)")
     component_ids: list[str] = Field(
         description=(
-            "not_converged: the controls and branches the outer loop names as oscillating "
-            "(convergence.oscillatingComponents); empty otherwise"
+            "not_converged: the controls and branches the message names as the cause "
+            "(convergence.oscillatingComponents), each named in it; empty otherwise"
         )
     )
 
@@ -347,9 +347,13 @@ class PumpGroupSystemPoint(OutputModel):
     )
     passed_flow: float | None = Field(description="m³/s, as SystemCurvePoint.passedFlow")
     open_head: float | None = Field(
-        description="m, as SystemCurvePoint.openHead: the rise with the valve fully open"
+        description=(
+            "m, as SystemCurvePoint.openHead, the head across the station as a rise: the bound "
+            "of the rises the throttled valve or the closed cut could hold (with "
+            "openHeadBound 'both': no bound, the rise of the state that shows any rise holding)"
+        )
     )
-    open_head_bound: Literal["lower", "upper"] | None = Field(
+    open_head_bound: Literal["lower", "upper", "both"] | None = Field(
         description="As SystemCurvePoint.openHeadBound"
     )
     starts_tried: list[SystemCurveStart] = Field(description="As SystemCurvePoint.startsTried")
@@ -360,10 +364,11 @@ class PumpGroupSystemDutyCheck(OutputModel):
         description=(
             "The group system curve at the duty's flow gives the duty's rise, within 0.5 % or "
             "0.01 m, whichever is looser (CLAUDE.md D6); or it is vertical there: its point has "
-            "no rise because a control valve sits at its switch (reason valve_at_switch, with a "
-            "finite openHead and an openHeadBound), so every rise on the bound's side of "
-            "openHead holds at that flow, and the duty's rise lies on that side within the same "
-            "allowance (head is then null)"
+            "no rise because a control valve sits at its switch or a cut passes nothing (reason "
+            "valve_at_switch, with a finite openHead and an openHeadBound), so every rise on the "
+            "bound's side of "
+            "openHead holds at that flow ('both': every rise), and the duty's rise lies on that "
+            "side within the same allowance (head is then null)"
         )
     )
     head: float | None = Field(

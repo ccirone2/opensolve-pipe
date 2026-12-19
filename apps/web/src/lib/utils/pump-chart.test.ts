@@ -34,7 +34,13 @@ import {
 } from './pump-chart';
 import { MAX_SCENARIOS, scenariosOf, withScenarios } from './scenarios';
 import { formatNumber, fromSI, IMPERIAL_UNITS, SI_UNITS } from './units';
-import { condenserCase, condenserCaseProject, condenserMembers } from './condenser-charts.testing';
+import {
+	anyHeadCurve,
+	condenserCase,
+	condenserCaseProject,
+	condenserMembers,
+	FAR_OPEN_HEAD
+} from './condenser-charts.testing';
 import { systemPointNote } from './system-curve-text';
 import { groupChartData } from './pump-group-chart';
 import { pumpChartConfig } from './pump-chart-config';
@@ -422,7 +428,9 @@ describe('chart notes', () => {
 		expect(
 			chartNotes({ data: pumpChartData(held, SI_UNITS), result: held, system: undefined }).pump
 		).toBe(
-			'This pump is held at zero flow by its check (see its flag). The diamond marks zero flow at the head across the pump.'
+			// Its flag says what holds it: a check, or a side closed off (proposals/solver-limits.md
+			// §3 D7), so the note names no cause.
+			'This pump is held at zero flow (see its flag). The diamond marks zero flow at the head across the pump.'
 		);
 	});
 });
@@ -1236,6 +1244,124 @@ describe('a pump’s system curve’s vertical part at its FCV’s limit (open-d
 		expect(chartNotes({ data: plain, result: pumpResult(), system: undefined }).method).toContain(
 			'then by 5 L/s, a flow limit, and by 25 L/s, a flow limit, each solved alone'
 		);
+	});
+});
+
+// docs/proposals/solver-limits.md §6.2 B1-2, B1-4 and the designers' call 2 (§1): at a floor equal
+// to the flow limit the API can state that any head holds (openHeadBound 'both'), and the chart
+// draws a vertical line across the whole plot there, the words saying any head holds. Made up
+// from the condenser's single24 answer (anyHeadCurve: no recorded case has such a point), its
+// openHead the corpus's fuzzaf_20590's 14,272.2 m, far above every head the chart draws.
+describe('a pump’s system curve where any head holds at its flow (solver-limits.md §6.2)', () => {
+	const card = (prefs = condenserCaseProject('single24').settings.units, openHead?: number) => {
+		const c = condenserCase('single24');
+		const project = condenserCaseProject('single24');
+		const curve = anyHeadCurve(openHead);
+		const result = c.pumpResults!.P1!;
+		const data = pumpChartData(result, prefs, ratedCurveRange(project, 'P1'), curve, {
+			project
+		});
+		return { project, prefs, result, curve, data };
+	};
+	const f4 = (v: number) => formatNumber(v, 4);
+
+	it('draws no head at its flow, only a ray across the plot, and reads "any" in the table and the readout', () => {
+		const { data, curve, result } = card();
+		const at = curve.points.find((p) => p.reason === 'valve_at_switch')!;
+		expect(at).toMatchObject({ head: null, openHeadBound: 'both', openHead: FAR_OPEN_HEAD });
+		const x = fromSI(at.flow, 'L/s');
+		expect(data.systemRays).toEqual([{ x, from: FAR_OPEN_HEAD, bound: 'both' }]);
+		// openHead is no head of the line: a gap there, marked, so it sets no range of the axis.
+		expect(data.system!.find((p) => p.x === x)).toEqual({ x, y: null, bound: 'both' });
+		expect(data.system!.every((p) => p.y === null)).toBe(true);
+		// The pump runs at that flow, on the vertical.
+		expect(data.operating!.x).toBe(x);
+		expect(data.operating!.y).toBeLessThan(FAR_OPEN_HEAD / 100);
+		// The data table: "any" at the vertical, a dash at every other flow.
+		const row = data.systemRows.find((r) => r.flow === f4(x))!;
+		expect(row.head).toBe('any');
+		expect(data.systemRows.filter((r) => r.head === '—')).toHaveLength(40);
+		// The readout at that flow, and a hair either side within the flow floor: "any".
+		for (const flow of [x, x + data.flowFloor * 1e-6, x - data.flowFloor * 1e-6]) {
+			const read = chartReadout(data, ['head'], flow);
+			expect(read.map((i) => i.key)).toEqual(['pump', 'system']);
+			expect(read[1]).toEqual({
+				key: 'system',
+				label: 'System head',
+				value: FAR_OPEN_HEAD,
+				unit: 'm',
+				bound: 'both'
+			});
+		}
+		// Beyond the floor of the flow either side: no line, so no system head.
+		expect(chartReadout(data, ['head'], x - 2 * data.flowFloor).map((i) => i.key)).toEqual([
+			'pump'
+		]);
+		void result;
+	});
+
+	it('names the vertical and the flows on each side of it in the notes, and in the image', () => {
+		const { data, curve, result } = card();
+		const notes = chartNotes({ data, result, system: { status: 'ready', curve } });
+		expect(notes.curve).toEqual({
+			kind: 'missing',
+			text:
+				"41 of 41 system-curve points have no head: at 953.9 L/s it is undetermined, any head holding, drawn as the curve's vertical part from the foot to the top of the head axis; at the 24 flows sampled below 953.9 L/s no steady state carries the flow; at the 16 flows sampled beyond 953.9 L/s no steady state carries the flow; " +
+				'the data table says why for each (no steady state carries the flow, its head is undetermined, its solve did not converge, or it was not computed).'
+		});
+		expect(imageNoteLines(notes, [])).toContain(notes.curve!.text);
+	});
+
+	// Its point is a limit point there (the API's H2 answer: one at 20 L/s, where the floor is the
+	// limit): the method sentence names it both, since the grid says no steady state carries the
+	// flow on either side of it, where one side alone would leave the other unsaid. Made up from
+	// single24's grid, as above, with the vertical's point a limit point between two grid flows.
+	it('names a limit point at a floor equal to the limit both, the flow limit and the flow floor', () => {
+		const { result } = card();
+		const curve = anyHeadCurve();
+		const project = condenserCaseProject('single24');
+		const at = curve.points.findIndex((p) => p.reason === 'valve_at_switch');
+		const [limit] = curve.points.splice(at, 1);
+		curve.limitPoints = [{ ...limit!, flow: limit!.flow * (1 - 1e-6) }];
+		for (const p of curve.points)
+			if (p.limitFlow !== null) p.limitFlow = curve.limitPoints[0]!.flow;
+		const data = pumpChartData(
+			result,
+			project.settings.units,
+			ratedCurveRange(project, 'P1'),
+			curve,
+			{
+				project
+			}
+		);
+		expect(data.systemLimits.map((l) => l.kind)).toEqual(['both']);
+		const notes = chartNotes({ data, result, system: { status: 'ready', curve } });
+		expect(notes.method).toContain(
+			"then by 953.9 L/s, the flow limit and the flow floor, above and below which no steady state carries the flow, solved alone from the network's initial state"
+		);
+	});
+
+	it('reads the same in US units, and draws another case’s dotted curve the same', () => {
+		const { data, curve, result, project } = card(IMPERIAL_UNITS);
+		const at = curve.points.find((p) => p.reason === 'valve_at_switch')!;
+		expect(data.systemRays).toEqual([
+			{ x: fromSI(at.flow, 'gpm'), from: fromSI(FAR_OPEN_HEAD, 'ft'), bound: 'both' }
+		]);
+		expect(chartReadout(data, ['head'], data.operating!.x)[1]).toMatchObject({
+			unit: 'ft',
+			bound: 'both'
+		});
+		const [other] = otherCasesData(
+			[{ key: 'S1', name: 'One line', result, stale: false, system: curve }],
+			IMPERIAL_UNITS,
+			ratedCurveRange(project, 'P1'),
+			1,
+			{ project },
+			{ S1: 1 }
+		);
+		expect(other!.systemRays).toEqual(data.systemRays);
+		expect(other!.system).toEqual(data.system);
+		expect(other!.systemRows.filter((r) => r.head === 'any')).toHaveLength(1);
 	});
 });
 

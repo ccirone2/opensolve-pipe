@@ -15,7 +15,7 @@ import type { Project } from '../../api/types';
 import { DISCLAIMER, sourceLinks } from '../../components/links';
 import { QUANTITIES } from '../compare';
 import { projectUrl } from '../encoding';
-import { flagText } from '../flag-text';
+import { convergenceNamedIds, flagText } from '../flag-text';
 import { goalSeekReport, outcomeText } from '../goal-seek';
 import { CASE_STATUS_LABELS } from '../labels';
 import { groupMethodsLines } from '../pump-group-chart';
@@ -280,7 +280,7 @@ const GROUP_ROWS: [string, string][] = [
 	],
 	[
 		'Pump groups: duty checks',
-		"Duty check: whether the group curve at the duty's rise gives the solve's flows, the station's and every pump's, within 0.5 % or 1×10⁻⁶ m³/s; System duty check: whether the group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m. The curves' values there are their rows marked At the duty rise and At the duty flow. The Group curve and Group system curve columns say why a curve is not in the file."
+		"Duty check: whether the group curve at the duty's rise gives the solve's flows, the station's and every pump's, within 0.5 % or 1×10⁻⁶ m³/s; System duty check: whether the group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m, or, where the curve is vertical at that flow (its row's Open-valve rise bound lower or upper), whether the solve's rise lies on the vertical's side of its Open-valve rise (at or above it for lower, at or below it for upper), within the same 0.5 % or 0.01 m; where any rise holds there (bound both), it agrees on any rise, the Open-valve rise then being one state's rise and no bound. Open-valve rise bound: lower, every rise at or above the Open-valve rise holds at that flow; upper, every rise at or below it; both, every rise. The curves' values there are their rows marked At the duty rise and At the duty flow. The Group curve and Group system curve columns say why a curve is not in the file."
 	]
 ];
 
@@ -368,7 +368,13 @@ function caseRows(ctx: ExportContext, c: CaseView, links: ProjectLink[]): AboutR
 	add('Largest continuity residual at', conv.maxContinuityResidual.elementId);
 	add('Largest energy residual [m]', conv.maxEnergyResidual.value);
 	add('Largest energy residual at', conv.maxEnergyResidual.elementId);
-	add('Oscillating components', conv.oscillatingComponents.join('; ') || 'None');
+	// Every component and pipe connection the message names, as the convergence card links them:
+	// the ids it quotes in the case as solved, then what it names as the cause, which it does not
+	// always quote (proposals/solver-limits.md §3 D1; the review of slice D, D-web-1).
+	add(
+		'Components and connections named in the convergence message',
+		convergenceNamedIds(conv, c.structure).join('; ') || 'None'
+	);
 	add('Convergence message', conv.message);
 	add(
 		`Atmospheric pressure used [${u.label('pressure', { absolute: true })}]`,

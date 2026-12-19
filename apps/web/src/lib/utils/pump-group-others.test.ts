@@ -1914,6 +1914,57 @@ describe('the curve family: the axes', () => {
 		expect(low.system).toHaveLength(42);
 	});
 
+	// docs/proposals/solver-limits.md §6.2 and the designers' call 2 (§1): a vertical where any rise
+	// holds runs across the whole plot whatever y max is, so its point and its ray stay while the
+	// family sets y max, its openHead (one state's rise of the any that hold) cutting nothing.
+	// Synthetic: the base's group system curve made so at the duty's flow, every other point
+	// without a rise (below the floor, beyond the limit), its openHead far above y max.
+	it('keeps a vertical where any rise holds while the family sets y max, its openHead cutting nothing', () => {
+		const view = lineupView('');
+		const both = structuredClone(view.system);
+		const duty = both.systemPoints.find((p) => p.isDuty)!;
+		for (const p of both.systemPoints) {
+			Object.assign(p, {
+				head: null,
+				reason:
+					p === duty ? 'valve_at_switch' : p.flow < duty.flow ? 'below_floor' : 'beyond_limit',
+				limitFlow: p === duty ? null : duty.flow,
+				...(p === duty ? { openHead: 14272.19876615001, openHeadBound: 'both' as const } : {})
+			});
+		}
+		const data = groupChartData(view.members, lineupPrefs, view.response, both, view.others, 4);
+		expect(data.yMax).toBe(50);
+		const x = lps(duty.flow);
+		expect(data.system).toEqual([{ x, y: null, bound: 'both' }]);
+		expect(data.systemRays).toEqual([{ x, from: 14272.19876615001, bound: 'both' }]);
+		expect(data.systemCut).toBe(false);
+		expect(clipNote(data)).toBeNull();
+		// No family cut on the base: x max unset, Chart.js's own range takes its flow.
+		expect(data.xMax).toBeNull();
+		// Its flow counts as drawn where the family sets x max: "4 running" shown (S1), whose own
+		// lines, points and rings reach 162.2 L/s and whose family 216 L/s, with the vertical made
+		// up at 210 L/s, beyond 162.2 L/s × 1.05 rounded up (200 L/s), the x max it would have
+		// were its flow not counted, where it would lie past the plot's right edge, not drawn.
+		const s1 = lineupView('S1');
+		const far = structuredClone(s1.system);
+		const last = far.systemPoints.reduce((a, b) => (b.flow > a.flow ? b : a));
+		for (const p of far.systemPoints) {
+			Object.assign(p, {
+				head: null,
+				reason: p === last ? 'valve_at_switch' : 'below_floor',
+				limitFlow: p === last ? null : 0.21,
+				...(p === last
+					? { flow: 0.21, openHead: 14272.19876615001, openHeadBound: 'both' as const }
+					: {})
+			});
+		}
+		const wide = groupChartData(s1.members, lineupPrefs, s1.response, far, s1.others, s1.data.on);
+		expect(s1.data.xMax).toBe(200);
+		expect(wide.systemRays).toEqual([{ x: 210, from: 14272.19876615001, bound: 'both' }]);
+		expect(wide.xMax).not.toBeNull();
+		expect(wide.xMax!).toBeGreaterThanOrEqual(210);
+	});
+
 	it('sets y max at the largest head × 1.05, rounded up: the margin decides it in ft and above 45.45 m', () => {
 		const view = lineupView('');
 		// Head in ft: the shutoff, 45 m = 147.6 ft, × 1.05 = 155.0 ft rounds up to 200 ft (150 ft

@@ -16,7 +16,14 @@ from .builder import build_network
 from .errors import TopologyError
 from .npsh import atmospheric_pressure
 from .results import build_solved_state
-from .status import run_outer_loop
+from .status import (
+    current_rerun_bound,
+    rerun_bound,
+    rerun_bound_words,
+    run_outer_loop,
+    search_allowance,
+    search_allowance_words,
+)
 from .system_curve import (
     FlowRangeError,
     PumpNotFoundError,
@@ -47,12 +54,15 @@ def _with_design_checks(project: Project, state: SolvedState) -> SolvedState:
     )
 
 
+@rerun_bound("call")  # status.RerunBound: the call's own outside a request (F4-F1)
 def solve_project(project: Project, options: SolveOptions | None = None) -> SolvedState:
     """Solve a project. With ``options.include_system_curve`` (the API default; None here
     means no options), every running pump's result also carries its system curve
     (design §13): ``options.system_curve_points`` flows from 0 to 1.2 × its curve's largest
     flow × its speed (a speed-controlled pump's maximum speed), the points whose solve
-    converged."""
+    converged. The solve and its curves share the request's bound on the run again with bridge
+    steps, or outside a request one of the call's own (``status.rerun_bound``), so a bare solve
+    is the app's."""
     fluid = fluid_properties(project.fluid)
     built = build_network(project, fluid)
     p_atm, p_atm_source = atmospheric_pressure(project)
@@ -72,18 +82,22 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
     curve_net = build_network(project, fluid)
     pumps = dict(state.pump_results)
     traces = dict(state.trace.elements)
+    bound = current_rerun_bound()  # the request's or the call's (status.RerunBound)
     for pid in running:
         upper = default_flow_max(curve_net, pid)
         count = options.system_curve_points
         flows = curve_flows(0.0, upper, count)
-        points = system_curve_points(
-            curve_net,
-            pid,
-            flows,
-            tolerance=solver_options.tolerance,
-            max_iterations=solver_options.max_iterations,
-            warm=outer,
-        )
+        before = bound.left_out if bound is not None else 0
+        with search_allowance(count) as allowance:  # status.SearchAllowance
+            points = system_curve_points(
+                curve_net,
+                pid,
+                flows,
+                tolerance=solver_options.tolerance,
+                max_iterations=solver_options.max_iterations,
+                warm=outer,
+                anchor=False,  # only heads are kept: no anchor probe (B-closed, BC-R2)
+            )
         curve = [CurvePoint(flow=p.flow, head=p.head) for p in points if p.head is not None]
         skipped = [p.message for p in points if p.message.startswith("not computed")]
         failed = count - len(curve) - len(skipped)
@@ -94,6 +108,10 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
         )
         if skipped:  # the request's time budget ran out (budget.py)
             missing += f"; {len(skipped)} were {skipped[0]}"
+        if allowance.left_out:  # CLAUDE.md D10
+            missing += f"; {search_allowance_words(allowance, 'its points')}"
+        if bound is not None and bound.left_out > before:  # CLAUDE.md D10
+            missing += f"; {rerun_bound_words(bound, bound.left_out - before, 'its points')}"
         pumps[pid] = pumps[pid].model_copy(update={"system_curve": curve})
         trace = traces[pid]
         # The pump's trace defines the curve in any case (trace.SYSTEM_CURVE_EQUATION).

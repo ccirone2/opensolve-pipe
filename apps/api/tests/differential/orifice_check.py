@@ -57,7 +57,10 @@ Checks (a difference names its letter):
   Re_eff, dischargeCoefficient eq. (4) at D and D/2 tappings there, no tapCoefficientRatio, and
   with taps meterDischargeCoefficient eq. (4) at the taps at max(Re_D, Re_lo(taps)) (C_L at D
   and D/2 taps) and differentialPressure ISO 5167-2 eq. (1)'s (1 − β⁴)/(C_M²β⁴)·ρv|v|/2 (none
-  without taps); in both, lossCoefficient = K(C_L), headLoss = K·v|v|/(2g) within
+  without taps), at a reported flow of 0 the same with v|v| = 2gh/K from the law at one flow,
+  ρgh(1 − β⁴)/((C_Mβ²)((C_Mβ²)K)), where the head loss h lies beyond the solver's energy stop
+  test's tolerance (``zero_flow_reading``), and 0 within it (proposals/solver-limits.md §5
+  OP-1/OP-2); in both, lossCoefficient = K(C_L), headLoss = K·v|v|/(2g) within
   ``LAW_TOLERANCE`` (ten times the solver's energy stop test, gga.ENERGY_TOL, plus round-off of
   the heads), and venaContractaPressure = p_up + ρg(z_up − z_down) − (1 − β⁴)/(C_L²β⁴)·ρv²/2,
   p_up the static pressure of the port the flow enters, z_down the elevation of the port it
@@ -137,6 +140,9 @@ RE_LO_FLANGE = 170000.0
 ENERGY_TOL = 1.0e-7
 """m: the solver's energy stop test, |h(Q) − (H_start − H_end)| ≤ 10⁻⁷ m + round-off (CLAUDE.md
 D7, gga.ENERGY_TOL), restated."""
+ENERGY_ROUNDOFF = 4.0 * 2.0**-52
+"""The energy stop test's allowance for round-off, 4ε relative to the largest of a link's end
+EGLs and its loss (CLAUDE.md D7, gga.ENERGY_ROUNDOFF), restated."""
 LAW_TOLERANCE = 10.0 * ENERGY_TOL
 """m: (e)'s allowance between a plate's head loss as solved and its law at the reported flow,
 plus ``ROUND_OFF`` × the heads it is the difference of."""
@@ -325,6 +331,34 @@ def element_problems(
     return differences, at_zero
 
 
+def zero_flow_reading(
+    b: dict[str, Any],
+    pid: str,
+    item: dict[str, Any],
+    rho: float,
+    plate: Plate,
+    c_meter: float,
+    c_loss: float,
+) -> float:
+    """The reading of the plate ``pid`` (B) at a reported flow of 0 (proposals/solver-limits.md
+    §5 OP-1/OP-2): ISO 5167-2 eq. (1), Δp = (1 − β⁴)/(C_M²β⁴)·ρv|v|/2, with v|v| = 2gh/K from
+    the law h = K v|v|/(2g) at the same flow, ρgh(1 − β⁴)/((C_Mβ²)((C_Mβ²)K)), K at C_L, where
+    the head loss h lies beyond the energy stop test's tolerance ENERGY_TOL + ENERGY_ROUNDOFF ×
+    the largest of the port EGLs and |h| (CLAUDE.md D7); 0 within it, the reading at the
+    reported flow. A plate on a dead-end link reads 0 whatever h: this check's plates, with
+    their valve's K, take a head within the tolerance at a dead end's round-off flow, and one
+    that did not would be listed as a difference, not passed."""
+    h = float(item["headLoss"])
+    egls = [b["nodeResults"].get(f"{pid}:{port}") for port in ("inlet", "outlet")]
+    sizes = [abs(node["egl"]) if node is not None else head_bound(b) for node in egls]
+    if not abs(h) > ENERGY_TOL + ENERGY_ROUNDOFF * max(*sizes, abs(h)):
+        return 0.0
+    beta = plate.d_bore / plate.d_pipe
+    cb2 = c_meter * beta * beta
+    k = loss_k(plate.d_pipe, plate.d_bore, c_loss)
+    return rho * G * h * (1.0 - beta**4) / (cb2 * (cb2 * k))
+
+
 def coefficient_problems(
     project: dict[str, Any], b: dict[str, Any], pid: str, plate: Plate
 ) -> list[str]:
@@ -377,7 +411,11 @@ def coefficient_problems(
                     d_pipe, d_bore, rho, mu, max(re, re_lo(beta, d_pipe, plate.taps)), plate.taps
                 )
             )
-            reading = (1.0 - beta4) / (c_meter * c_meter * beta4) * rho * v * abs(v) / 2.0
+            reading = (
+                (1.0 - beta4) / (c_meter * c_meter * beta4) * rho * v * abs(v) / 2.0
+                if q != 0.0
+                else zero_flow_reading(b, pid, item, rho, plate, c_meter, c_loss)
+            )
         same("meterDischargeCoefficient", item["meterDischargeCoefficient"], c_meter)
         same("differentialPressure", item["differentialPressure"], reading)
     same("tapCoefficientRatio", item["tapCoefficientRatio"], None)

@@ -13,6 +13,16 @@
  * the curve so turns vertical at the limit, and a pump or group curve above `openHead` crosses it
  * there.
  *
+ * Where any head holds at a flow ('both', at a floor equal to the flow limit since 1.6.7:
+ * docs/proposals/solver-limits.md §6.2 B1-2, B1-4; or, where no solve from the network's starts
+ * converged there, at the limit or its floor alone, §6.3), the vertical runs across the whole plot,
+ * from the foot of its y axis to its top, and the words say any head holds (the designers' call
+ * 2, §1: C1's vertical extended, a web default under D14). Its `openHead` is only the head of the
+ * state the API shows it from, one of the any that hold, so the line draws no head there: its
+ * point is a gap marked 'both', the ray keeps `openHead` as data, and no head of it sets a range
+ * of the axis (the corpus's fuzzaf_20590 states 14,272 m beside a pump whose shutoff head is
+ * 17.19 m).
+ *
  * Every other point without a head is a gap, never bridged: `beyond_limit` and `below_floor` state
  * where no steady state carries the flow, not the head at the limit, so nothing is drawn at a
  * limit unless a point there states its `openHead`; a `valve_at_switch` point without a finite
@@ -36,18 +46,30 @@ export type SystemLineInput = Pick<
 	'flow' | 'head' | 'reason' | 'openHead' | 'openHeadBound' | 'limitFlow'
 >;
 
-/** Which heads hold at a vertical part: at or above its foot ('lower'), or at or below ('upper'). */
-export type RayBound = 'lower' | 'upper';
+/**
+ * Which heads hold at a vertical part: at or above its foot ('lower'), at or below it ('upper'),
+ * or any head ('both': solver-limits.md §6.2).
+ */
+export type RayBound = 'lower' | 'upper' | 'both';
 
-/** A point of the line as drawn (display units): a null head is a gap; `bound` a vertical's foot. */
+/**
+ * A point of the line as drawn (display units): a null head is a gap; `bound` a vertical's foot,
+ * or 'both' a vertical across the plot.
+ */
 export interface SystemLinePoint {
 	x: number;
 	y: number | null;
-	/** The foot of a vertical part: `y` is `openHead`, the bound of the heads that hold there. */
+	/**
+	 * The foot of a vertical part: `y` is `openHead`, the bound of the heads that hold there; with
+	 * 'both' any head holds, and `y` is null, a gap of the line (no head is drawn there).
+	 */
 	bound?: RayBound;
 }
 
-/** A vertical part, display units: at flow `x`, from `from` up ('lower') or down ('upper'). */
+/**
+ * A vertical part, display units: at flow `x`, from `from` up ('lower') or down ('upper'); with
+ * 'both' across the plot, `from` the API's `openHead`, one head of the any that hold.
+ */
 export interface SystemRay {
 	x: number;
 	from: number;
@@ -159,8 +181,18 @@ export function pointRay(
 ): { from: number; bound: RayBound } | null {
 	if (p.head !== null || p.reason !== 'valve_at_switch') return null;
 	const bound = p.openHeadBound;
-	if (!finite(p.openHead) || (bound !== 'lower' && bound !== 'upper')) return null;
+	if (!finite(p.openHead) || (bound !== 'lower' && bound !== 'upper' && bound !== 'both'))
+		return null;
 	return { from: p.openHead, bound };
+}
+
+/**
+ * Whether a line draws anything: a point with a head, a vertical's foot, or a vertical across the
+ * plot ('both', whose point has no head: solver-limits.md §6.2). A line of gaps alone draws
+ * nothing.
+ */
+export function lineDrawn(line: readonly SystemLinePoint[]): boolean {
+	return line.some((p) => p.y !== null || p.bound === 'both');
 }
 
 /** The line, the vertical parts and the limits of `points` (any order), in the units given. */
@@ -179,7 +211,8 @@ export function systemLine(
 		if (ray) {
 			const from = fromSI(ray.from, headUnit);
 			rays.push({ x, from, bound: ray.bound });
-			return { x, y: from, bound: ray.bound };
+			// Any head holds: no head of the line there, only the vertical (the module comment).
+			return { x, y: ray.bound === 'both' ? null : from, bound: ray.bound };
 		}
 		const side =
 			p.reason === 'beyond_limit' ? 'beyond' : p.reason === 'below_floor' ? 'below' : null;
@@ -207,16 +240,26 @@ export interface VerticalWordsOptions {
 const fmt = (v: number) => formatNumber(v, 4);
 
 /** "at or above" for a ray from its foot up, "at or below" for one down. */
-export function boundWords(bound: RayBound): string {
+export function boundWords(bound: Exclude<RayBound, 'both'>): string {
 	return bound === 'lower' ? 'at or above' : 'at or below';
+}
+
+/**
+ * Which values hold at a vertical part, `head` its foot as written: "any rise at or above
+ * 24.63 m", "any head at or below 60.49 m", or "any rise" where any holds ('both').
+ */
+export function holdingWords(value: string, bound: RayBound, head: string): string {
+	return bound === 'both' ? `any ${value}` : `any ${value} ${boundWords(bound)} ${head}`;
 }
 
 /**
  * Why the points without a head are drawn as they are, when the curve has a vertical part (null
  * without one; the notes then keep their words): "at 5678 L/s it is undetermined, any rise at or
  * above 24.63 m holding, drawn as the curve's vertical part from there to the top of the plot; at
- * the 24 flows sampled beyond 5678 L/s no steady state carries the flow". Points past a limit lie
- * where no steady state exists, not in a gap of the line; any other is a gap.
+ * the 24 flows sampled beyond 5678 L/s no steady state carries the flow"; where any holds, "any
+ * rise holding, drawn as the curve's vertical part from the foot to the top of the plot"
+ * (solver-limits.md §6.2). Points past a limit lie where no steady state exists, not in a gap of
+ * the line; any other is a gap.
  */
 export function verticalWords(
 	drawn: Pick<SystemLine, 'rays' | 'missing' | 'past'>,
@@ -225,7 +268,7 @@ export function verticalWords(
 	if (!drawn.rays.length) return null;
 	const rays = drawn.rays.map(
 		(r) =>
-			`at ${fmt(r.x)} ${flowUnit} it is undetermined, any ${value} ${boundWords(r.bound)} ${fmt(r.from)} ${headUnit} holding, drawn as the curve's vertical part from there to the ${r.bound === 'lower' ? 'top' : 'foot'} of ${edge}`
+			`at ${fmt(r.x)} ${flowUnit} it is undetermined, ${holdingWords(value, r.bound, `${fmt(r.from)} ${headUnit}`)} holding, drawn as the curve's vertical part ${r.bound === 'both' ? 'from the foot to the top' : `from there to the ${r.bound === 'lower' ? 'top' : 'foot'}`} of ${edge}`
 	);
 	const past = drawn.past.map(
 		(g) =>
@@ -239,7 +282,10 @@ export function verticalWords(
 	return [...rays, ...past, ...rest].join('; ');
 }
 
-/** The accessible name's words for the vertical parts: ", vertical at 5678 L/s from 24.63 m up". */
+/**
+ * The accessible name's words for the vertical parts: ", vertical at 5678 L/s from 24.63 m up",
+ * ", vertical at 20 L/s across the whole plot" where any head holds.
+ */
 export function verticalSummary(
 	rays: readonly SystemRay[],
 	flowUnit: string,
@@ -248,12 +294,15 @@ export function verticalSummary(
 	return rays
 		.map(
 			(r) =>
-				`, vertical at ${fmt(r.x)} ${flowUnit} from ${fmt(r.from)} ${headUnit} ${r.bound === 'lower' ? 'up' : 'down'}`
+				`, vertical at ${fmt(r.x)} ${flowUnit} ${r.bound === 'both' ? 'across the whole plot' : `from ${fmt(r.from)} ${headUnit} ${r.bound === 'lower' ? 'up' : 'down'}`}`
 		)
 		.join('');
 }
 
-/** A data table's cell for a vertical part's foot (display unit): "≥ 24.63", "≤ 24.63". */
+/**
+ * A data table's cell for a vertical part's foot (display unit): "≥ 24.63", "≤ 24.63"; "any"
+ * where any head holds, never its `openHead`, which is no bound (solver-limits.md §6.2).
+ */
 export function verticalCell(from: number, bound: RayBound): string {
-	return `${bound === 'lower' ? '≥' : '≤'} ${fmt(from)}`;
+	return bound === 'both' ? 'any' : `${bound === 'lower' ? '≥' : '≤'} ${fmt(from)}`;
 }

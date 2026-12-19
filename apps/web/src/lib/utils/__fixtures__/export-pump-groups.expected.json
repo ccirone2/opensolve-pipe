@@ -520,8 +520,8 @@
 			"name": "Methods",
 			"caption": "Methods — Two pumps in parallel — all cases (each row's case and solve: Case, Solved at, Results) — SI base units — SI, as reported",
 			"headers": ["Case id", "Case", "Solved at", "Results", "Text"],
-			"rows": 279,
-			"autoFilter": "A3:E282",
+			"rows": 282,
+			"autoFilter": "A3:E285",
 			"freezePanes": "A4",
 			"printTitleRows": "$1:$3"
 		}
@@ -623,7 +623,7 @@
 		{ "sheet": "About", "ref": "C28", "type": "n", "value": 1 },
 		{ "sheet": "About", "ref": "A29", "type": "s", "value": "Export" },
 		{ "sheet": "About", "ref": "B29", "type": "s", "value": "Sheet: Methods" },
-		{ "sheet": "About", "ref": "C29", "type": "n", "value": 279 },
+		{ "sheet": "About", "ref": "C29", "type": "n", "value": 282 },
 		{ "sheet": "About", "ref": "A30", "type": "s", "value": "Export" },
 		{ "sheet": "About", "ref": "B30", "type": "s", "value": "Units: elevations and lengths" },
 		{ "sheet": "About", "ref": "C30", "type": "s", "value": "m" },
@@ -772,7 +772,7 @@
 			"sheet": "About",
 			"ref": "C59",
 			"type": "s",
-			"value": "Duty check: whether the group curve at the duty's rise gives the solve's flows, the station's and every pump's, within 0.5 % or 1×10⁻⁶ m³/s; System duty check: whether the group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m. The curves' values there are their rows marked At the duty rise and At the duty flow. The Group curve and Group system curve columns say why a curve is not in the file."
+			"value": "Duty check: whether the group curve at the duty's rise gives the solve's flows, the station's and every pump's, within 0.5 % or 1×10⁻⁶ m³/s; System duty check: whether the group system curve at the duty's flow gives the solve's rise, within 0.5 % or 0.01 m, or, where the curve is vertical at that flow (its row's Open-valve rise bound lower or upper), whether the solve's rise lies on the vertical's side of its Open-valve rise (at or above it for lower, at or below it for upper), within the same 0.5 % or 0.01 m; where any rise holds there (bound both), it agrees on any rise, the Open-valve rise then being one state's rise and no bound. Open-valve rise bound: lower, every rise at or above the Open-valve rise holds at that flow; upper, every rise at or below it; both, every rise. The curves' values there are their rows marked At the duty rise and At the duty flow. The Group curve and Group system curve columns say why a curve is not in the file."
 		},
 		{ "sheet": "About", "ref": "A60", "type": "s", "value": "Not in this file" },
 		{ "sheet": "About", "ref": "B60", "type": "s", "value": "Trace" },
@@ -833,7 +833,7 @@
 		{ "sheet": "About", "ref": "C68", "type": "n", "value": 0.125 },
 		{ "sheet": "About", "ref": "A69", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B69", "type": "s", "value": "Calculation methods version" },
-		{ "sheet": "About", "ref": "C69", "type": "s", "value": "1.6.6" },
+		{ "sheet": "About", "ref": "C69", "type": "s", "value": "1.6.7" },
 		{ "sheet": "About", "ref": "A70", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B70", "type": "s", "value": "Server library: CoolProp" },
 		{ "sheet": "About", "ref": "C70", "type": "s", "value": "8.0.0" },
@@ -871,7 +871,12 @@
 		{ "sheet": "About", "ref": "B81", "type": "s", "value": "Largest energy residual at" },
 		{ "sheet": "About", "ref": "C81", "type": "s", "value": "PA" },
 		{ "sheet": "About", "ref": "A82", "type": "s", "value": "Case: Base case" },
-		{ "sheet": "About", "ref": "B82", "type": "s", "value": "Oscillating components" },
+		{
+			"sheet": "About",
+			"ref": "B82",
+			"type": "s",
+			"value": "Components and connections named in the convergence message"
+		},
 		{ "sheet": "About", "ref": "C82", "type": "s", "value": "None" },
 		{ "sheet": "About", "ref": "A83", "type": "s", "value": "Case: Base case" },
 		{ "sheet": "About", "ref": "B83", "type": "s", "value": "Convergence message" },
@@ -981,7 +986,7 @@
 		{ "sheet": "About", "ref": "C108", "type": "n", "value": 0.125 },
 		{ "sheet": "About", "ref": "A109", "type": "s", "value": "Case: PB off (S1)" },
 		{ "sheet": "About", "ref": "B109", "type": "s", "value": "Calculation methods version" },
-		{ "sheet": "About", "ref": "C109", "type": "s", "value": "1.6.6" },
+		{ "sheet": "About", "ref": "C109", "type": "s", "value": "1.6.7" },
 		{ "sheet": "About", "ref": "A110", "type": "s", "value": "Case: PB off (S1)" },
 		{ "sheet": "About", "ref": "B110", "type": "s", "value": "Server library: CoolProp" },
 		{ "sheet": "About", "ref": "C110", "type": "s", "value": "8.0.0" },
@@ -1019,7 +1024,12 @@
 		{ "sheet": "About", "ref": "B121", "type": "s", "value": "Largest energy residual at" },
 		{ "sheet": "About", "ref": "C121", "type": "s", "value": "L2x" },
 		{ "sheet": "About", "ref": "A122", "type": "s", "value": "Case: PB off (S1)" },
-		{ "sheet": "About", "ref": "B122", "type": "s", "value": "Oscillating components" },
+		{
+			"sheet": "About",
+			"ref": "B122",
+			"type": "s",
+			"value": "Components and connections named in the convergence message"
+		},
 		{ "sheet": "About", "ref": "C122", "type": "s", "value": "None" },
 		{ "sheet": "About", "ref": "A123", "type": "s", "value": "Case: PB off (S1)" },
 		{ "sheet": "About", "ref": "B123", "type": "s", "value": "Convergence message" },
@@ -4994,7 +5004,7 @@
 		},
 		{ "sheet": "Pump groups", "ref": "Z4", "type": "s", "value": "Included (42 points)" },
 		{ "sheet": "Pump groups", "ref": "AA4", "type": "s", "value": "Included (43 points)" },
-		{ "sheet": "Pump groups", "ref": "AB4", "type": "s", "value": "1.6.6" },
+		{ "sheet": "Pump groups", "ref": "AB4", "type": "s", "value": "1.6.7" },
 		{ "sheet": "Pump groups", "ref": "A5", "type": "s", "value": "S1" },
 		{ "sheet": "Pump groups", "ref": "B5", "type": "s", "value": "PB off" },
 		{ "sheet": "Pump groups", "ref": "C5", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -5032,7 +5042,7 @@
 			"type": "s",
 			"value": "Not computed: open the Pumps together card on this case, with these pumps ticked"
 		},
-		{ "sheet": "Pump groups", "ref": "AB5", "type": "s", "value": "1.6.6" },
+		{ "sheet": "Pump groups", "ref": "AB5", "type": "s", "value": "1.6.7" },
 		{
 			"sheet": "Pump group members",
 			"ref": "A1",
@@ -9693,7 +9703,7 @@
 			"sheet": "Methods",
 			"ref": "E7",
 			"type": "s",
-			"value": "OpenSolve Pipe calculation methods version 1.6.6"
+			"value": "OpenSolve Pipe calculation methods version 1.6.7"
 		},
 		{ "sheet": "Methods", "ref": "B8", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C8", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10099,7 +10109,7 @@
 			"sheet": "Methods",
 			"ref": "E61",
 			"type": "s",
-			"value": "- System curve of a pump: at each flow the pump is replaced by that fixed flow and the network solved, every other element following its own law and status rules (other pumps keep running); the system head is EGL(discharge) − EGL(suction). Default flows: 0 to 1.2 x the curve's largest flow x s. Each point starts from the solution at the neighbouring flow (statuses, branch losses and flows; the first from the network's own solve when the solve computes the curves, from the initial state otherwise), so where the statuses or branch patterns admit more than one solution the curve follows one continuously; a point that fails from there is solved from the initial state, and one that still has no head while the flow has a way through (unless a control valve in series is at its switch, below) is solved again from the initial state (if it did not start there) and from it with its active control valves open, the first solve that gives a head, or finds a control valve in series at its switch, being used (with none, the point keeps its first result) and the next point starting from the result used; a flowing point is not solved again when its flow exceeds what every way from the pump's discharge back to its suction can pass that way (an FCV at most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: a cut, Ford and Fulkerson), since no steady state carries it, and one whose flow is that limit, where every steady state passes each FCV of the cut at its setpoint, is also solved with each such FCV held open, to find whether it sits at its switch. A point has no head where no steady state carries its flow, where its head is undetermined (a side of the pump with no fixed pressure, a control valve in series at its switch, which could also hold the flow throttled with any higher head, or, at that limit, every element across the cut passing no flow, open at zero flow or a PRV or PSV at its setting, which could also be closed with any higher head where nothing else fixes the pressure between them and the pump and nothing that pressure moves changes its status; where heads below the one solved may hold too, or something bounds that move, the point keeps the head as solved) or where its solve does not converge; its message says which."
+			"value": "- System curve of a pump: at each flow the pump is replaced by that fixed flow and the network solved, every other element following its own law and status rules (other pumps keep running); the system head is EGL(discharge) − EGL(suction). Default flows: 0 to 1.2 x the curve's largest flow x s. Each point starts from the solution at the neighbouring flow (statuses, branch losses and flows; the first from the network's own solve when the solve computes the curves, from the initial state otherwise), so where the statuses or branch patterns admit more than one solution the curve follows one continuously; a point that fails from there is solved from the initial state, and one that still has no head while the flow has a way through (unless a control valve in series is at its switch, below) is solved again from the initial state (if it did not start there) and from it with its active control valves open, the first solve that gives a head, or finds a control valve in series at its switch, being used (with none, the point keeps its first result) and the next point starting from the result used; a flowing point is not solved again when its flow exceeds what every way from the pump's discharge back to its suction can pass that way (an FCV at most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: the least such cut, Ford and Fulkerson, the most any steady state carries, a maximum flow found exactly by blocking flows, Dinic), since no steady state carries it, and one whose flow is that limit, where every steady state passes each FCV of the cut at its setpoint, is also solved with each such FCV held open, to find whether it sits at its switch. A point has no head where no steady state carries its flow, where its head is undetermined (a side of the pump with no fixed pressure, a control valve in series at its switch, which could also hold the flow throttled with any higher head (any lower one where it delivers into the discharge's part or draws from the suction's), or, at that limit, every element across the cut passing no flow, open at zero flow or a PRV or PSV at its setting, which could also be closed with any higher head where nothing else fixes the pressure between them and the pump (and, at the floor, where every element across its cut passes no flow, any lower one; at a floor equal to the limit, any head where a ray is shown each way from one state, the limit's cut taking the head up and the floor's down, the point's own solve read first, then one with every FCV of both cuts held open together, each only where no FCV of either cut passes more than its setpoint); the last two only where that pressure can move any distance with no element changing its status: a one-way element passing no flow bounds the move only where its own rule would change, a part beyond it with no fixed level moving with it where it must, and an open PRV or PSV passing flow inside the part that moves holds the side beyond it at its setting where that side holds no port of the pump, each set of such valves that may have reached their settings on the way checked (so every order in which they may reach them), the elements nearest the pump first, up to 256 moves for a point; where heads below the one solved may hold too (above it, at the floor: an FCV passing exactly its setpoint is taken as free to throttle as the head across it rises), or something may bound that move (only a segment of heads may hold; a closed PRV or PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part that moves is taken as one that may change), or showing the move would take more moves than that, the point keeps the head as solved) or where its solve does not converge; its message says which. At the limit or its floor, where the cut passes nothing and the point's solve converges from no start (the status rules close the cut, and nothing fixes the pressure on one side of the pump), that side's port is held at fixed levels as a reservoir would hold it, each a solve from the initial state by the outer loop as 1.6.6 ran it (searching no pump's head balance for a crossing, running no solve again): its elevation first, then the levels at which an element bordering its part, or a PRV or PSV in it, reaches its switch, bisected, then levels doubling from 0.01 m within 1,000 m × max(1, |the elevation| × 0.001); a level where the held port passes no flow (the status rules' 1e-08 m³/s, or the solve's flow resolution) is a steady state of the network, and one does not hold where the port passes more, or where the solve ends with no steady state on that side. From a level that holds, the move test shows the ray the bound's way and, where it shows the other way too (at a floor equal to the limit, on the floor's cut) and no level tried failed, any head holds; elsewhere the foot is found by halving between a level that holds and one that does not (searched by the switch levels below it, then levels doubling from 0.5 % of the head or 0.01 m below it within 1,000 m × max(1, |head| × 0.001)), to within 0.5 % of the head or 0.01 m, the flow the held port takes only growing past one that does not, the message quoting what that one showed. No claim is made at a floor equal to the limit but any head, where both ports or neither are left with no fixed level, where a level ends without converging otherwise, where no level holds, or none fails, within those spans, where one fails beyond one that holds, where the move test shows no ray from the level found, where a level tried for any head does not hold, where a pump group's duty lies past the foot, or past 64 such solves for the request, these solves running after every other point of the request (none in a solve's own curves). In the move test an FCV of setpoint 0 passes no flow whatever the heads at its ends."
 		},
 		{ "sheet": "Methods", "ref": "B62", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C62", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10144,20 +10154,20 @@
 		{ "sheet": "Methods", "ref": "B67", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C67", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D67", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E67", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E67",
+			"type": "s",
+			"value": "- Dinic, E. A. Algorithm for solution of a problem of maximum flow in a network with power estimation. Soviet Math. Doklady 11, 1970, 1277-1280 (blocking flows: the maximum flow, exactly, that bounds the flow through a pump on its system curve)."
+		},
 		{ "sheet": "Methods", "ref": "B68", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C68", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D68", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E68", "type": "s", "value": "Valves" },
+		{ "sheet": "Methods", "ref": "E68", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B69", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C69", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D69", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E69",
-			"type": "s",
-			"value": "- Open valve loss h = K v²/(2g) on the inlet pipe's inner diameter; Cv and Kv converted with fluids.fittings.Cv_to_K / Kv_to_K (ISA-75.01.01, turbulent flow, without the Reynolds number factor F_R); without a resistance, the Crane TP-410 full-bore K for the valve type. A Cv, Kv or Crane K in laminar flow (Re < 2000 in the inlet pipe) is flagged."
-		},
+		{ "sheet": "Methods", "ref": "E69", "type": "s", "value": "Valves" },
 		{ "sheet": "Methods", "ref": "B70", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C70", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D70", "type": "s", "value": "Current" },
@@ -10165,7 +10175,7 @@
 			"sheet": "Methods",
 			"ref": "E70",
 			"type": "s",
-			"value": "- Active check valves: open loss h = Δp_crack/(ρg) + K v²/(2g); open above their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the cracking head). A check valve locked open by the user has the open loss K v²/(2g) only, with no cracking head and no check action; locked closed, it passes no flow."
+			"value": "- Open valve loss h = K v²/(2g) on the inlet pipe's inner diameter; Cv and Kv converted with fluids.fittings.Cv_to_K / Kv_to_K (ISA-75.01.01, turbulent flow, without the Reynolds number factor F_R); without a resistance, the Crane TP-410 full-bore K for the valve type. A Cv, Kv or Crane K in laminar flow (Re < 2000 in the inlet pipe) is flagged."
 		},
 		{ "sheet": "Methods", "ref": "B71", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C71", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10174,7 +10184,7 @@
 			"sheet": "Methods",
 			"ref": "E71",
 			"type": "s",
-			"value": "- PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; an FCV closes on reverse flow (EPANET's would pass it), and an active FCV opens once the head across it is below its fully open loss at the setpoint (EPANET's waits for a reverse head), as the PRV and PSV rules do. Control valves without a resistance: ideal control valve: no loss when fully open (K = 0); give a resistance for a real valve."
+			"value": "- Active check valves: open loss h = Δp_crack/(ρg) + K v²/(2g); open above their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the cracking head). A check valve locked open by the user has the open loss K v²/(2g) only, with no cracking head and no check action; locked closed, it passes no flow."
 		},
 		{ "sheet": "Methods", "ref": "B72", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C72", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10183,7 +10193,7 @@
 			"sheet": "Methods",
 			"ref": "E72",
 			"type": "s",
-			"value": "- Status tolerances: 0.0001 m in head, 1e-08 m³/s in flow."
+			"value": "- PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; an FCV closes on reverse flow (EPANET's would pass it), and an active FCV opens once the head across it is below its fully open loss at the setpoint (EPANET's waits for a reverse head), as the PRV and PSV rules do. Control valves without a resistance: ideal control valve: no loss when fully open (K = 0); give a resistance for a real valve."
 		},
 		{ "sheet": "Methods", "ref": "B73", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C73", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10192,7 +10202,7 @@
 			"sheet": "Methods",
 			"ref": "E73",
 			"type": "s",
-			"value": "- An active state with no solution falls back to the states the valve rules give at that solve's first iterations (EPANET 2.2 applies them at every iteration), then to open and closed valves (EPANET's badvalve)."
+			"value": "- Status tolerances: 0.0001 m in head, 1e-08 m³/s in flow."
 		},
 		{ "sheet": "Methods", "ref": "B74", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C74", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10201,21 +10211,21 @@
 			"sheet": "Methods",
 			"ref": "E74",
 			"type": "s",
-			"value": "- A section closed off by closed pumps or valves carries no flow and has no computed pressure; the closed elements around it are re-tested against the heads it can take at zero flow (a dead-headed pump puts its shutoff head on it), and re-opened when no such head keeps them all closed. A PRV or PSV inside such a section or one whose pressure level is undetermined, or closed between two of them, keeps its state only if one set of section levels holds it together with those closed elements and the other such valves; otherwise the fewest of these elements change, each to the state its rule gives at levels that hold the others (a PRV or PSV that could not be active there, with no fixed head to draw from or deliver to, closes if open and opens if closed)."
+			"value": "- An active state with no solution falls back to the states the valve rules give at that solve's first iterations (EPANET 2.2 applies them at every iteration), then to open and closed valves (EPANET's badvalve)."
 		},
 		{ "sheet": "Methods", "ref": "B75", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C75", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D75", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E75", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E75",
+			"type": "s",
+			"value": "- A section closed off by closed pumps or valves carries no flow and has no computed pressure; the closed elements around it are re-tested against the heads it can take at zero flow (a dead-headed pump puts its shutoff head on it), and re-opened when no such head keeps them all closed. A PRV or PSV inside such a section or one whose pressure level is undetermined, or closed between two of them, keeps its state only if one set of section levels holds it together with those closed elements and the other such valves; otherwise the fewest of these elements change, each to the state its rule gives at levels that hold the others (a PRV or PSV that could not be active there, with no fixed head to draw from or deliver to, closes if open and opens if closed)."
+		},
 		{ "sheet": "Methods", "ref": "B76", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C76", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D76", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E76",
-			"type": "s",
-			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
-		},
+		{ "sheet": "Methods", "ref": "E76", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "B77", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C77", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D77", "type": "s", "value": "Current" },
@@ -10223,7 +10233,7 @@
 			"sheet": "Methods",
 			"ref": "E77",
 			"type": "s",
-			"value": "- ISA-75.01.01-2007 (60534-2-1 Mod), Flow Equations for Sizing Control Valves."
+			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
 		},
 		{ "sheet": "Methods", "ref": "B78", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C78", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10232,25 +10242,25 @@
 			"sheet": "Methods",
 			"ref": "E78",
 			"type": "s",
-			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+			"value": "- ISA-75.01.01-2007 (60534-2-1 Mod), Flow Equations for Sizing Control Valves."
 		},
 		{ "sheet": "Methods", "ref": "B79", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C79", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D79", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E79", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E79",
+			"type": "s",
+			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+		},
 		{ "sheet": "Methods", "ref": "B80", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C80", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D80", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E80", "type": "s", "value": "Fluid properties" },
+		{ "sheet": "Methods", "ref": "E80", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B81", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C81", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D81", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E81",
-			"type": "s",
-			"value": "- Test liquid A (custom input): density 998 kg/m³, dynamic viscosity 0.001 Pa·s, kinematic viscosity 1.002e-06 m²/s, vapor pressure not available."
-		},
+		{ "sheet": "Methods", "ref": "E81", "type": "s", "value": "Fluid properties" },
 		{ "sheet": "Methods", "ref": "B82", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C82", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D82", "type": "s", "value": "Current" },
@@ -10258,7 +10268,7 @@
 			"sheet": "Methods",
 			"ref": "E82",
 			"type": "s",
-			"value": "- density: user, user-defined fluid"
+			"value": "- Test liquid A (custom input): density 998 kg/m³, dynamic viscosity 0.001 Pa·s, kinematic viscosity 1.002e-06 m²/s, vapor pressure not available."
 		},
 		{ "sheet": "Methods", "ref": "B83", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C83", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10267,38 +10277,38 @@
 			"sheet": "Methods",
 			"ref": "E83",
 			"type": "s",
-			"value": "- dynamicViscosity: user, user-defined fluid"
+			"value": "- density: user, user-defined fluid"
 		},
 		{ "sheet": "Methods", "ref": "B84", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C84", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D84", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E84", "type": "s", "value": "- vaporPressure: user, not given" },
+		{
+			"sheet": "Methods",
+			"ref": "E84",
+			"type": "s",
+			"value": "- dynamicViscosity: user, user-defined fluid"
+		},
 		{ "sheet": "Methods", "ref": "B85", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C85", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D85", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E85",
-			"type": "s",
-			"value": "- Properties are constant throughout the network (isothermal)."
-		},
+		{ "sheet": "Methods", "ref": "E85", "type": "s", "value": "- vaporPressure: user, not given" },
 		{ "sheet": "Methods", "ref": "B86", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C86", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D86", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E86", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E86",
+			"type": "s",
+			"value": "- Properties are constant throughout the network (isothermal)."
+		},
 		{ "sheet": "Methods", "ref": "B87", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C87", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D87", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E87", "type": "s", "value": "Atmosphere and NPSH" },
+		{ "sheet": "Methods", "ref": "E87", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B88", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C88", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D88", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E88",
-			"type": "s",
-			"value": "- Atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
-		},
+		{ "sheet": "Methods", "ref": "E88", "type": "s", "value": "Atmosphere and NPSH" },
 		{ "sheet": "Methods", "ref": "B89", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C89", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D89", "type": "s", "value": "Current" },
@@ -10306,7 +10316,7 @@
 			"sheet": "Methods",
 			"ref": "E89",
 			"type": "s",
-			"value": "- NPSH available at the pump suction port = (EGL − z) + (p_atm − p_vap)/(ρg), the absolute static plus velocity head above the vapor pressure; margin = NPSHa − NPSHr, flagged as cavitation when negative; margin ratio = NPSHa / NPSHr, not given where NPSHr is 0."
+			"value": "- Atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
 		},
 		{ "sheet": "Methods", "ref": "B90", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C90", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10315,38 +10325,38 @@
 			"sheet": "Methods",
 			"ref": "E90",
 			"type": "s",
-			"value": "- Every port's absolute static pressure is checked against the vapor pressure (0 Pa absolute when none is known) and flagged where the liquid would flash."
+			"value": "- NPSH available at the pump suction port = (EGL − z) + (p_atm − p_vap)/(ρg), the absolute static plus velocity head above the vapor pressure; margin = NPSHa − NPSHr, flagged as cavitation when negative; margin ratio = NPSHa / NPSHr, not given where NPSHr is 0."
 		},
 		{ "sheet": "Methods", "ref": "B91", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C91", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D91", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E91", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E91",
+			"type": "s",
+			"value": "- Every port's absolute static pressure is checked against the vapor pressure (0 Pa absolute when none is known) and flagged where the liquid would flash."
+		},
 		{ "sheet": "Methods", "ref": "B92", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C92", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D92", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E92",
-			"type": "s",
-			"value": "- U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1976."
-		},
+		{ "sheet": "Methods", "ref": "E92", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "B93", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C93", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D93", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E93", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E93",
+			"type": "s",
+			"value": "- U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1976."
+		},
 		{ "sheet": "Methods", "ref": "B94", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C94", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D94", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E94", "type": "s", "value": "Conventions" },
+		{ "sheet": "Methods", "ref": "E94", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B95", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C95", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D95", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E95",
-			"type": "s",
-			"value": "- SI units throughout. Pressures are gauge unless labeled absolute; elevations and heads are measured from the single project datum."
-		},
+		{ "sheet": "Methods", "ref": "E95", "type": "s", "value": "Conventions" },
 		{ "sheet": "Methods", "ref": "B96", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C96", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D96", "type": "s", "value": "Current" },
@@ -10354,7 +10364,7 @@
 			"sheet": "Methods",
 			"ref": "E96",
 			"type": "s",
-			"value": "- Gauge pressures are relative to the atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
+			"value": "- SI units throughout. Pressures are gauge unless labeled absolute; elevations and heads are measured from the single project datum."
 		},
 		{ "sheet": "Methods", "ref": "B97", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C97", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10363,7 +10373,7 @@
 			"sheet": "Methods",
 			"ref": "E97",
 			"type": "s",
-			"value": "- The energy grade line EGL = z + p/(ρg) + v²/(2g) is the nodal unknown; the hydraulic grade line HGL = EGL − v²/(2g), with v the velocity in the pipe connected at the port. Pump head is the EGL rise."
+			"value": "- Gauge pressures are relative to the atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
 		},
 		{ "sheet": "Methods", "ref": "B98", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C98", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10372,7 +10382,7 @@
 			"sheet": "Methods",
 			"ref": "E98",
 			"type": "s",
-			"value": "- Flow is positive from a connection's 'from' port to its 'to' port; branch port flows are positive into the component."
+			"value": "- The energy grade line EGL = z + p/(ρg) + v²/(2g) is the nodal unknown; the hydraulic grade line HGL = EGL − v²/(2g), with v the velocity in the pipe connected at the port. Pump head is the EGL rise."
 		},
 		{ "sheet": "Methods", "ref": "B99", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C99", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10381,25 +10391,25 @@
 			"sheet": "Methods",
 			"ref": "E99",
 			"type": "s",
-			"value": "- Every element's trace lists its inputs (with their source: user, default, library or computed), equations, correlations, data sources and intermediate values."
+			"value": "- Flow is positive from a connection's 'from' port to its 'to' port; branch port flows are positive into the component."
 		},
 		{ "sheet": "Methods", "ref": "B100", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C100", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D100", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E100", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E100",
+			"type": "s",
+			"value": "- Every element's trace lists its inputs (with their source: user, default, library or computed), equations, correlations, data sources and intermediate values."
+		},
 		{ "sheet": "Methods", "ref": "B101", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C101", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D101", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E101", "type": "s", "value": "Assumptions" },
+		{ "sheet": "Methods", "ref": "E101", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B102", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C102", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D102", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E102",
-			"type": "s",
-			"value": "- Steady, incompressible, isothermal, single-phase liquid flow."
-		},
+		{ "sheet": "Methods", "ref": "E102", "type": "s", "value": "Assumptions" },
 		{ "sheet": "Methods", "ref": "B103", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C103", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D103", "type": "s", "value": "Current" },
@@ -10407,7 +10417,7 @@
 			"sheet": "Methods",
 			"ref": "E103",
 			"type": "s",
-			"value": "- Reservoirs and reference nodes are quiescent bodies of liquid (velocity 0) at a constant head."
+			"value": "- Steady, incompressible, isothermal, single-phase liquid flow."
 		},
 		{ "sheet": "Methods", "ref": "B104", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C104", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10416,7 +10426,7 @@
 			"sheet": "Methods",
 			"ref": "E104",
 			"type": "s",
-			"value": "- No entrance or exit loss is applied where a pipe meets a reservoir or reference node unless the connection's piping has an entrance fitting (entrance_sharp, entrance_rounded, entrance_projecting) or an exit fitting (exit); without one, the EGL at the port equals the boundary head in either flow direction. The web app adds a sharp-edged entrance where new piping leaves a reservoir and an exit where it enters one (removable), and none at a reference node; each boundary's trace lists the entrance and exit fittings at its ports."
+			"value": "- Reservoirs and reference nodes are quiescent bodies of liquid (velocity 0) at a constant head."
 		},
 		{ "sheet": "Methods", "ref": "B105", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C105", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10425,7 +10435,7 @@
 			"sheet": "Methods",
 			"ref": "E105",
 			"type": "s",
-			"value": "- Fluid properties are constant at the operating temperature."
+			"value": "- No entrance or exit loss is applied where a pipe meets a reservoir or reference node unless the connection's piping has an entrance fitting (entrance_sharp, entrance_rounded, entrance_projecting) or an exit fitting (exit); without one, the EGL at the port equals the boundary head in either flow direction. The web app adds a sharp-edged entrance where new piping leaves a reservoir and an exit where it enters one (removable), and none at a reference node; each boundary's trace lists the entrance and exit fittings at its ports."
 		},
 		{ "sheet": "Methods", "ref": "B106", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C106", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10434,7 +10444,7 @@
 			"sheet": "Methods",
 			"ref": "E106",
 			"type": "s",
-			"value": "- Pumps have an integral check: no reverse flow."
+			"value": "- Fluid properties are constant at the operating temperature."
 		},
 		{ "sheet": "Methods", "ref": "B107", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C107", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10443,7 +10453,7 @@
 			"sheet": "Methods",
 			"ref": "E107",
 			"type": "s",
-			"value": "- Check valves: a disc that opens fully above the cracking pressure and closes on reverse flow (no partial opening)."
+			"value": "- Pumps have an integral check: no reverse flow."
 		},
 		{ "sheet": "Methods", "ref": "B108", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C108", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10452,7 +10462,7 @@
 			"sheet": "Methods",
 			"ref": "E108",
 			"type": "s",
-			"value": "- Control valves without an entered resistance are ideal: no loss when fully open."
+			"value": "- Check valves: a disc that opens fully above the cracking pressure and closes on reverse flow (no partial opening)."
 		},
 		{ "sheet": "Methods", "ref": "B109", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C109", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10461,49 +10471,49 @@
 			"sheet": "Methods",
 			"ref": "E109",
 			"type": "s",
-			"value": "- Fittings and valves without a user K use the cited correlation for the type at the connected pipe's inner diameter."
+			"value": "- Control valves without an entered resistance are ideal: no loss when fully open."
 		},
 		{ "sheet": "Methods", "ref": "B110", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C110", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D110", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E110", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E110",
+			"type": "s",
+			"value": "- Fittings and valves without a user K use the cited correlation for the type at the connected pipe's inner diameter."
+		},
 		{ "sheet": "Methods", "ref": "B111", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C111", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D111", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E111", "type": "s", "value": "Software" },
+		{ "sheet": "Methods", "ref": "E111", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B112", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C112", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D112", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E112", "type": "s", "value": "- CoolProp 8.0.0" },
+		{ "sheet": "Methods", "ref": "E112", "type": "s", "value": "Software" },
 		{ "sheet": "Methods", "ref": "B113", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C113", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D113", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E113", "type": "s", "value": "- fluids 1.3.1" },
+		{ "sheet": "Methods", "ref": "E113", "type": "s", "value": "- CoolProp 8.0.0" },
 		{ "sheet": "Methods", "ref": "B114", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C114", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D114", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E114", "type": "s", "value": "- numpy 2.5.4" },
+		{ "sheet": "Methods", "ref": "E114", "type": "s", "value": "- fluids 1.3.1" },
 		{ "sheet": "Methods", "ref": "B115", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C115", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D115", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E115", "type": "s", "value": "- opensolve-pipe 0.1.0" },
+		{ "sheet": "Methods", "ref": "E115", "type": "s", "value": "- numpy 2.5.4" },
 		{ "sheet": "Methods", "ref": "B116", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C116", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D116", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E116", "type": "s", "value": "- scipy 1.18.1" },
+		{ "sheet": "Methods", "ref": "E116", "type": "s", "value": "- opensolve-pipe 0.1.0" },
 		{ "sheet": "Methods", "ref": "B117", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C117", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D117", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E117", "type": "s", "value": "" },
+		{ "sheet": "Methods", "ref": "E117", "type": "s", "value": "- scipy 1.18.1" },
 		{ "sheet": "Methods", "ref": "B118", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C118", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D118", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E118",
-			"type": "s",
-			"value": "Pumps together: PA+PB, group curve"
-		},
+		{ "sheet": "Methods", "ref": "E118", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B119", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C119", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D119", "type": "s", "value": "Current" },
@@ -10511,7 +10521,7 @@
 			"sheet": "Methods",
 			"ref": "E119",
 			"type": "s",
-			"value": "Pump group (calculation methods 1.6.6)"
+			"value": "Pumps together: PA+PB, group curve"
 		},
 		{ "sheet": "Methods", "ref": "B120", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C120", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10520,7 +10530,7 @@
 			"sheet": "Methods",
 			"ref": "E120",
 			"type": "s",
-			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
+			"value": "Pump group (calculation methods 1.6.7)"
 		},
 		{ "sheet": "Methods", "ref": "B121", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C121", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10529,7 +10539,7 @@
 			"sheet": "Methods",
 			"ref": "E121",
 			"type": "s",
-			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
+			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
 		},
 		{ "sheet": "Methods", "ref": "B122", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C122", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10538,7 +10548,7 @@
 			"sheet": "Methods",
 			"ref": "E122",
 			"type": "s",
-			"value": "- Group curve Q_group(ΔH): the station solved alone, every element outside it held closed and every assigned flow set aside, with S held at the duty's EGL(S) and D at EGL(S) + ΔH; every element inside follows its own law and status rules as in a solve (pumps on their curves at their speeds, a speed-controlled pump regulating, a pump that is off closed, a pump closed by its rule above its shutoff head, check valves and FCVs by their rules, relief valves by their rule, starting closed as in a solve, branch K by the flow split). S and D separate the station from the rest, so the rest sees only the flow through them: where the station has one steady state at a rise, its curve crosses the group's system curve at the duty. Every law inside depends on head differences and flows only, so the curve does not depend on the level held at S: a relief valve's set is a pressure difference, compared with the EGL difference across it less its ports' fixed elevation term, so it is allowed inside; an active PRV or PSV, whose setpoint is a pressure, is not. Away from the duty the absolute pressures inside are not physical, so no NPSHa and no pressure flags are given along the curve."
+			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
 		},
 		{ "sheet": "Methods", "ref": "B123", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C123", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10547,7 +10557,7 @@
 			"sheet": "Methods",
 			"ref": "E123",
 			"type": "s",
-			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
+			"value": "- Group curve Q_group(ΔH): the station solved alone, every element outside it held closed and every assigned flow set aside, with S held at the duty's EGL(S) and D at EGL(S) + ΔH; every element inside follows its own law and status rules as in a solve (pumps on their curves at their speeds, a speed-controlled pump regulating, a pump that is off closed, a pump closed by its rule above its shutoff head, check valves and FCVs by their rules, relief valves by their rule, starting closed as in a solve, branch K by the flow split). S and D separate the station from the rest, so the rest sees only the flow through them: where the station has one steady state at a rise, its curve crosses the group's system curve at the duty. Every law inside depends on head differences and flows only, so the curve does not depend on the level held at S: a relief valve's set is a pressure difference, compared with the EGL difference across it less its ports' fixed elevation term, so it is allowed inside; an active PRV or PSV, whose setpoint is a pressure, is not. Away from the duty the absolute pressures inside are not physical, so no NPSHa and no pressure flags are given along the curve."
 		},
 		{ "sheet": "Methods", "ref": "B124", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C124", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10556,7 +10566,7 @@
 			"sheet": "Methods",
 			"ref": "E124",
 			"type": "s",
-			"value": "- Points: 41 rises from 0 to 45 m, plus the duty's rise; by default from the lower of 0 and the duty's rise to the largest rise the station can hold with flow (the largest sum of shutoff heads s²H₀(0) along a way from S to D, of the members it passes forward and of those beside a bypass in the parts it passes, a speed-controlled pump's at its maximum speed, a member that is off adding nothing, above which the status rules close the pumps; every member's that is on, an upper bound, where no way through the station's parts passes a member), or the duty's rise if higher. The duty's rise is solved first, from the case's solve; then the rises above and below it, each from the converged point next to it toward the duty, so the curve is the branch through the duty; a point that does not converge from there is solved again from the initial state. Where a station has several steady states at a rise, a point is the one its solve reaches from there."
+			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
 		},
 		{ "sheet": "Methods", "ref": "B125", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C125", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10565,7 +10575,7 @@
 			"sheet": "Methods",
 			"ref": "E125",
 			"type": "s",
-			"value": "- Duty check: at the duty's rise 30.4654 m the station solved alone passes 0.0455506 m³/s (the solve: 0.0455506 m³/s), and every pump its solved flow, each within 0.5 % or 1e-6 m³/s: the group curve passes through the duty."
+			"value": "- Points: 41 rises from 0 to 45 m, plus the duty's rise; by default from the lower of 0 and the duty's rise to the largest rise the station can hold with flow (the largest sum of shutoff heads s²H₀(0) along a way from S to D, of the members it passes forward and of those beside a bypass in the parts it passes, a speed-controlled pump's at its maximum speed, a member that is off adding nothing, above which the status rules close the pumps; every member's that is on, an upper bound, where no way through the station's parts passes a member), or the duty's rise if higher. The duty's rise is solved first, from the case's solve; then the rises above and below it, each from the converged point next to it toward the duty, so the curve is the branch through the duty; a point that does not converge from there is solved again from the initial state. Where a station has several steady states at a rise, a point is the one its solve reaches from there."
 		},
 		{ "sheet": "Methods", "ref": "B126", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C126", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10574,7 +10584,7 @@
 			"sheet": "Methods",
 			"ref": "E126",
 			"type": "s",
-			"value": "- No standard defines a pump group's curves, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD reads the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: it is the header construction (each pump's curve less its own losses on its way to the header, capacities added at equal head) carried out by solves, which also count the station's header fittings and pipes. The catalogue composite curve (flows added at equal flange head) is not drawn: it does not meet the system at the duty."
+			"value": "- Duty check: at the duty's rise 30.4654 m the station solved alone passes 0.0455506 m³/s (the solve: 0.0455506 m³/s), and every pump its solved flow, each within 0.5 % or 1e-6 m³/s: the group curve passes through the duty."
 		},
 		{ "sheet": "Methods", "ref": "B127", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C127", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10583,21 +10593,21 @@
 			"sheet": "Methods",
 			"ref": "E127",
 			"type": "s",
-			"value": "- Method version 1.6.6: every point is a solve by its laws and rules; the station and the group curve are defined here, not in the solve."
+			"value": "- No standard defines a pump group's curves, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD reads the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: it is the header construction (each pump's curve less its own losses on its way to the header, capacities added at equal head) carried out by solves, which also count the station's header fittings and pipes. The catalogue composite curve (flows added at equal flange head) is not drawn: it does not meet the system at the duty."
 		},
 		{ "sheet": "Methods", "ref": "B128", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C128", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D128", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E128", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E128",
+			"type": "s",
+			"value": "- Method version 1.6.7: every point is a solve by its laws and rules; the station and the group curve are defined here, not in the solve."
+		},
 		{ "sheet": "Methods", "ref": "B129", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C129", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D129", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E129",
-			"type": "s",
-			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
-		},
+		{ "sheet": "Methods", "ref": "E129", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "B130", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C130", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D130", "type": "s", "value": "Current" },
@@ -10605,7 +10615,7 @@
 			"sheet": "Methods",
 			"ref": "E130",
 			"type": "s",
-			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
+			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
 		},
 		{ "sheet": "Methods", "ref": "B131", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C131", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10614,21 +10624,21 @@
 			"sheet": "Methods",
 			"ref": "E131",
 			"type": "s",
-			"value": "- KSB, Centrifugal Pump Lexicon, \"Parallel operation\" and \"Series operation\"."
+			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
 		},
 		{ "sheet": "Methods", "ref": "B132", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C132", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D132", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E132", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E132",
+			"type": "s",
+			"value": "- KSB, Centrifugal Pump Lexicon, \"Parallel operation\" and \"Series operation\"."
+		},
 		{ "sheet": "Methods", "ref": "B133", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C133", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D133", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E133",
-			"type": "s",
-			"value": "Pumps together: PA+PB, group system curve"
-		},
+		{ "sheet": "Methods", "ref": "E133", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "B134", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C134", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D134", "type": "s", "value": "Current" },
@@ -10636,7 +10646,7 @@
 			"sheet": "Methods",
 			"ref": "E134",
 			"type": "s",
-			"value": "Pump group (calculation methods 1.6.6)"
+			"value": "Pumps together: PA+PB, group system curve"
 		},
 		{ "sheet": "Methods", "ref": "B135", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C135", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10645,7 +10655,7 @@
 			"sheet": "Methods",
 			"ref": "E135",
 			"type": "s",
-			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
+			"value": "Pump group (calculation methods 1.6.7)"
 		},
 		{ "sheet": "Methods", "ref": "B136", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C136", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10654,7 +10664,7 @@
 			"sheet": "Methods",
 			"ref": "E136",
 			"type": "s",
-			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
+			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
 		},
 		{ "sheet": "Methods", "ref": "B137", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C137", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10663,7 +10673,7 @@
 			"sheet": "Methods",
 			"ref": "E137",
 			"type": "s",
-			"value": "- Group system curve H_sys(Q): the rest of the network with the station's flow Q forced from S to D: every element inside the station held closed and one virtual link from S to D carrying Q (a fixed flow: a demand at S, a supply at D), every element outside on its own law and status rules as in a solve (other pumps running, a speed-controlled pump regulating, valves by their rules, branch K by the flow split). Its value is EGL(D) − EGL(S), the rise the rest of the network needs at Q: each pump's system curve with the whole station in place of one pump, by the same code, so for a station of one pump between its own suction and discharge it is that pump's system curve. S and D separate the station from the rest, so the curve depends neither on the pumps' statuses nor on how they share the flow, and an active PRV or PSV inside the station does not matter to it; where the rest has one steady state at a flow, it crosses the group curve at the duty. No NPSHa is given along it, as none is along the group curve: the station is read at its ports, and each pump's NPSHa at the duty is in its own results."
+			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
 		},
 		{ "sheet": "Methods", "ref": "B138", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C138", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10672,7 +10682,7 @@
 			"sheet": "Methods",
 			"ref": "E138",
 			"type": "s",
-			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
+			"value": "- Group system curve H_sys(Q): the rest of the network with the station's flow Q forced from S to D: every element inside the station held closed and one virtual link from S to D carrying Q (a fixed flow: a demand at S, a supply at D), every element outside on its own law and status rules as in a solve (other pumps running, a speed-controlled pump regulating, valves by their rules, branch K by the flow split). Its value is EGL(D) − EGL(S), the rise the rest of the network needs at Q: each pump's system curve with the whole station in place of one pump, by the same code, so for a station of one pump between its own suction and discharge it is that pump's system curve. S and D separate the station from the rest, so the curve depends neither on the pumps' statuses nor on how they share the flow, and an active PRV or PSV inside the station does not matter to it; where the rest has one steady state at a flow, it crosses the group curve at the duty. No NPSHa is given along it, as none is along the group curve: the station is read at its ports, and each pump's NPSHa at the duty is in its own results."
 		},
 		{ "sheet": "Methods", "ref": "B139", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C139", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10681,7 +10691,7 @@
 			"sheet": "Methods",
 			"ref": "E139",
 			"type": "s",
-			"value": "- Points: 41 flows from 0 to 0.125808 m³/s, plus the duty's flow; flowMin by default the lower of 0 and the duty's flow, flowMax by default 1.2 × the largest of the duty's flow and the group curve's flows. The duty's flow is solved first, from the case's solve; then the flows are solved as each pump's system curve is: in flow order from the network's initial state, each from the last converged point, a point that does not converge solved again from the initial state, and one without a rise solved again from it with the control valves open. A flow beyond what every way from D back to S can pass (a cut of FCVs at their setpoints and one-way elements against the flow, with the assigned flows), or below the least flow the assigned flows need through the station, has no steady state and is not solved again (Ford and Fulkerson's max-flow min-cut theorem, Gale's condition). A point without a rise says why, as each pump's system curve does. Then the limit points, as each pump's system curve has them: one at that bound and one at that least flow, where either is positive, lies inside the range and in the window between them, and is neither one of the flows nor the duty's, each solved alone after them from the network's initial state. There an FCV across the cut often passes exactly its setpoint, or every element across it passes no flow (open at zero flow, or a PRV or PSV at its setting), with nothing fixing the pressure between them and the station and nothing that pressure moves changing its status: the rise is undetermined from the one solved up, and the curve is vertical at that flow, unless a lower rise may hold there too (a part of the station's side bounded only by elements passing no flow that it could leave closed, or the case's own duty at that flow below it), where the point keeps the rise solved."
+			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
 		},
 		{ "sheet": "Methods", "ref": "B140", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C140", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10690,7 +10700,7 @@
 			"sheet": "Methods",
 			"ref": "E140",
 			"type": "s",
-			"value": "- System duty check: the rest of the network with the station's flow 0.0455506 m³/s forced from S to D needs a rise of 30.4654 m (the solve: 30.4654 m), within 0.5 % or 0.01 m: the group system curve passes through the duty."
+			"value": "- Points: 41 flows from 0 to 0.125808 m³/s, plus the duty's flow; flowMin by default the lower of 0 and the duty's flow, flowMax by default 1.2 × the largest of the duty's flow and the group curve's flows. The duty's flow is solved first, from the case's solve; then the flows are solved as each pump's system curve is: in flow order from the network's initial state, each from the last converged point, a point that does not converge solved again from the initial state, and one without a rise solved again from it with the control valves open. A flow beyond what every way from D back to S can pass (the least cut of FCVs at their setpoints and one-way elements against the flow, with the assigned flows: the most any steady state carries, a maximum flow found exactly by blocking flows), or below the least flow the assigned flows need through the station, has no steady state and is not solved again (Ford and Fulkerson's max-flow min-cut theorem, Gale's condition, Dinic's blocking flows). A point without a rise says why, as each pump's system curve does. Then the limit points, as each pump's system curve has them: one at that bound and one at that least flow, where either is positive, lies inside the range and in the window between them, and is neither one of the flows nor the duty's, each solved alone after them from the network's initial state. There an FCV across the cut often passes exactly its setpoint, or every element across it passes no flow (open at zero flow, or a PRV or PSV at its setting), with nothing fixing the pressure between them and the station and nothing that pressure moves changing its status: the rise is undetermined from the one solved up, and the curve is vertical at that flow, unless a lower rise may hold there too (a part of the station's side bounded only by elements passing no flow that it could leave closed, or the case's own duty at that flow below it), or something may bound that move (only a segment of rises may hold; a closed PRV or PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part that moves is taken as one that may change), or showing the move would take more than 256 moves for the point, where the point keeps the rise solved; at the least flow, where every element across its cut passes no flow, from the one solved down, the mirror (unless a higher rise may hold there too); at a least flow equal to the bound, any rise, where a ray is shown each way from one state. Where such a point converges from no start because the status rules close the cut and nothing fixes the pressure on one side of the station, that side is held at fixed levels, as each pump's system curve holds its pump's, after every other point of the curve and at most 64 such solves for the request, and the rise is undetermined where that shows it; no claim is made where a pump's system curve would make none (both sides of the station or neither left with no fixed level, a level that ends without converging for a cause outside the held side or beside an element the loop closed that the held side's own flow would open, no level holding or none failing within the span, one failing beyond one that holds, no ray shown, a level tried for any rise that does not hold, a one-sided rise at a least flow equal to the bound), nor where the duty's own rise lies past the foot, and in the move test an FCV of setpoint 0 passes no flow whatever the heads at its ends."
 		},
 		{ "sheet": "Methods", "ref": "B141", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C141", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10699,7 +10709,7 @@
 			"sheet": "Methods",
 			"ref": "E141",
 			"type": "s",
-			"value": "- No standard defines a pump group's system curve, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD takes the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: at S and D the rest of the network sees only the station's flow."
+			"value": "- System duty check: the rest of the network with the station's flow 0.0455506 m³/s forced from S to D needs a rise of 30.4654 m (the solve: 30.4654 m), within 0.5 % or 0.01 m: the group system curve passes through the duty."
 		},
 		{ "sheet": "Methods", "ref": "B142", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C142", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10708,21 +10718,21 @@
 			"sheet": "Methods",
 			"ref": "E142",
 			"type": "s",
-			"value": "- Method version 1.6.6: every point is a solve by its laws and rules; the station and the group system curve are defined here, not in the solve."
+			"value": "- No standard defines a pump group's system curve, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD takes the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: at S and D the rest of the network sees only the station's flow."
 		},
 		{ "sheet": "Methods", "ref": "B143", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C143", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D143", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E143", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E143",
+			"type": "s",
+			"value": "- Method version 1.6.7: every point is a solve by its laws and rules; the station and the group system curve are defined here, not in the solve."
+		},
 		{ "sheet": "Methods", "ref": "B144", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C144", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D144", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E144",
-			"type": "s",
-			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
-		},
+		{ "sheet": "Methods", "ref": "E144", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "B145", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C145", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D145", "type": "s", "value": "Current" },
@@ -10730,7 +10740,7 @@
 			"sheet": "Methods",
 			"ref": "E145",
 			"type": "s",
-			"value": "- Ford, L. R., and D. R. Fulkerson, \"Maximal flow through a network\", Canadian Journal of Mathematics 8, 1956, 399-404 (max-flow min-cut)."
+			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
 		},
 		{ "sheet": "Methods", "ref": "B146", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C146", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10739,7 +10749,7 @@
 			"sheet": "Methods",
 			"ref": "E146",
 			"type": "s",
-			"value": "- Gale, D., \"A theorem on flows in networks\", Pacific Journal of Mathematics 7(2), 1957, 1073-1082 (fixed supplies and demands)."
+			"value": "- Ford, L. R., and D. R. Fulkerson, \"Maximal flow through a network\", Canadian Journal of Mathematics 8, 1956, 399-404 (max-flow min-cut)."
 		},
 		{ "sheet": "Methods", "ref": "B147", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C147", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10748,7 +10758,7 @@
 			"sheet": "Methods",
 			"ref": "E147",
 			"type": "s",
-			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
+			"value": "- Gale, D., \"A theorem on flows in networks\", Pacific Journal of Mathematics 7(2), 1957, 1073-1082 (fixed supplies and demands)."
 		},
 		{ "sheet": "Methods", "ref": "B148", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C148", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10757,83 +10767,86 @@
 			"sheet": "Methods",
 			"ref": "E148",
 			"type": "s",
-			"value": "- KSB, Centrifugal Pump Lexicon, \"Parallel operation\" and \"Series operation\"."
+			"value": "- Dinic, E. A., \"Algorithm for solution of a problem of maximum flow in a network with power estimation\", Soviet Mathematics Doklady 11, 1970, 1277-1280 (blocking flows: the station's flow limit and floor, exactly)."
 		},
-		{ "sheet": "Methods", "ref": "A149", "type": "s", "value": "S1" },
-		{ "sheet": "Methods", "ref": "B149", "type": "s", "value": "PB off" },
+		{ "sheet": "Methods", "ref": "B149", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C149", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D149", "type": "s", "value": "Current" },
 		{
 			"sheet": "Methods",
 			"ref": "E149",
 			"type": "s",
-			"value": "Calculation methods and assumptions"
+			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
 		},
-		{ "sheet": "Methods", "ref": "A150", "type": "s", "value": "S1" },
-		{ "sheet": "Methods", "ref": "B150", "type": "s", "value": "PB off" },
+		{ "sheet": "Methods", "ref": "B150", "type": "s", "value": "Base case" },
 		{ "sheet": "Methods", "ref": "C150", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D150", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E150", "type": "s", "value": "Project: Two pumps in parallel" },
+		{
+			"sheet": "Methods",
+			"ref": "E150",
+			"type": "s",
+			"value": "- KSB, Centrifugal Pump Lexicon, \"Parallel operation\" and \"Series operation\"."
+		},
 		{ "sheet": "Methods", "ref": "A151", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B151", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C151", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D151", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E151", "type": "s", "value": "Case: scenario PB off (S1)" },
+		{
+			"sheet": "Methods",
+			"ref": "E151",
+			"type": "s",
+			"value": "Calculation methods and assumptions"
+		},
 		{ "sheet": "Methods", "ref": "A152", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B152", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C152", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D152", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E152",
-			"type": "s",
-			"value": "OpenSolve Pipe calculation methods version 1.6.6"
-		},
+		{ "sheet": "Methods", "ref": "E152", "type": "s", "value": "Project: Two pumps in parallel" },
 		{ "sheet": "Methods", "ref": "A153", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B153", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C153", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D153", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E153", "type": "s", "value": "Solved: 2026-10-25T12:30:00Z" },
+		{ "sheet": "Methods", "ref": "E153", "type": "s", "value": "Case: scenario PB off (S1)" },
 		{ "sheet": "Methods", "ref": "A154", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B154", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C154", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D154", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E154", "type": "s", "value": "Solve status: converged." },
+		{
+			"sheet": "Methods",
+			"ref": "E154",
+			"type": "s",
+			"value": "OpenSolve Pipe calculation methods version 1.6.7"
+		},
 		{ "sheet": "Methods", "ref": "A155", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B155", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C155", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D155", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E155", "type": "s", "value": "" },
+		{ "sheet": "Methods", "ref": "E155", "type": "s", "value": "Solved: 2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "A156", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B156", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C156", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D156", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E156", "type": "s", "value": "Scenario" },
+		{ "sheet": "Methods", "ref": "E156", "type": "s", "value": "Solve status: converged." },
 		{ "sheet": "Methods", "ref": "A157", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B157", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C157", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D157", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E157",
-			"type": "s",
-			"value": "- Scenario 'PB off' (id S1) of this project: 1 of its 1 override(s) of base values were applied to the base project before the network was built, so every result, trace and section below is of the project with those values. Every other value is the base project's; a scenario changes values only, never the components or connections."
-		},
+		{ "sheet": "Methods", "ref": "E157", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A158", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B158", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C158", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D158", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E158",
-			"type": "s",
-			"value": "- Component PB (pump): status off (base: on)."
-		},
+		{ "sheet": "Methods", "ref": "E158", "type": "s", "value": "Scenario" },
 		{ "sheet": "Methods", "ref": "A159", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B159", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C159", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D159", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E159", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E159",
+			"type": "s",
+			"value": "- Scenario 'PB off' (id S1) of this project: 1 of its 1 override(s) of base values were applied to the base project before the network was built, so every result, trace and section below is of the project with those values. Every other value is the base project's; a scenario changes values only, never the components or connections."
+		},
 		{ "sheet": "Methods", "ref": "A160", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B160", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C160", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10842,38 +10855,33 @@
 			"sheet": "Methods",
 			"ref": "E160",
 			"type": "s",
-			"value": "- OpenSolve Pipe design decision D15 (CLAUDE.md), from docs/proposals/scenario-manager.md."
+			"value": "- Component PB (pump): status off (base: on)."
 		},
 		{ "sheet": "Methods", "ref": "A161", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B161", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C161", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D161", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E161", "type": "s", "value": "" },
+		{ "sheet": "Methods", "ref": "E161", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A162", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B162", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C162", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D162", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E162", "type": "s", "value": "Network solution" },
+		{
+			"sheet": "Methods",
+			"ref": "E162",
+			"type": "s",
+			"value": "- OpenSolve Pipe design decision D15 (CLAUDE.md), from docs/proposals/scenario-manager.md."
+		},
 		{ "sheet": "Methods", "ref": "A163", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B163", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C163", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D163", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E163",
-			"type": "s",
-			"value": "- Global Gradient Algorithm (Todini & Pilati 1988): Newton's method on the energy grade line at every node and the flow in every link; sparse direct solve of the Schur complement (SciPy SuperLU, splu). One solver for every topology; every connected part needs a reservoir or reference node."
-		},
+		{ "sheet": "Methods", "ref": "E163", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A164", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B164", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C164", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D164", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E164",
-			"type": "s",
-			"value": "- Converged when the largest flow change is at most the project tolerance times the largest flow (plus 1e-14 m³/s), continuity closes at every node and over every component to 1e-09 x the largest flow + 1e-14 m³/s, and the energy equation holds on every link to 1e-07 m. On each link, 8.88178e-16 x the largest magnitude among the energy grade lines at its two ends and its head loss is added to that tolerance (4 x 2.22045e-16, the machine epsilon of double precision): an allowance for the round-off of the heads that the energy residual subtracts, larger than 1e-07 m only where that magnitude exceeds 1e-07 m divided by that factor, about 1.1259e+08 m."
-		},
+		{ "sheet": "Methods", "ref": "E164", "type": "s", "value": "Network solution" },
 		{ "sheet": "Methods", "ref": "A165", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B165", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C165", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10882,7 +10890,7 @@
 			"sheet": "Methods",
 			"ref": "E165",
 			"type": "s",
-			"value": "- An active PRV or PSV holds its port's head and passes the flow of the pipe on that port, coupled exactly in Newton's step (EPANET 2.2 lags it by one iteration, which converges the same answer more slowly)."
+			"value": "- Global Gradient Algorithm (Todini & Pilati 1988): Newton's method on the energy grade line at every node and the flow in every link; sparse direct solve of the Schur complement (SciPy SuperLU, splu). One solver for every topology; every connected part needs a reservoir or reference node."
 		},
 		{ "sheet": "Methods", "ref": "A166", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B166", "type": "s", "value": "PB off" },
@@ -10892,7 +10900,7 @@
 			"sheet": "Methods",
 			"ref": "E166",
 			"type": "s",
-			"value": "- This project: friction method 'colebrook', flow tolerance 1e-09 (relative to the largest flow), at most 100 Newton iterations per network solve."
+			"value": "- Converged when the largest flow change is at most the project tolerance times the largest flow (plus 1e-14 m³/s), continuity closes at every node and over every component to 1e-09 x the largest flow + 1e-14 m³/s, and the energy equation holds on every link to 1e-07 m. On each link, 8.88178e-16 x the largest magnitude among the energy grade lines at its two ends and its head loss is added to that tolerance (4 x 2.22045e-16, the machine epsilon of double precision): an allowance for the round-off of the heads that the energy residual subtracts, larger than 1e-07 m only where that magnitude exceeds 1e-07 m divided by that factor, about 1.1259e+08 m."
 		},
 		{ "sheet": "Methods", "ref": "A167", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B167", "type": "s", "value": "PB off" },
@@ -10902,7 +10910,7 @@
 			"sheet": "Methods",
 			"ref": "E167",
 			"type": "s",
-			"value": "- This solve: 7 Newton iterations in 2 outer iteration(s); converged."
+			"value": "- An active PRV or PSV holds its port's head and passes the flow of the pipe on that port, coupled exactly in Newton's step (EPANET 2.2 lags it by one iteration, which converges the same answer more slowly)."
 		},
 		{ "sheet": "Methods", "ref": "A168", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B168", "type": "s", "value": "PB off" },
@@ -10912,7 +10920,7 @@
 			"sheet": "Methods",
 			"ref": "E168",
 			"type": "s",
-			"value": "- Branch components (tees, wyes) are imposed exactly: each one's ports share one head unknown, offset by the branch's path losses (zero for an ideal junction), and its internal flows follow from continuity."
+			"value": "- This project: friction method 'colebrook', flow tolerance 1e-09 (relative to the largest flow), at most 100 Newton iterations per network solve."
 		},
 		{ "sheet": "Methods", "ref": "A169", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B169", "type": "s", "value": "PB off" },
@@ -10922,7 +10930,7 @@
 			"sheet": "Methods",
 			"ref": "E169",
 			"type": "s",
-			"value": "- Flows below 1e-12 x the largest flow (plus 1e-14 m³/s) are round-off and reported as zero. Dead-end branches (no way out but the node they hang from) carry no flow by continuity and are reported as exactly zero."
+			"value": "- This solve: 7 Newton iterations in 2 outer iteration(s); converged."
 		},
 		{ "sheet": "Methods", "ref": "A170", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B170", "type": "s", "value": "PB off" },
@@ -10932,7 +10940,7 @@
 			"sheet": "Methods",
 			"ref": "E170",
 			"type": "s",
-			"value": "- Outer loop for statuses and branch losses: at most 30 counted iterations; an iteration that only holds or releases branch legs at zero flow is not counted (each branch is held a bounded number of times). Once pump and valve statuses repeat after an iteration that changed several of them, one status changes per iteration; a status pattern that still repeats goes back to the latest iteration that asked for several changes and takes one not yet taken, and with none left is reported as not converged, naming the elements that oscillate."
+			"value": "- Branch components (tees, wyes) are imposed exactly: each one's ports share one head unknown, offset by the branch's path losses (zero for an ideal junction), and its internal flows follow from continuity."
 		},
 		{ "sheet": "Methods", "ref": "A171", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B171", "type": "s", "value": "PB off" },
@@ -10942,7 +10950,7 @@
 			"sheet": "Methods",
 			"ref": "E171",
 			"type": "s",
-			"value": "- Parts of the network closed off from every reservoir and reference node by closed elements carry no flow and have no computed pressure (flagged)."
+			"value": "- Flows below 1e-12 x the largest flow (plus 1e-14 m³/s) are round-off and reported as zero. Dead-end branches (no way out but the node they hang from) carry no flow by continuity and are reported as exactly zero."
 		},
 		{ "sheet": "Methods", "ref": "A172", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B172", "type": "s", "value": "PB off" },
@@ -10952,13 +10960,18 @@
 			"sheet": "Methods",
 			"ref": "E172",
 			"type": "s",
-			"value": "- A closed-off part that cannot carry zero flow (a pump loop behind a closed valve) has determined flows but no pressure level: its flows and head differences are solved with one node held at an arbitrary head, and its pressures, NPSH available and PRV/PSV setpoint checks are not reported (flagged)."
+			"value": "- Outer loop for statuses and branch losses: at most 30 counted iterations; an iteration that only holds or releases branch legs at zero flow is not counted (each branch is held a bounded number of times). Once pump and valve statuses repeat after an iteration that changed several of them, one status changes per iteration; a status pattern that still repeats goes back to the latest iteration that asked for several changes and takes one not yet taken, and with none left is reported as not converged, naming the elements that oscillate."
 		},
 		{ "sheet": "Methods", "ref": "A173", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B173", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C173", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D173", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E173", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E173",
+			"type": "s",
+			"value": "- Parts of the network closed off from every reservoir and reference node by closed elements carry no flow and have no computed pressure (flagged)."
+		},
 		{ "sheet": "Methods", "ref": "A174", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B174", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C174", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -10967,38 +10980,33 @@
 			"sheet": "Methods",
 			"ref": "E174",
 			"type": "s",
-			"value": "- Todini, E., and S. Pilati. A gradient algorithm for the analysis of pipe networks. Computer Applications in Water Supply, Vol. 1. Wiley, 1988, 1-20."
+			"value": "- A closed-off part that cannot carry zero flow (a pump loop behind a closed valve) has determined flows but no pressure level: its flows and head differences are solved with one node held at an arbitrary head, and its pressures, NPSH available and PRV/PSV setpoint checks are not reported (flagged)."
 		},
 		{ "sheet": "Methods", "ref": "A175", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B175", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C175", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D175", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E175", "type": "s", "value": "" },
+		{ "sheet": "Methods", "ref": "E175", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A176", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B176", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C176", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D176", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E176", "type": "s", "value": "Pipe friction" },
+		{
+			"sheet": "Methods",
+			"ref": "E176",
+			"type": "s",
+			"value": "- Todini, E., and S. Pilati. A gradient algorithm for the analysis of pipe networks. Computer Applications in Water Supply, Vol. 1. Wiley, 1988, 1-20."
+		},
 		{ "sheet": "Methods", "ref": "A177", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B177", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C177", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D177", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E177",
-			"type": "s",
-			"value": "- Darcy–Weisbach head loss h = f (L/D) v²/(2g), g = 9.80665 m/s² (standard gravity, fluids.constants.g), Re = |v| D/ν."
-		},
+		{ "sheet": "Methods", "ref": "E177", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A178", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B178", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C178", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D178", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E178",
-			"type": "s",
-			"value": "- Laminar, Re < 2000: f = 64/Re (Hagen–Poiseuille)."
-		},
+		{ "sheet": "Methods", "ref": "E178", "type": "s", "value": "Pipe friction" },
 		{ "sheet": "Methods", "ref": "A179", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B179", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C179", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11007,7 +11015,7 @@
 			"sheet": "Methods",
 			"ref": "E179",
 			"type": "s",
-			"value": "- Turbulent, Re ≥ 4000: the Colebrook (1939) equation, solved exactly with fluids.friction.Clamond (Clamond 2009)."
+			"value": "- Darcy–Weisbach head loss h = f (L/D) v²/(2g), g = 9.80665 m/s² (standard gravity, fluids.constants.g), Re = |v| D/ν."
 		},
 		{ "sheet": "Methods", "ref": "A180", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B180", "type": "s", "value": "PB off" },
@@ -11017,7 +11025,7 @@
 			"sheet": "Methods",
 			"ref": "E180",
 			"type": "s",
-			"value": "- Transition, 2000 ≤ Re < 4000: cubic interpolation between the laminar and turbulent laws (Dunlop's method, as in EPANET 2.2); flagged as transitional flow."
+			"value": "- Laminar, Re < 2000: f = 64/Re (Hagen–Poiseuille)."
 		},
 		{ "sheet": "Methods", "ref": "A181", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B181", "type": "s", "value": "PB off" },
@@ -11027,7 +11035,7 @@
 			"sheet": "Methods",
 			"ref": "E181",
 			"type": "s",
-			"value": "- Flagged outside the cited range: Swamee–Jain beyond its documented 5000 ≤ Re ≤ 1e+08 and 1e-06 ≤ ε/D ≤ 0.05; Colebrook beyond ε/D = 0.05, the largest relative roughness documented for its explicit approximations (fluids.friction.fmethods). ε/D ≥ 3.7 has no Colebrook solution and is rejected."
+			"value": "- Turbulent, Re ≥ 4000: the Colebrook (1939) equation, solved exactly with fluids.friction.Clamond (Clamond 2009)."
 		},
 		{ "sheet": "Methods", "ref": "A182", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B182", "type": "s", "value": "PB off" },
@@ -11037,13 +11045,18 @@
 			"sheet": "Methods",
 			"ref": "E182",
 			"type": "s",
-			"value": "- Pipe dimensions: ASME B36.10M / B36.19M and ASTM D1785 via fluids.piping; roughness: Farshad & Rieke (2006) via fluids.friction.roughness_Farshad; user values where entered (each element's trace names its sources)."
+			"value": "- Transition, 2000 ≤ Re < 4000: cubic interpolation between the laminar and turbulent laws (Dunlop's method, as in EPANET 2.2); flagged as transitional flow."
 		},
 		{ "sheet": "Methods", "ref": "A183", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B183", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C183", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D183", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E183", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E183",
+			"type": "s",
+			"value": "- Flagged outside the cited range: Swamee–Jain beyond its documented 5000 ≤ Re ≤ 1e+08 and 1e-06 ≤ ε/D ≤ 0.05; Colebrook beyond ε/D = 0.05, the largest relative roughness documented for its explicit approximations (fluids.friction.fmethods). ε/D ≥ 3.7 has no Colebrook solution and is rejected."
+		},
 		{ "sheet": "Methods", "ref": "A184", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B184", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C184", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11052,18 +11065,13 @@
 			"sheet": "Methods",
 			"ref": "E184",
 			"type": "s",
-			"value": "- Colebrook, C. F. J. ICE 11(4), 1939, 133-156, doi:10.1680/ijoti.1939.13150."
+			"value": "- Pipe dimensions: ASME B36.10M / B36.19M and ASTM D1785 via fluids.piping; roughness: Farshad & Rieke (2006) via fluids.friction.roughness_Farshad; user values where entered (each element's trace names its sources)."
 		},
 		{ "sheet": "Methods", "ref": "A185", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B185", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C185", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D185", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E185",
-			"type": "s",
-			"value": "- Clamond, D. Ind. Eng. Chem. Res. 48(7), 2009, 3665-3671, doi:10.1021/ie801626g."
-		},
+		{ "sheet": "Methods", "ref": "E185", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A186", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B186", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C186", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11072,7 +11080,7 @@
 			"sheet": "Methods",
 			"ref": "E186",
 			"type": "s",
-			"value": "- Swamee, P. K., and A. K. Jain. J. Hydraulics Div. ASCE 102(5), 1976, 657-664."
+			"value": "- Colebrook, C. F. J. ICE 11(4), 1939, 133-156, doi:10.1680/ijoti.1939.13150."
 		},
 		{ "sheet": "Methods", "ref": "A187", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B187", "type": "s", "value": "PB off" },
@@ -11082,43 +11090,48 @@
 			"sheet": "Methods",
 			"ref": "E187",
 			"type": "s",
-			"value": "- Rossman, L. A., et al. EPANET 2.2 User Manual. US EPA, 2020 (source: src/hydcoeffs.c)."
+			"value": "- Clamond, D. Ind. Eng. Chem. Res. 48(7), 2009, 3665-3671, doi:10.1021/ie801626g."
 		},
 		{ "sheet": "Methods", "ref": "A188", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B188", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C188", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D188", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E188", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E188",
+			"type": "s",
+			"value": "- Swamee, P. K., and A. K. Jain. J. Hydraulics Div. ASCE 102(5), 1976, 657-664."
+		},
 		{ "sheet": "Methods", "ref": "A189", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B189", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C189", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D189", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E189", "type": "s", "value": "Minor losses" },
+		{
+			"sheet": "Methods",
+			"ref": "E189",
+			"type": "s",
+			"value": "- Rossman, L. A., et al. EPANET 2.2 User Manual. US EPA, 2020 (source: src/hydcoeffs.c)."
+		},
 		{ "sheet": "Methods", "ref": "A190", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B190", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C190", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D190", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E190",
-			"type": "s",
-			"value": "- Fitting loss h = n K v²/(2g), K from the cited fluids correlation for the fitting type (data/fittings.json) at the reference pipe's inner diameter; a user K overrides it."
-		},
+		{ "sheet": "Methods", "ref": "E190", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A191", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B191", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C191", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D191", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E191",
-			"type": "s",
-			"value": "- Crane TP-410 K values use the fully turbulent friction factor ft_Crane(D); they are not valid in laminar flow, and a Crane K in a laminar segment is flagged."
-		},
+		{ "sheet": "Methods", "ref": "E191", "type": "s", "value": "Minor losses" },
 		{ "sheet": "Methods", "ref": "A192", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B192", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C192", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D192", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E192", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E192",
+			"type": "s",
+			"value": "- Fitting loss h = n K v²/(2g), K from the cited fluids correlation for the fitting type (data/fittings.json) at the reference pipe's inner diameter; a user K overrides it."
+		},
 		{ "sheet": "Methods", "ref": "A193", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B193", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C193", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11127,48 +11140,43 @@
 			"sheet": "Methods",
 			"ref": "E193",
 			"type": "s",
-			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+			"value": "- Crane TP-410 K values use the fully turbulent friction factor ft_Crane(D); they are not valid in laminar flow, and a Crane K in a laminar segment is flagged."
 		},
 		{ "sheet": "Methods", "ref": "A194", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B194", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C194", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D194", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E194",
-			"type": "s",
-			"value": "- Rennels, D. C., and H. M. Hudson. Pipe Flow: A Practical and Comprehensive Guide. Wiley, 2012."
-		},
+		{ "sheet": "Methods", "ref": "E194", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A195", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B195", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C195", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D195", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E195", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E195",
+			"type": "s",
+			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+		},
 		{ "sheet": "Methods", "ref": "A196", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B196", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C196", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D196", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E196", "type": "s", "value": "Branches" },
+		{
+			"sheet": "Methods",
+			"ref": "E196",
+			"type": "s",
+			"value": "- Rennels, D. C., and H. M. Hudson. Pipe Flow: A Practical and Comprehensive Guide. Wiley, 2012."
+		},
 		{ "sheet": "Methods", "ref": "A197", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B197", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C197", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D197", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E197",
-			"type": "s",
-			"value": "- Tees and wyes with lossModel 'ideal' are junctions without loss, as in EPANET."
-		},
+		{ "sheet": "Methods", "ref": "E197", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A198", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B198", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C198", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D198", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E198",
-			"type": "s",
-			"value": "- lossModel 'crane': the path losses follow the solved flow split with the Crane TP-410 tee and lateral correlations (fluids.fittings.K_branch_diverging_Crane, K_run_diverging_Crane, K_branch_converging_Crane, K_run_converging_Crane), K on the combined-flow velocity in the run diameter; updated in the outer loop until K changes by less than 0.0001 and the path loss by less than 1e-06 m."
-		},
+		{ "sheet": "Methods", "ref": "E198", "type": "s", "value": "Branches" },
 		{ "sheet": "Methods", "ref": "A199", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B199", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C199", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11177,7 +11185,7 @@
 			"sheet": "Methods",
 			"ref": "E199",
 			"type": "s",
-			"value": "- A tee whose combined flow passes through the branch uses the Darby 3-K tee 'Tee, Through-branch, (as elbow), flanged, (r/D = 1)' per run path on its own velocity (flagged); a wye in that pattern has no cited correlation and is reported as not converged."
+			"value": "- Tees and wyes with lossModel 'ideal' are junctions without loss, as in EPANET."
 		},
 		{ "sheet": "Methods", "ref": "A200", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B200", "type": "s", "value": "PB off" },
@@ -11187,7 +11195,7 @@
 			"sheet": "Methods",
 			"ref": "E200",
 			"type": "s",
-			"value": "- Flagged outside the correlations' range: a branch larger than the run (β > 1), unequal run pipes, a wye lateral turning against its lean, and a laminar combined flow (Re < 2000 on the combined-flow velocity in the run diameter: the Crane tee data are for turbulent flow)."
+			"value": "- lossModel 'crane': the path losses follow the solved flow split with the Crane TP-410 tee and lateral correlations (fluids.fittings.K_branch_diverging_Crane, K_run_diverging_Crane, K_branch_converging_Crane, K_run_converging_Crane), K on the combined-flow velocity in the run diameter; updated in the outer loop until K changes by less than 0.0001 and the path loss by less than 1e-06 m."
 		},
 		{ "sheet": "Methods", "ref": "A201", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B201", "type": "s", "value": "PB off" },
@@ -11197,7 +11205,7 @@
 			"sheet": "Methods",
 			"ref": "E201",
 			"type": "s",
-			"value": "- Zero flow through a leg: the correlations for flow out through a leg and flow in through it give different port heads in the limit of zero flow. A leg whose flow reverses and reverses back between outer iterations is held at zero flow while the head the network gives its port lies between those two limits; its K is the one its head implies."
+			"value": "- A tee whose combined flow passes through the branch uses the Darby 3-K tee 'Tee, Through-branch, (as elbow), flanged, (r/D = 1)' per run path on its own velocity (flagged); a wye in that pattern has no cited correlation and is reported as not converged."
 		},
 		{ "sheet": "Methods", "ref": "A202", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B202", "type": "s", "value": "PB off" },
@@ -11207,13 +11215,18 @@
 			"sheet": "Methods",
 			"ref": "E202",
 			"type": "s",
-			"value": "- A flow split that keeps alternating across a step of a Crane correlation (a split at which the fluids function switches formula, q = 0.4, 0.5 or 0.6, and K jumps by more than 0.0001) holds K at the mean of the fluids values at the two splits while the solved split stays between them (flagged; the trace lists both values); a split alternating where the correlation is continuous has its K update under-relaxed instead."
+			"value": "- Flagged outside the correlations' range: a branch larger than the run (β > 1), unequal run pipes, a wye lateral turning against its lean, and a laminar combined flow (Re < 2000 on the combined-flow velocity in the run diameter: the Crane tee data are for turbulent flow)."
 		},
 		{ "sheet": "Methods", "ref": "A203", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B203", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C203", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D203", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E203", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E203",
+			"type": "s",
+			"value": "- Zero flow through a leg: the correlations for flow out through a leg and flow in through it give different port heads in the limit of zero flow. A leg whose flow reverses and reverses back between outer iterations is held at zero flow while the head the network gives its port lies between those two limits; its K is the one its head implies."
+		},
 		{ "sheet": "Methods", "ref": "A204", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B204", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C204", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11222,48 +11235,43 @@
 			"sheet": "Methods",
 			"ref": "E204",
 			"type": "s",
-			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+			"value": "- A flow split that keeps alternating across a step of a Crane correlation (a split at which the fluids function switches formula, q = 0.4, 0.5 or 0.6, and K jumps by more than 0.0001) holds K at the mean of the fluids values at the two splits while the solved split stays between them (flagged; the trace lists both values); a split alternating where the correlation is continuous has its K update under-relaxed instead."
 		},
 		{ "sheet": "Methods", "ref": "A205", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B205", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C205", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D205", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E205",
-			"type": "s",
-			"value": "- Silverberg, P., and R. Darby. Correlate pressure drops through fittings. Chem. Eng. 106(7), 1999, 101."
-		},
+		{ "sheet": "Methods", "ref": "E205", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A206", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B206", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C206", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D206", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E206", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E206",
+			"type": "s",
+			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
+		},
 		{ "sheet": "Methods", "ref": "A207", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B207", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C207", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D207", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E207", "type": "s", "value": "Pumps" },
+		{
+			"sheet": "Methods",
+			"ref": "E207",
+			"type": "s",
+			"value": "- Silverberg, P., and R. Darby. Correlate pressure drops through fittings. Chem. Eng. 106(7), 1999, 101."
+		},
 		{ "sheet": "Methods", "ref": "A208", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B208", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C208", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D208", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E208",
-			"type": "s",
-			"value": "- Head, efficiency and NPSHr curves: monotone piecewise cubic interpolation (SciPy PchipInterpolator) through the entered points; head and NPSHr are extrapolated along the end slope outside the points (flagged), efficiency is held at its end values (flagged)."
-		},
+		{ "sheet": "Methods", "ref": "E208", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A209", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B209", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C209", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D209", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E209",
-			"type": "s",
-			"value": "- Speed: affinity laws, H(Q) = s² H₀(Q/s), NPSHr(Q) = s² NPSHr₀(Q/s), η(Q) = η₀(Q/s)."
-		},
+		{ "sheet": "Methods", "ref": "E209", "type": "s", "value": "Pumps" },
 		{ "sheet": "Methods", "ref": "A210", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B210", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C210", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11272,7 +11280,7 @@
 			"sheet": "Methods",
 			"ref": "E210",
 			"type": "s",
-			"value": "- No viscosity correction: the curves are used as entered for the fluid (the Hydraulic Institute correction, ANSI/HI 9.6.7, is not in this version)."
+			"value": "- Head, efficiency and NPSHr curves: monotone piecewise cubic interpolation (SciPy PchipInterpolator) through the entered points; head and NPSHr are extrapolated along the end slope outside the points (flagged), efficiency is held at its end values (flagged)."
 		},
 		{ "sheet": "Methods", "ref": "A211", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B211", "type": "s", "value": "PB off" },
@@ -11282,7 +11290,7 @@
 			"sheet": "Methods",
 			"ref": "E211",
 			"type": "s",
-			"value": "- Integral check: a pump closes when the system head exceeds its shutoff head s² H₀(0) or the flow would reverse (EPANET 2.2 pumpstatus), and is flagged as flow reversal."
+			"value": "- Speed: affinity laws, H(Q) = s² H₀(Q/s), NPSHr(Q) = s² NPSHr₀(Q/s), η(Q) = η₀(Q/s)."
 		},
 		{ "sheet": "Methods", "ref": "A212", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B212", "type": "s", "value": "PB off" },
@@ -11292,13 +11300,18 @@
 			"sheet": "Methods",
 			"ref": "E212",
 			"type": "s",
-			"value": "- System curve of a pump: at each flow the pump is replaced by that fixed flow and the network solved, every other element following its own law and status rules (other pumps keep running); the system head is EGL(discharge) − EGL(suction). Default flows: 0 to 1.2 x the curve's largest flow x s. Each point starts from the solution at the neighbouring flow (statuses, branch losses and flows; the first from the network's own solve when the solve computes the curves, from the initial state otherwise), so where the statuses or branch patterns admit more than one solution the curve follows one continuously; a point that fails from there is solved from the initial state, and one that still has no head while the flow has a way through (unless a control valve in series is at its switch, below) is solved again from the initial state (if it did not start there) and from it with its active control valves open, the first solve that gives a head, or finds a control valve in series at its switch, being used (with none, the point keeps its first result) and the next point starting from the result used; a flowing point is not solved again when its flow exceeds what every way from the pump's discharge back to its suction can pass that way (an FCV at most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: a cut, Ford and Fulkerson), since no steady state carries it, and one whose flow is that limit, where every steady state passes each FCV of the cut at its setpoint, is also solved with each such FCV held open, to find whether it sits at its switch. A point has no head where no steady state carries its flow, where its head is undetermined (a side of the pump with no fixed pressure, a control valve in series at its switch, which could also hold the flow throttled with any higher head, or, at that limit, every element across the cut passing no flow, open at zero flow or a PRV or PSV at its setting, which could also be closed with any higher head where nothing else fixes the pressure between them and the pump and nothing that pressure moves changes its status; where heads below the one solved may hold too, or something bounds that move, the point keeps the head as solved) or where its solve does not converge; its message says which."
+			"value": "- No viscosity correction: the curves are used as entered for the fluid (the Hydraulic Institute correction, ANSI/HI 9.6.7, is not in this version)."
 		},
 		{ "sheet": "Methods", "ref": "A213", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B213", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C213", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D213", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E213", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E213",
+			"type": "s",
+			"value": "- Integral check: a pump closes when the system head exceeds its shutoff head s² H₀(0) or the flow would reverse (EPANET 2.2 pumpstatus), and is flagged as flow reversal."
+		},
 		{ "sheet": "Methods", "ref": "A214", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B214", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C214", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11307,18 +11320,13 @@
 			"sheet": "Methods",
 			"ref": "E214",
 			"type": "s",
-			"value": "- Fritsch, F. N., and R. E. Carlson. Monotone piecewise cubic interpolation. SIAM J. Numer. Anal. 17(2), 1980, 238-246."
+			"value": "- System curve of a pump: at each flow the pump is replaced by that fixed flow and the network solved, every other element following its own law and status rules (other pumps keep running); the system head is EGL(discharge) − EGL(suction). Default flows: 0 to 1.2 x the curve's largest flow x s. Each point starts from the solution at the neighbouring flow (statuses, branch losses and flows; the first from the network's own solve when the solve computes the curves, from the initial state otherwise), so where the statuses or branch patterns admit more than one solution the curve follows one continuously; a point that fails from there is solved from the initial state, and one that still has no head while the flow has a way through (unless a control valve in series is at its switch, below) is solved again from the initial state (if it did not start there) and from it with its active control valves open, the first solve that gives a head, or finds a control valve in series at its switch, being used (with none, the point keeps its first result) and the next point starting from the result used; a flowing point is not solved again when its flow exceeds what every way from the pump's discharge back to its suction can pass that way (an FCV at most its setpoint, a check valve, PRV, PSV or pump nothing in reverse: the least such cut, Ford and Fulkerson, the most any steady state carries, a maximum flow found exactly by blocking flows, Dinic), since no steady state carries it, and one whose flow is that limit, where every steady state passes each FCV of the cut at its setpoint, is also solved with each such FCV held open, to find whether it sits at its switch. A point has no head where no steady state carries its flow, where its head is undetermined (a side of the pump with no fixed pressure, a control valve in series at its switch, which could also hold the flow throttled with any higher head (any lower one where it delivers into the discharge's part or draws from the suction's), or, at that limit, every element across the cut passing no flow, open at zero flow or a PRV or PSV at its setting, which could also be closed with any higher head where nothing else fixes the pressure between them and the pump (and, at the floor, where every element across its cut passes no flow, any lower one; at a floor equal to the limit, any head where a ray is shown each way from one state, the limit's cut taking the head up and the floor's down, the point's own solve read first, then one with every FCV of both cuts held open together, each only where no FCV of either cut passes more than its setpoint); the last two only where that pressure can move any distance with no element changing its status: a one-way element passing no flow bounds the move only where its own rule would change, a part beyond it with no fixed level moving with it where it must, and an open PRV or PSV passing flow inside the part that moves holds the side beyond it at its setting where that side holds no port of the pump, each set of such valves that may have reached their settings on the way checked (so every order in which they may reach them), the elements nearest the pump first, up to 256 moves for a point; where heads below the one solved may hold too (above it, at the floor: an FCV passing exactly its setpoint is taken as free to throttle as the head across it rises), or something may bound that move (only a segment of heads may hold; a closed PRV or PSV with a forward head, or an open PRV or PSV that is no bridge, inside the part that moves is taken as one that may change), or showing the move would take more moves than that, the point keeps the head as solved) or where its solve does not converge; its message says which. At the limit or its floor, where the cut passes nothing and the point's solve converges from no start (the status rules close the cut, and nothing fixes the pressure on one side of the pump), that side's port is held at fixed levels as a reservoir would hold it, each a solve from the initial state by the outer loop as 1.6.6 ran it (searching no pump's head balance for a crossing, running no solve again): its elevation first, then the levels at which an element bordering its part, or a PRV or PSV in it, reaches its switch, bisected, then levels doubling from 0.01 m within 1,000 m × max(1, |the elevation| × 0.001); a level where the held port passes no flow (the status rules' 1e-08 m³/s, or the solve's flow resolution) is a steady state of the network, and one does not hold where the port passes more, or where the solve ends with no steady state on that side. From a level that holds, the move test shows the ray the bound's way and, where it shows the other way too (at a floor equal to the limit, on the floor's cut) and no level tried failed, any head holds; elsewhere the foot is found by halving between a level that holds and one that does not (searched by the switch levels below it, then levels doubling from 0.5 % of the head or 0.01 m below it within 1,000 m × max(1, |head| × 0.001)), to within 0.5 % of the head or 0.01 m, the flow the held port takes only growing past one that does not, the message quoting what that one showed. No claim is made at a floor equal to the limit but any head, where both ports or neither are left with no fixed level, where a level ends without converging otherwise, where no level holds, or none fails, within those spans, where one fails beyond one that holds, where the move test shows no ray from the level found, where a level tried for any head does not hold, where a pump group's duty lies past the foot, or past 64 such solves for the request, these solves running after every other point of the request (none in a solve's own curves). In the move test an FCV of setpoint 0 passes no flow whatever the heads at its ends."
 		},
 		{ "sheet": "Methods", "ref": "A215", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B215", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C215", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D215", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E215",
-			"type": "s",
-			"value": "- Fritsch, F. N., and J. Butland. A method for constructing local monotone piecewise cubic interpolants. SIAM J. Sci. Stat. Comput. 5(2), 1984, 300-304, doi:10.1137/0905021 (the derivative formula of scipy.interpolate.PchipInterpolator)."
-		},
+		{ "sheet": "Methods", "ref": "E215", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A216", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B216", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C216", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11327,7 +11335,7 @@
 			"sheet": "Methods",
 			"ref": "E216",
 			"type": "s",
-			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
+			"value": "- Fritsch, F. N., and R. E. Carlson. Monotone piecewise cubic interpolation. SIAM J. Numer. Anal. 17(2), 1980, 238-246."
 		},
 		{ "sheet": "Methods", "ref": "A217", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B217", "type": "s", "value": "PB off" },
@@ -11337,18 +11345,28 @@
 			"sheet": "Methods",
 			"ref": "E217",
 			"type": "s",
-			"value": "- Ford, L. R., and D. R. Fulkerson. Maximal flow through a network. Canadian Journal of Mathematics 8, 1956, 399-404 (the max-flow min-cut theorem: the flows no state carries through a pump on its system curve)."
+			"value": "- Fritsch, F. N., and J. Butland. A method for constructing local monotone piecewise cubic interpolants. SIAM J. Sci. Stat. Comput. 5(2), 1984, 300-304, doi:10.1137/0905021 (the derivative formula of scipy.interpolate.PchipInterpolator)."
 		},
 		{ "sheet": "Methods", "ref": "A218", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B218", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C218", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D218", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E218", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E218",
+			"type": "s",
+			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
+		},
 		{ "sheet": "Methods", "ref": "A219", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B219", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C219", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D219", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E219", "type": "s", "value": "Valves" },
+		{
+			"sheet": "Methods",
+			"ref": "E219",
+			"type": "s",
+			"value": "- Ford, L. R., and D. R. Fulkerson. Maximal flow through a network. Canadian Journal of Mathematics 8, 1956, 399-404 (the max-flow min-cut theorem: the flows no state carries through a pump on its system curve)."
+		},
 		{ "sheet": "Methods", "ref": "A220", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B220", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C220", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11357,28 +11375,18 @@
 			"sheet": "Methods",
 			"ref": "E220",
 			"type": "s",
-			"value": "- Open valve loss h = K v²/(2g) on the inlet pipe's inner diameter; Cv and Kv converted with fluids.fittings.Cv_to_K / Kv_to_K (ISA-75.01.01, turbulent flow, without the Reynolds number factor F_R); without a resistance, the Crane TP-410 full-bore K for the valve type. A Cv, Kv or Crane K in laminar flow (Re < 2000 in the inlet pipe) is flagged."
+			"value": "- Dinic, E. A. Algorithm for solution of a problem of maximum flow in a network with power estimation. Soviet Math. Doklady 11, 1970, 1277-1280 (blocking flows: the maximum flow, exactly, that bounds the flow through a pump on its system curve)."
 		},
 		{ "sheet": "Methods", "ref": "A221", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B221", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C221", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D221", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E221",
-			"type": "s",
-			"value": "- Active check valves: open loss h = Δp_crack/(ρg) + K v²/(2g); open above their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the cracking head). A check valve locked open by the user has the open loss K v²/(2g) only, with no cracking head and no check action; locked closed, it passes no flow."
-		},
+		{ "sheet": "Methods", "ref": "E221", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A222", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B222", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C222", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D222", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E222",
-			"type": "s",
-			"value": "- PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; an FCV closes on reverse flow (EPANET's would pass it), and an active FCV opens once the head across it is below its fully open loss at the setpoint (EPANET's waits for a reverse head), as the PRV and PSV rules do. Control valves without a resistance: ideal control valve: no loss when fully open (K = 0); give a resistance for a real valve."
-		},
+		{ "sheet": "Methods", "ref": "E222", "type": "s", "value": "Valves" },
 		{ "sheet": "Methods", "ref": "A223", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B223", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C223", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11387,7 +11395,7 @@
 			"sheet": "Methods",
 			"ref": "E223",
 			"type": "s",
-			"value": "- Status tolerances: 0.0001 m in head, 1e-08 m³/s in flow."
+			"value": "- Open valve loss h = K v²/(2g) on the inlet pipe's inner diameter; Cv and Kv converted with fluids.fittings.Cv_to_K / Kv_to_K (ISA-75.01.01, turbulent flow, without the Reynolds number factor F_R); without a resistance, the Crane TP-410 full-bore K for the valve type. A Cv, Kv or Crane K in laminar flow (Re < 2000 in the inlet pipe) is flagged."
 		},
 		{ "sheet": "Methods", "ref": "A224", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B224", "type": "s", "value": "PB off" },
@@ -11397,7 +11405,7 @@
 			"sheet": "Methods",
 			"ref": "E224",
 			"type": "s",
-			"value": "- An active state with no solution falls back to the states the valve rules give at that solve's first iterations (EPANET 2.2 applies them at every iteration), then to open and closed valves (EPANET's badvalve)."
+			"value": "- Active check valves: open loss h = Δp_crack/(ρg) + K v²/(2g); open above their cracking head and close on reverse flow (EPANET 2.2 cvstatus with the cracking head). A check valve locked open by the user has the open loss K v²/(2g) only, with no cracking head and no check action; locked closed, it passes no flow."
 		},
 		{ "sheet": "Methods", "ref": "A225", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B225", "type": "s", "value": "PB off" },
@@ -11407,13 +11415,18 @@
 			"sheet": "Methods",
 			"ref": "E225",
 			"type": "s",
-			"value": "- A section closed off by closed pumps or valves carries no flow and has no computed pressure; the closed elements around it are re-tested against the heads it can take at zero flow (a dead-headed pump puts its shutoff head on it), and re-opened when no such head keeps them all closed. A PRV or PSV inside such a section or one whose pressure level is undetermined, or closed between two of them, keeps its state only if one set of section levels holds it together with those closed elements and the other such valves; otherwise the fewest of these elements change, each to the state its rule gives at levels that hold the others (a PRV or PSV that could not be active there, with no fixed head to draw from or deliver to, closes if open and opens if closed)."
+			"value": "- PRV, PSV and FCV hold the outlet static pressure, inlet static pressure or flow when active; status rules from EPANET 2.2 (hydstatus.c) applied to the energy grade line, with the setpoint head z + p/(ρg) + v²/(2g) at the port; an FCV closes on reverse flow (EPANET's would pass it), and an active FCV opens once the head across it is below its fully open loss at the setpoint (EPANET's waits for a reverse head), as the PRV and PSV rules do. Control valves without a resistance: ideal control valve: no loss when fully open (K = 0); give a resistance for a real valve."
 		},
 		{ "sheet": "Methods", "ref": "A226", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B226", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C226", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D226", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E226", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E226",
+			"type": "s",
+			"value": "- Status tolerances: 0.0001 m in head, 1e-08 m³/s in flow."
+		},
 		{ "sheet": "Methods", "ref": "A227", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B227", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C227", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11422,7 +11435,7 @@
 			"sheet": "Methods",
 			"ref": "E227",
 			"type": "s",
-			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
+			"value": "- An active state with no solution falls back to the states the valve rules give at that solve's first iterations (EPANET 2.2 applies them at every iteration), then to open and closed valves (EPANET's badvalve)."
 		},
 		{ "sheet": "Methods", "ref": "A228", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B228", "type": "s", "value": "PB off" },
@@ -11432,28 +11445,33 @@
 			"sheet": "Methods",
 			"ref": "E228",
 			"type": "s",
-			"value": "- ISA-75.01.01-2007 (60534-2-1 Mod), Flow Equations for Sizing Control Valves."
+			"value": "- A section closed off by closed pumps or valves carries no flow and has no computed pressure; the closed elements around it are re-tested against the heads it can take at zero flow (a dead-headed pump puts its shutoff head on it), and re-opened when no such head keeps them all closed. A PRV or PSV inside such a section or one whose pressure level is undetermined, or closed between two of them, keeps its state only if one set of section levels holds it together with those closed elements and the other such valves; otherwise the fewest of these elements change, each to the state its rule gives at levels that hold the others (a PRV or PSV that could not be active there, with no fixed head to draw from or deliver to, closes if open and opens if closed)."
 		},
 		{ "sheet": "Methods", "ref": "A229", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B229", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C229", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D229", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E229",
-			"type": "s",
-			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
-		},
+		{ "sheet": "Methods", "ref": "E229", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A230", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B230", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C230", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D230", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E230", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E230",
+			"type": "s",
+			"value": "- Rossman, L. A., et al. EPANET 2.2. US EPA, 2020 (source: src/hydstatus.c, status rules)."
+		},
 		{ "sheet": "Methods", "ref": "A231", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B231", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C231", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D231", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E231", "type": "s", "value": "Fluid properties" },
+		{
+			"sheet": "Methods",
+			"ref": "E231",
+			"type": "s",
+			"value": "- ISA-75.01.01-2007 (60534-2-1 Mod), Flow Equations for Sizing Control Valves."
+		},
 		{ "sheet": "Methods", "ref": "A232", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B232", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C232", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11462,33 +11480,28 @@
 			"sheet": "Methods",
 			"ref": "E232",
 			"type": "s",
-			"value": "- Test liquid A (custom input): density 998 kg/m³, dynamic viscosity 0.001 Pa·s, kinematic viscosity 1.002e-06 m²/s, vapor pressure not available."
+			"value": "- Crane Co. TP-410 Flow of Fluids Through Valves, Fittings, and Pipe, 2009."
 		},
 		{ "sheet": "Methods", "ref": "A233", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B233", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C233", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D233", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E233",
-			"type": "s",
-			"value": "- density: user, user-defined fluid"
-		},
+		{ "sheet": "Methods", "ref": "E233", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A234", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B234", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C234", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D234", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E234",
-			"type": "s",
-			"value": "- dynamicViscosity: user, user-defined fluid"
-		},
+		{ "sheet": "Methods", "ref": "E234", "type": "s", "value": "Fluid properties" },
 		{ "sheet": "Methods", "ref": "A235", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B235", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C235", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D235", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E235", "type": "s", "value": "- vaporPressure: user, not given" },
+		{
+			"sheet": "Methods",
+			"ref": "E235",
+			"type": "s",
+			"value": "- Test liquid A (custom input): density 998 kg/m³, dynamic viscosity 0.001 Pa·s, kinematic viscosity 1.002e-06 m²/s, vapor pressure not available."
+		},
 		{ "sheet": "Methods", "ref": "A236", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B236", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C236", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11497,18 +11510,23 @@
 			"sheet": "Methods",
 			"ref": "E236",
 			"type": "s",
-			"value": "- Properties are constant throughout the network (isothermal)."
+			"value": "- density: user, user-defined fluid"
 		},
 		{ "sheet": "Methods", "ref": "A237", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B237", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C237", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D237", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E237", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E237",
+			"type": "s",
+			"value": "- dynamicViscosity: user, user-defined fluid"
+		},
 		{ "sheet": "Methods", "ref": "A238", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B238", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C238", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D238", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E238", "type": "s", "value": "Atmosphere and NPSH" },
+		{ "sheet": "Methods", "ref": "E238", "type": "s", "value": "- vaporPressure: user, not given" },
 		{ "sheet": "Methods", "ref": "A239", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B239", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C239", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11517,33 +11535,28 @@
 			"sheet": "Methods",
 			"ref": "E239",
 			"type": "s",
-			"value": "- Atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
+			"value": "- Properties are constant throughout the network (isothermal)."
 		},
 		{ "sheet": "Methods", "ref": "A240", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B240", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C240", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D240", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E240",
-			"type": "s",
-			"value": "- NPSH available at the pump suction port = (EGL − z) + (p_atm − p_vap)/(ρg), the absolute static plus velocity head above the vapor pressure; margin = NPSHa − NPSHr, flagged as cavitation when negative; margin ratio = NPSHa / NPSHr, not given where NPSHr is 0."
-		},
+		{ "sheet": "Methods", "ref": "E240", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A241", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B241", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C241", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D241", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E241",
-			"type": "s",
-			"value": "- Every port's absolute static pressure is checked against the vapor pressure (0 Pa absolute when none is known) and flagged where the liquid would flash."
-		},
+		{ "sheet": "Methods", "ref": "E241", "type": "s", "value": "Atmosphere and NPSH" },
 		{ "sheet": "Methods", "ref": "A242", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B242", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C242", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D242", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E242", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E242",
+			"type": "s",
+			"value": "- Atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
+		},
 		{ "sheet": "Methods", "ref": "A243", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B243", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C243", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11552,18 +11565,23 @@
 			"sheet": "Methods",
 			"ref": "E243",
 			"type": "s",
-			"value": "- U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1976."
+			"value": "- NPSH available at the pump suction port = (EGL − z) + (p_atm − p_vap)/(ρg), the absolute static plus velocity head above the vapor pressure; margin = NPSHa − NPSHr, flagged as cavitation when negative; margin ratio = NPSHa / NPSHr, not given where NPSHr is 0."
 		},
 		{ "sheet": "Methods", "ref": "A244", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B244", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C244", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D244", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E244", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E244",
+			"type": "s",
+			"value": "- Every port's absolute static pressure is checked against the vapor pressure (0 Pa absolute when none is known) and flagged where the liquid would flash."
+		},
 		{ "sheet": "Methods", "ref": "A245", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B245", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C245", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D245", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E245", "type": "s", "value": "Conventions" },
+		{ "sheet": "Methods", "ref": "E245", "type": "s", "value": "References:" },
 		{ "sheet": "Methods", "ref": "A246", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B246", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C246", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11572,28 +11590,18 @@
 			"sheet": "Methods",
 			"ref": "E246",
 			"type": "s",
-			"value": "- SI units throughout. Pressures are gauge unless labeled absolute; elevations and heads are measured from the single project datum."
+			"value": "- U.S. Standard Atmosphere, 1976. NOAA, NASA, USAF, Washington, DC, 1976."
 		},
 		{ "sheet": "Methods", "ref": "A247", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B247", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C247", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D247", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E247",
-			"type": "s",
-			"value": "- Gauge pressures are relative to the atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
-		},
+		{ "sheet": "Methods", "ref": "E247", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A248", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B248", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C248", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D248", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E248",
-			"type": "s",
-			"value": "- The energy grade line EGL = z + p/(ρg) + v²/(2g) is the nodal unknown; the hydraulic grade line HGL = EGL − v²/(2g), with v the velocity in the pipe connected at the port. Pump head is the EGL rise."
-		},
+		{ "sheet": "Methods", "ref": "E248", "type": "s", "value": "Conventions" },
 		{ "sheet": "Methods", "ref": "A249", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B249", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C249", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11602,7 +11610,7 @@
 			"sheet": "Methods",
 			"ref": "E249",
 			"type": "s",
-			"value": "- Flow is positive from a connection's 'from' port to its 'to' port; branch port flows are positive into the component."
+			"value": "- SI units throughout. Pressures are gauge unless labeled absolute; elevations and heads are measured from the single project datum."
 		},
 		{ "sheet": "Methods", "ref": "A250", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B250", "type": "s", "value": "PB off" },
@@ -11612,18 +11620,28 @@
 			"sheet": "Methods",
 			"ref": "E250",
 			"type": "s",
-			"value": "- Every element's trace lists its inputs (with their source: user, default, library or computed), equations, correlations, data sources and intermediate values."
+			"value": "- Gauge pressures are relative to the atmospheric pressure: US Standard Atmosphere 1976 at the site elevation 0 m (fluids.atmosphere.ATMOSPHERE_1976)."
 		},
 		{ "sheet": "Methods", "ref": "A251", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B251", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C251", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D251", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E251", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E251",
+			"type": "s",
+			"value": "- The energy grade line EGL = z + p/(ρg) + v²/(2g) is the nodal unknown; the hydraulic grade line HGL = EGL − v²/(2g), with v the velocity in the pipe connected at the port. Pump head is the EGL rise."
+		},
 		{ "sheet": "Methods", "ref": "A252", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B252", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C252", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D252", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E252", "type": "s", "value": "Assumptions" },
+		{
+			"sheet": "Methods",
+			"ref": "E252",
+			"type": "s",
+			"value": "- Flow is positive from a connection's 'from' port to its 'to' port; branch port flows are positive into the component."
+		},
 		{ "sheet": "Methods", "ref": "A253", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B253", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C253", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11632,28 +11650,18 @@
 			"sheet": "Methods",
 			"ref": "E253",
 			"type": "s",
-			"value": "- Steady, incompressible, isothermal, single-phase liquid flow."
+			"value": "- Every element's trace lists its inputs (with their source: user, default, library or computed), equations, correlations, data sources and intermediate values."
 		},
 		{ "sheet": "Methods", "ref": "A254", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B254", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C254", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D254", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E254",
-			"type": "s",
-			"value": "- Reservoirs and reference nodes are quiescent bodies of liquid (velocity 0) at a constant head."
-		},
+		{ "sheet": "Methods", "ref": "E254", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A255", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B255", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C255", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D255", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E255",
-			"type": "s",
-			"value": "- No entrance or exit loss is applied where a pipe meets a reservoir or reference node unless the connection's piping has an entrance fitting (entrance_sharp, entrance_rounded, entrance_projecting) or an exit fitting (exit); without one, the EGL at the port equals the boundary head in either flow direction. The web app adds a sharp-edged entrance where new piping leaves a reservoir and an exit where it enters one (removable), and none at a reference node; each boundary's trace lists the entrance and exit fittings at its ports."
-		},
+		{ "sheet": "Methods", "ref": "E255", "type": "s", "value": "Assumptions" },
 		{ "sheet": "Methods", "ref": "A256", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B256", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C256", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11662,7 +11670,7 @@
 			"sheet": "Methods",
 			"ref": "E256",
 			"type": "s",
-			"value": "- Fluid properties are constant at the operating temperature."
+			"value": "- Steady, incompressible, isothermal, single-phase liquid flow."
 		},
 		{ "sheet": "Methods", "ref": "A257", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B257", "type": "s", "value": "PB off" },
@@ -11672,7 +11680,7 @@
 			"sheet": "Methods",
 			"ref": "E257",
 			"type": "s",
-			"value": "- Pumps have an integral check: no reverse flow."
+			"value": "- Reservoirs and reference nodes are quiescent bodies of liquid (velocity 0) at a constant head."
 		},
 		{ "sheet": "Methods", "ref": "A258", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B258", "type": "s", "value": "PB off" },
@@ -11682,7 +11690,7 @@
 			"sheet": "Methods",
 			"ref": "E258",
 			"type": "s",
-			"value": "- Check valves: a disc that opens fully above the cracking pressure and closes on reverse flow (no partial opening)."
+			"value": "- No entrance or exit loss is applied where a pipe meets a reservoir or reference node unless the connection's piping has an entrance fitting (entrance_sharp, entrance_rounded, entrance_projecting) or an exit fitting (exit); without one, the EGL at the port equals the boundary head in either flow direction. The web app adds a sharp-edged entrance where new piping leaves a reservoir and an exit where it enters one (removable), and none at a reference node; each boundary's trace lists the entrance and exit fittings at its ports."
 		},
 		{ "sheet": "Methods", "ref": "A259", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B259", "type": "s", "value": "PB off" },
@@ -11692,7 +11700,7 @@
 			"sheet": "Methods",
 			"ref": "E259",
 			"type": "s",
-			"value": "- Control valves without an entered resistance are ideal: no loss when fully open."
+			"value": "- Fluid properties are constant at the operating temperature."
 		},
 		{ "sheet": "Methods", "ref": "A260", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B260", "type": "s", "value": "PB off" },
@@ -11702,78 +11710,78 @@
 			"sheet": "Methods",
 			"ref": "E260",
 			"type": "s",
-			"value": "- Fittings and valves without a user K use the cited correlation for the type at the connected pipe's inner diameter."
+			"value": "- Pumps have an integral check: no reverse flow."
 		},
 		{ "sheet": "Methods", "ref": "A261", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B261", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C261", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D261", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E261", "type": "s", "value": "" },
+		{
+			"sheet": "Methods",
+			"ref": "E261",
+			"type": "s",
+			"value": "- Check valves: a disc that opens fully above the cracking pressure and closes on reverse flow (no partial opening)."
+		},
 		{ "sheet": "Methods", "ref": "A262", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B262", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C262", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D262", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E262", "type": "s", "value": "Software" },
+		{
+			"sheet": "Methods",
+			"ref": "E262",
+			"type": "s",
+			"value": "- Control valves without an entered resistance are ideal: no loss when fully open."
+		},
 		{ "sheet": "Methods", "ref": "A263", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B263", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C263", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D263", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E263", "type": "s", "value": "- CoolProp 8.0.0" },
+		{
+			"sheet": "Methods",
+			"ref": "E263",
+			"type": "s",
+			"value": "- Fittings and valves without a user K use the cited correlation for the type at the connected pipe's inner diameter."
+		},
 		{ "sheet": "Methods", "ref": "A264", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B264", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C264", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D264", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E264", "type": "s", "value": "- fluids 1.3.1" },
+		{ "sheet": "Methods", "ref": "E264", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A265", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B265", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C265", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D265", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E265", "type": "s", "value": "- numpy 2.5.4" },
+		{ "sheet": "Methods", "ref": "E265", "type": "s", "value": "Software" },
 		{ "sheet": "Methods", "ref": "A266", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B266", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C266", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D266", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E266", "type": "s", "value": "- opensolve-pipe 0.1.0" },
+		{ "sheet": "Methods", "ref": "E266", "type": "s", "value": "- CoolProp 8.0.0" },
 		{ "sheet": "Methods", "ref": "A267", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B267", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C267", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D267", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E267", "type": "s", "value": "- scipy 1.18.1" },
+		{ "sheet": "Methods", "ref": "E267", "type": "s", "value": "- fluids 1.3.1" },
 		{ "sheet": "Methods", "ref": "A268", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B268", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C268", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D268", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E268", "type": "s", "value": "" },
+		{ "sheet": "Methods", "ref": "E268", "type": "s", "value": "- numpy 2.5.4" },
 		{ "sheet": "Methods", "ref": "A269", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B269", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C269", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D269", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E269",
-			"type": "s",
-			"value": "Pumps together: PA+PB, group curve"
-		},
+		{ "sheet": "Methods", "ref": "E269", "type": "s", "value": "- opensolve-pipe 0.1.0" },
 		{ "sheet": "Methods", "ref": "A270", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B270", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C270", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D270", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E270",
-			"type": "s",
-			"value": "Pump group (calculation methods 1.6.6)"
-		},
+		{ "sheet": "Methods", "ref": "E270", "type": "s", "value": "- scipy 1.18.1" },
 		{ "sheet": "Methods", "ref": "A271", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B271", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C271", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D271", "type": "s", "value": "Current" },
-		{
-			"sheet": "Methods",
-			"ref": "E271",
-			"type": "s",
-			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
-		},
+		{ "sheet": "Methods", "ref": "E271", "type": "s", "value": "" },
 		{ "sheet": "Methods", "ref": "A272", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B272", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C272", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11782,7 +11790,7 @@
 			"sheet": "Methods",
 			"ref": "E272",
 			"type": "s",
-			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
+			"value": "Pumps together: PA+PB, group curve"
 		},
 		{ "sheet": "Methods", "ref": "A273", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B273", "type": "s", "value": "PB off" },
@@ -11792,7 +11800,7 @@
 			"sheet": "Methods",
 			"ref": "E273",
 			"type": "s",
-			"value": "- Group curve Q_group(ΔH): the station solved alone, every element outside it held closed and every assigned flow set aside, with S held at the duty's EGL(S) and D at EGL(S) + ΔH; every element inside follows its own law and status rules as in a solve (pumps on their curves at their speeds, a speed-controlled pump regulating, a pump that is off closed, a pump closed by its rule above its shutoff head, check valves and FCVs by their rules, relief valves by their rule, starting closed as in a solve, branch K by the flow split). S and D separate the station from the rest, so the rest sees only the flow through them: where the station has one steady state at a rise, its curve crosses the group's system curve at the duty. Every law inside depends on head differences and flows only, so the curve does not depend on the level held at S: a relief valve's set is a pressure difference, compared with the EGL difference across it less its ports' fixed elevation term, so it is allowed inside; an active PRV or PSV, whose setpoint is a pressure, is not. Away from the duty the absolute pressures inside are not physical, so no NPSHa and no pressure flags are given along the curve."
+			"value": "Pump group (calculation methods 1.6.7)"
 		},
 		{ "sheet": "Methods", "ref": "A274", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B274", "type": "s", "value": "PB off" },
@@ -11802,7 +11810,7 @@
 			"sheet": "Methods",
 			"ref": "E274",
 			"type": "s",
-			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
+			"value": "- Station: the pumps PA and PB and everything between them and the rest of the network: the smallest part that meets the rest at exactly two places, its inlet S = T1 (run_inlet) and its outlet D = T2 (run_outlet), and holds no other pump, no reservoir or reference node and no assigned flow. It is found as a minimum vertex cut between the pumps and every reservoir, reference node, assigned flow and other pump (Menger's theorem, by augmenting paths), tee and wye centres never cut, so a header tee lies whole inside. It holds 4 components and 4 connections; its arrangement is parallel: with the pumps removed it falls into the inlet's side and the outlet's side, each pump from the first to the second."
 		},
 		{ "sheet": "Methods", "ref": "A275", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B275", "type": "s", "value": "PB off" },
@@ -11812,7 +11820,7 @@
 			"sheet": "Methods",
 			"ref": "E275",
 			"type": "s",
-			"value": "- Points: 41 rises from 0 to 45 m, plus the duty's rise; by default from the lower of 0 and the duty's rise to the largest rise the station can hold with flow (the largest sum of shutoff heads s²H₀(0) along a way from S to D, of the members it passes forward and of those beside a bypass in the parts it passes, a speed-controlled pump's at its maximum speed, a member that is off adding nothing, above which the status rules close the pumps; every member's that is on, an upper bound, where no way through the station's parts passes a member), or the duty's rise if higher. The duty's rise is solved first, from the case's solve; then the rises above and below it, each from the converged point next to it toward the duty, so the curve is the branch through the duty; a point that does not converge from there is solved again from the initial state. Where a station has several steady states at a rise, a point is the one its solve reaches from there."
+			"value": "- Duty, from the case's solve: Q_st, the net flow from S into the station, and ΔH_st = EGL(D) − EGL(S). Each pump's head H_i is its EGL rise and each element's head loss an EGL difference, so along a way from S to D the heads less the losses sum to ΔH_st exactly: in parallel H_i − ΔH_st is everything a pump loses on its way (its legs, tee paths, and header pipes it shares with others); in series ΣH_i − ΔH_st is the head across the elements between the pumps (the losses of their pipes and valves, or the head a closed valve holds). Shares: Q_i/Q_st in parallel, not given when the station's flow is zero within the solver's continuity tolerance; H_i/ΣH_i in series."
 		},
 		{ "sheet": "Methods", "ref": "A276", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B276", "type": "s", "value": "PB off" },
@@ -11822,7 +11830,7 @@
 			"sheet": "Methods",
 			"ref": "E276",
 			"type": "s",
-			"value": "- Duty check: at the duty's rise 26.993 m the station solved alone passes 0.037737 m³/s (the solve: 0.037737 m³/s), and every pump its solved flow, each within 0.5 % or 1e-6 m³/s: the group curve passes through the duty."
+			"value": "- Group curve Q_group(ΔH): the station solved alone, every element outside it held closed and every assigned flow set aside, with S held at the duty's EGL(S) and D at EGL(S) + ΔH; every element inside follows its own law and status rules as in a solve (pumps on their curves at their speeds, a speed-controlled pump regulating, a pump that is off closed, a pump closed by its rule above its shutoff head, check valves and FCVs by their rules, relief valves by their rule, starting closed as in a solve, branch K by the flow split). S and D separate the station from the rest, so the rest sees only the flow through them: where the station has one steady state at a rise, its curve crosses the group's system curve at the duty. Every law inside depends on head differences and flows only, so the curve does not depend on the level held at S: a relief valve's set is a pressure difference, compared with the EGL difference across it less its ports' fixed elevation term, so it is allowed inside; an active PRV or PSV, whose setpoint is a pressure, is not. Away from the duty the absolute pressures inside are not physical, so no NPSHa and no pressure flags are given along the curve."
 		},
 		{ "sheet": "Methods", "ref": "A277", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B277", "type": "s", "value": "PB off" },
@@ -11832,7 +11840,7 @@
 			"sheet": "Methods",
 			"ref": "E277",
 			"type": "s",
-			"value": "- No standard defines a pump group's curves, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD reads the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: it is the header construction (each pump's curve less its own losses on its way to the header, capacities added at equal head) carried out by solves, which also count the station's header fittings and pipes. The catalogue composite curve (flows added at equal flange head) is not drawn: it does not meet the system at the duty."
+			"value": "- A pump that is stopped is closed both ways: a stopped pump passing flow (a rotating throttle) is not modelled, so in series it blocks the line."
 		},
 		{ "sheet": "Methods", "ref": "A278", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B278", "type": "s", "value": "PB off" },
@@ -11842,13 +11850,18 @@
 			"sheet": "Methods",
 			"ref": "E278",
 			"type": "s",
-			"value": "- Method version 1.6.6: every point is a solve by its laws and rules; the station and the group curve are defined here, not in the solve."
+			"value": "- Points: 41 rises from 0 to 45 m, plus the duty's rise; by default from the lower of 0 and the duty's rise to the largest rise the station can hold with flow (the largest sum of shutoff heads s²H₀(0) along a way from S to D, of the members it passes forward and of those beside a bypass in the parts it passes, a speed-controlled pump's at its maximum speed, a member that is off adding nothing, above which the status rules close the pumps; every member's that is on, an upper bound, where no way through the station's parts passes a member), or the duty's rise if higher. The duty's rise is solved first, from the case's solve; then the rises above and below it, each from the converged point next to it toward the duty, so the curve is the branch through the duty; a point that does not converge from there is solved again from the initial state. Where a station has several steady states at a rise, a point is the one its solve reaches from there."
 		},
 		{ "sheet": "Methods", "ref": "A279", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B279", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C279", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D279", "type": "s", "value": "Current" },
-		{ "sheet": "Methods", "ref": "E279", "type": "s", "value": "References:" },
+		{
+			"sheet": "Methods",
+			"ref": "E279",
+			"type": "s",
+			"value": "- Duty check: at the duty's rise 26.993 m the station solved alone passes 0.037737 m³/s (the solve: 0.037737 m³/s), and every pump its solved flow, each within 0.5 % or 1e-6 m³/s: the group curve passes through the duty."
+		},
 		{ "sheet": "Methods", "ref": "A280", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B280", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C280", "type": "s", "value": "2026-10-25T12:30:00Z" },
@@ -11857,7 +11870,7 @@
 			"sheet": "Methods",
 			"ref": "E280",
 			"type": "s",
-			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
+			"value": "- No standard defines a pump group's curves, and tools differ: Fathom holds a split (equal, or the solved one), WaterCAD reads the losses along a representative pump, Pipe Flow Expert swaps in one equivalent pump. This one needs no split: it is the header construction (each pump's curve less its own losses on its way to the header, capacities added at equal head) carried out by solves, which also count the station's header fittings and pipes. The catalogue composite curve (flows added at equal flange head) is not drawn: it does not meet the system at the duty."
 		},
 		{ "sheet": "Methods", "ref": "A281", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B281", "type": "s", "value": "PB off" },
@@ -11867,15 +11880,40 @@
 			"sheet": "Methods",
 			"ref": "E281",
 			"type": "s",
-			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
+			"value": "- Method version 1.6.7: every point is a solve by its laws and rules; the station and the group curve are defined here, not in the solve."
 		},
 		{ "sheet": "Methods", "ref": "A282", "type": "s", "value": "S1" },
 		{ "sheet": "Methods", "ref": "B282", "type": "s", "value": "PB off" },
 		{ "sheet": "Methods", "ref": "C282", "type": "s", "value": "2026-10-25T12:30:00Z" },
 		{ "sheet": "Methods", "ref": "D282", "type": "s", "value": "Current" },
+		{ "sheet": "Methods", "ref": "E282", "type": "s", "value": "References:" },
+		{ "sheet": "Methods", "ref": "A283", "type": "s", "value": "S1" },
+		{ "sheet": "Methods", "ref": "B283", "type": "s", "value": "PB off" },
+		{ "sheet": "Methods", "ref": "C283", "type": "s", "value": "2026-10-25T12:30:00Z" },
+		{ "sheet": "Methods", "ref": "D283", "type": "s", "value": "Current" },
 		{
 			"sheet": "Methods",
-			"ref": "E282",
+			"ref": "E283",
+			"type": "s",
+			"value": "- Ford, L. R., and D. R. Fulkerson, Flows in Networks, Princeton University Press, 1962 (augmenting paths; Menger's theorem on vertex cuts)."
+		},
+		{ "sheet": "Methods", "ref": "A284", "type": "s", "value": "S1" },
+		{ "sheet": "Methods", "ref": "B284", "type": "s", "value": "PB off" },
+		{ "sheet": "Methods", "ref": "C284", "type": "s", "value": "2026-10-25T12:30:00Z" },
+		{ "sheet": "Methods", "ref": "D284", "type": "s", "value": "Current" },
+		{
+			"sheet": "Methods",
+			"ref": "E284",
+			"type": "s",
+			"value": "- Keiser, B., \"Know Your Pump & System Curves – Part 3\", Datacor (Fathom), 2021: the composite curve does not cross the system curve at each pump's flow."
+		},
+		{ "sheet": "Methods", "ref": "A285", "type": "s", "value": "S1" },
+		{ "sheet": "Methods", "ref": "B285", "type": "s", "value": "PB off" },
+		{ "sheet": "Methods", "ref": "C285", "type": "s", "value": "2026-10-25T12:30:00Z" },
+		{ "sheet": "Methods", "ref": "D285", "type": "s", "value": "Current" },
+		{
+			"sheet": "Methods",
+			"ref": "E285",
 			"type": "s",
 			"value": "- KSB, Centrifugal Pump Lexicon, \"Parallel operation\" and \"Series operation\"."
 		}

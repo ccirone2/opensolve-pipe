@@ -21,6 +21,7 @@ from opensolve_pipe.models.api import SolveOptions, SolveResponse
 from opensolve_pipe.models.goal_seek import MAX_GOAL_VARIABLES
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.scenarios import MAX_OVERRIDES, MAX_SCENARIOS
+from opensolve_pipe.services.fluids import fluid_properties
 from opensolve_pipe.services.solver import solve_project
 from opensolve_pipe.services.solver.budget import (
     Budget,
@@ -29,6 +30,7 @@ from opensolve_pipe.services.solver.budget import (
     check_budget,
     use_budget,
 )
+from opensolve_pipe.services.solver.builder import build_network
 
 from .helpers import connection, custom_fluid, project_dict, reservoir, two_reservoirs
 
@@ -545,6 +547,48 @@ def test_a_disconnected_client_cancels_its_solve() -> None:
         assert workers.in_flight() == 0
 
     asyncio.run(run())
+
+
+def test_each_request_enters_its_own_run_again_bound_and_bounds_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``workers.run_solve`` enters two per-request contexts beside the budget, slice C's bound on
+    the run again (``status.rerun_bound``, F4) and B-bounds' cache of a pump's bounds
+    (``system_curve.flow_limits``), which the merge of B-bounds resolved into one ``with``
+    (docs/proposals/solver-limits.md §10): inside a request its solves share one ``RerunBound``
+    and a pump's bounds are computed once however often they are asked for; the next request
+    has a bound and a cache of its own; outside any request or call there is neither (a bare
+    entry call, ``system_curve`` for one, enters both of its own: F4-F1 and B-bounds)."""
+    sc = importlib.import_module("opensolve_pipe.services.solver.system_curve")
+    status = importlib.import_module("opensolve_pipe.services.solver.status")
+    computed: list[str] = []
+    compute = sc._bounds
+
+    def counted(built: Any, forced: Any) -> Any:
+        computed.append(forced.discharge)
+        return compute(built, forced)
+
+    monkeypatch.setattr(sc, "_bounds", counted)
+    project = Project.model_validate(_pump_project())
+    built = build_network(project, fluid_properties(project.fluid))
+
+    def work() -> tuple[Any, int]:
+        before = len(computed)
+        assert sc.flow_limit(built, "PU1") == sc.flow_limit(built, "PU1")
+        return status.current_rerun_bound(), len(computed) - before
+
+    async def run() -> list[tuple[Any, int]]:
+        return [(await workers.run_solve(_Connected(), f"r{i}", work))[0] for i in range(2)]
+
+    (first, computed_first), (second, computed_second) = asyncio.run(run())
+    assert isinstance(first, status.RerunBound)
+    assert isinstance(second, status.RerunBound)
+    assert second is not first  # each request's own bound
+    assert (computed_first, computed_second) == (1, 1)  # once per request, afresh in each
+    assert status.current_rerun_bound() is None  # outside any request or call: neither
+    before = len(computed)
+    assert sc.flow_limit(built, "PU1") == sc.flow_limit(built, "PU1")
+    assert len(computed) - before == 2
 
 
 def test_the_solver_stops_at_its_budget() -> None:

@@ -444,7 +444,9 @@ describe('convergence report', () => {
 				convergence: {
 					innerIterations: 100,
 					outerIterations: 30,
-					message: 'Status iterations did not settle',
+					// The API's words for a status cycle (status.py), its ids in a list it does
+					// not quote: the report's components are where the card links them.
+					message: 'statuses oscillate between states already solved (components: P1, V1)',
 					oscillatingComponents: ['V1', 'P1'],
 					maxContinuityResidual: { value: 0.001, elementId: 'P1:suction' },
 					maxEnergyResidual: { value: 0.02, elementId: 'L3' }
@@ -461,10 +463,42 @@ describe('convergence report', () => {
 			const button = report.getByRole('button', { name });
 			expect(button).toHaveClass('min-h-11', 'inline-flex', 'text-left');
 		}
-		const switching = results()
-			.getByText(/Kept switching state/)
+		// The report's components are named in its message, so they are listed with the message's
+		// other names, under no cause of their own (proposals/solver-limits.md §3 D1).
+		const named = results()
+			.getByText(/^Named in the message:$/)
 			.closest('li')!;
-		expect(within(switching).getAllByRole('listitem')).toHaveLength(2);
+		expect(within(named).getAllByRole('listitem')).toHaveLength(2);
+		expect(within(named).getByRole('button', { name: 'Discharge isolation valve' })).toBeVisible();
+		expect(within(named).getByRole('button', { name: 'Transfer pump' })).toBeVisible();
+		expect(results().queryByText(/Kept switching state/)).toBeNull();
+	});
+
+	it('lists a component the message quotes and the report names once, under no cause', async () => {
+		// The words of a flow control valve and an assigned flow that fix the same flow (status.py's
+		// _over_control_note): the message quotes the valve, and the report names it as the cause.
+		// It is linked once, and not said to have switched state (proposals/solver-limits.md §3 D1).
+		await solveWith(
+			pumpTransferSolved({
+				converged: false,
+				convergence: {
+					innerIterations: 12,
+					outerIterations: 3,
+					message:
+						"the control(s) 'V1' and assigned-flow node(s) 'AF1' fix the same flow with no reservoir or reference node fixing the pressure between them",
+					oscillatingComponents: ['V1'],
+					maxContinuityResidual: { value: null, elementId: null },
+					maxEnergyResidual: { value: null, elementId: null }
+				}
+			})
+		);
+		const report = within(results().getByRole('region', { name: 'Did not converge' }));
+		expect(report.getAllByRole('button', { name: 'Discharge isolation valve' })).toHaveLength(1);
+		const named = results()
+			.getByText(/^Named in the message:$/)
+			.closest('li')!;
+		expect(within(named).getAllByRole('listitem')).toHaveLength(1);
+		expect(results().queryByText(/Kept switching state/)).toBeNull();
 	});
 
 	it('does not repeat the iteration counts of a converged solve', async () => {

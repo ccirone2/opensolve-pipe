@@ -10,16 +10,17 @@
 	under words of its own, with a hint under a valve listed there to close it by its status
 	(proposal loose-ends.md SB-1); then the other elements its message names (e.g. an assigned-flow node
 	that no reservoir or reference node reaches, and what closes it off, or the reservoir that fixes
-	the head an energy balance overflows from), components and pipe connections (by their piping,
-	"Tank → Pump"), each a link; where the largest continuity and energy errors are, and which
-	components kept switching state.
+	the head an energy balance overflows from), with the components the convergence report names
+	as the cause, which the message names too (oscillatingComponents; proposals/solver-limits.md §3
+	D1), each once: components and pipe connections (by their piping, "Tank → Pump"), each a link;
+	then where the largest continuity and energy errors are.
 -->
 <script lang="ts">
 	import type { Component, SolveResponse } from '$lib/api/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { useWorkspace } from '$lib/state/workspace.svelte';
 	import {
-		namedElements,
+		convergenceNamedIds,
 		nonFiniteBalanceIds,
 		nonFiniteLawIds,
 		readableText,
@@ -43,7 +44,8 @@
 	const converged = $derived(response.success && solved.converged);
 	const f = $derived(new Formatter(ws.units));
 
-	/** A residual location or oscillating element: "T1:run_inlet" (a port), a connection or a component. */
+	/** A residual location or an element the message names: "T1:run_inlet" (a port), a connection
+	 * or a component. */
 	function locate(elementId: string | null): { label: string; element: ElementRef | null } | null {
 		if (!elementId) return null;
 		const [componentId = '', portId] = elementId.split(':');
@@ -110,13 +112,15 @@
 	);
 	/** The elements listed under words of their own above the message's other names. */
 	const listed = $derived([...nonFinite, ...balances, ...lostWeights]);
-	/** The other components and pipe connections the message names, as links. */
+	/** The other components and pipe connections the message names, as links, each once: the ids it
+	 * quotes, then the convergence report's oscillatingComponents, the controls and branches it
+	 * names as the cause (convergenceNamedIds, the set the export's About sheet lists). Only some of
+	 * those switched state, so they are listed with its other names under no cause of their own
+	 * (proposals/solver-limits.md §3 D1). */
 	const named = $derived(
 		converged
 			? []
-			: [...new Set(namedElements(report.message, ws.project).map((e) => e.id))].filter(
-					(elementId) => !listed.includes(elementId)
-				)
+			: convergenceNamedIds(report, ws.project).filter((elementId) => !listed.includes(elementId))
 	);
 
 	const time = $derived(
@@ -236,16 +240,6 @@
 				f.value(report.maxEnergyResidual.value, 'head'),
 				report.maxEnergyResidual.elementId
 			)}
-			{#if report.oscillatingComponents.length}
-				<li>
-					<span class="block pt-1">Kept switching state (open, closed, active):</span>
-					<ul class="space-y-0">
-						{#each report.oscillatingComponents as elementId (elementId)}
-							<li>{@render link(locate(elementId) ?? { label: elementId, element: null })}</li>
-						{/each}
-					</ul>
-				</li>
-			{/if}
 		</ul>
 	{/if}
 </section>

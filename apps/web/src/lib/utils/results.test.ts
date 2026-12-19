@@ -10,7 +10,8 @@ import type {
 	Flag,
 	Project,
 	PumpResult,
-	SolvedState
+	SolvedState,
+	UnitPreferences
 } from '../api/types';
 import type { Workspace } from '../state/workspace.svelte';
 import { assignedFlowProject } from '../testing/helpers';
@@ -95,6 +96,8 @@ import {
 import { CATEGORY_UNITS, IMPERIAL_UNITS, SI_UNITS } from './units';
 import { FIXTURE_NAMES, fixtureInput } from './export/export-testing.testing';
 import groupFixture from './__fixtures__/pump-groups-input.json';
+import windowPrints from './__fixtures__/window-prints.json';
+import { compareWritten, shownQuantities } from '../testing/shown-numbers';
 
 // Definitions (exact): 1 in = 0.0254 m, 1 ft = 0.3048 m, 1 lb = 0.45359237 kg, g_n = 9.80665,
 // US gallon = 231 in³.
@@ -1945,6 +1948,174 @@ describe('SI quantities in API text', () => {
 		});
 		const row = branchTable(gravityBranchExample(), solved, SI_UNITS).rows[0]!;
 		expect(cellLines(row.cells.correlation!)).toEqual(['Made-up correlation (D_run = 102.3 mm)']);
+	});
+});
+
+describe("the convergence words' windows in display units (proposal solver-limits.md §3 D6a)", () => {
+	// The API prints a falling window's first and last value, and the last's tolerance, so that the
+	// first reads above the last and the last on its side of its tolerance (status._window). The
+	// display units must keep that: a window that fell by less than a four-figure step, or a last
+	// value just above its tolerance, must not read as no fall or as within it (the review of
+	// slice D, D-web-2).
+	type Prints = [string, string, string];
+	const windows = windowPrints.windows as Prints[];
+	/** Units to show: every flow unit and every length unit, and the US customary preset. */
+	const shownIn: { prefs: UnitPreferences; symbol: 'm³/s' | 'm' }[] = [
+		...CATEGORY_UNITS.flow.map((flow) => ({
+			prefs: { ...SI_UNITS, flow },
+			symbol: 'm³/s' as const
+		})),
+		...CATEGORY_UNITS.length.map((length) => ({
+			prefs: { ...SI_UNITS, length },
+			symbol: 'm' as const
+		})),
+		{ prefs: IMPERIAL_UNITS, symbol: 'm³/s' },
+		{ prefs: IMPERIAL_UNITS, symbol: 'm' }
+	];
+	const category = (symbol: 'm³/s' | 'm') => (symbol === 'm' ? 'length' : 'flow');
+	/** Significant figures of an API print (%g and repr write no trailing zero after a point). */
+	const written = (print: string) =>
+		print
+			.split('e')[0]!
+			.replace(/^-?0*\.?0*/, '')
+			.replace('.', '').length;
+	/** Significant figures of a shown number (its mantissa's, leading zeros aside). */
+	const figures = (shown: string) =>
+		shown
+			.split(/e|×/)[0]!
+			.replace(/^-?0*\.?0*/, '')
+			.replace('.', '').length;
+
+	it("keep each first value above its last, and each last on its side of its tolerance, as the API's", () => {
+		expect(windows).toHaveLength(3000);
+		const wrong: string[] = [];
+		for (const { prefs, symbol } of shownIn) {
+			for (const [first, last, tolerance] of windows) {
+				const text = siText(
+					`from ${first} ${symbol} to ${last} ${symbol} (${tolerance} ${symbol})`,
+					prefs
+				);
+				const shown = shownQuantities(text);
+				expect(shown).toHaveLength(3);
+				const [f, l, t] = shown.map((q) => q.number) as Prints;
+				const side = compareWritten(last, tolerance);
+				const shownSide = compareWritten(l, t);
+				if (compareWritten(f, l) <= 0 || (side > 0 ? shownSide <= 0 : shownSide > 0)) {
+					wrong.push(`${prefs[category(symbol)]}: ${first}, ${last}, ${tolerance} -> ${text}`);
+				}
+			}
+		}
+		expect(wrong.slice(0, 5)).toEqual([]);
+	}, 120_000);
+
+	it('show at four figures each quantity that four figures tell apart from the others', () => {
+		// Only quantities that four figures would show as another number the text writes take more
+		// figures, so that every other quantity reads as before, and never more than 15, the
+		// figures of the API's number a double holds after the conversion. Where 15 do not tell two
+		// apart in the display unit, the text keeps the API's numbers and unit for that kind.
+		let kept = 0;
+		let longest = Infinity;
+		for (const { prefs, symbol } of shownIn) {
+			const f = new Formatter(prefs);
+			for (const prints of windows) {
+				const shown = shownQuantities(
+					siText(prints.map((p) => `${p} ${symbol}`).join(', '), prefs)
+				);
+				const at = (print: string, k: number) => f.num(Number(print), category(symbol), k);
+				/** Whether `print` reads apart at `k` figures from every other number written. */
+				const apartAt = (print: string, k: number) =>
+					prints.every(
+						(other) =>
+							compareWritten(other, print) === 0 || compareWritten(at(other, k), at(print, k)) !== 0
+					);
+				const upTo15 = [...Array(12).keys()].map((k) => 4 + k);
+				if (prints.some((print) => !upTo15.some((k) => apartAt(print, k)))) {
+					kept += 1;
+					expect(shown).toEqual(prints.map((number) => ({ number, unit: symbol })));
+					longest = Math.min(longest, Math.max(...prints.map(written)));
+					continue;
+				}
+				prints.forEach((print, i) => {
+					const shownHere = `${shown[i]!.number} ${shown[i]!.unit}`;
+					if (apartAt(print, 4)) expect(shownHere).toBe(f.value(Number(print), category(symbol)));
+					else {
+						// The same value to more figures, at most 15, never another number.
+						const more = upTo15.map((k) => f.value(Number(print), category(symbol), { digits: k }));
+						expect(more).toContain(shownHere);
+					}
+				});
+			}
+		}
+		// Only beside the API's prints of 15 figures or more, its own last resort (status._window).
+		expect(kept).toBeGreaterThan(0);
+		expect(longest).toBeGreaterThanOrEqual(15);
+	}, 120_000);
+
+	it("tell apart the windows of the API's tests in L/s and gpm, a three-figure value as before", () => {
+		// The words as the API's status._converging_words printed them for the windows of
+		// apps/api tests/unit/test_still_converging.py (D6a: the design's window, and a last value
+		// beside its stop), after gga's header (the last change at three figures).
+		const message = (first: string, last: string, stop: string) =>
+			`not converged after 100 iterations (largest flow change 1.23e-05 m³/s, continuity ` +
+			`residual 0 m³/s, energy residual 0 m); the solve was still converging when it reached ` +
+			`Maximum iterations (100): its largest flow change fell in each of its last 10 iterations, ` +
+			`from ${first} m³/s to ${last} m³/s, each time to 0.999991 or less of the one before; at ` +
+			`that rate it would reach its stop tolerance (${stop} m³/s) in about 3 further iterations`;
+		const design = message('1.2349e-05', '1.23478e-05', '1.23477e-05');
+		const beside = message('1.2252e-05', '1.2251e-05', '1.2e-05');
+		// L/s is 1e-3 m³/s: the API's figures, the decimal point moved (four as before for the
+		// header, which four figures tell apart).
+		expect(siText(design, SI_UNITS)).toContain(
+			'(largest flow change 0.0123 L/s, continuity residual 0 L/s, energy residual 0 m)'
+		);
+		expect(siText(design, SI_UNITS)).toContain(
+			'from 0.012349 L/s to 0.0123478 L/s, each time to 0.999991 or less of the one before; at ' +
+				'that rate it would reach its stop tolerance (0.0123477 L/s)'
+		);
+		expect(siText(beside, SI_UNITS)).toContain(
+			'from 0.012252 L/s to 0.012251 L/s, each time to 0.999991 or less of the one before; at ' +
+				'that rate it would reach its stop tolerance (0.012 L/s)'
+		);
+		for (const [text, si] of [
+			[design, [1.23e-5, 0, 1.2349e-5, 1.23478e-5, 1.23477e-5]],
+			[beside, [1.23e-5, 0, 1.2252e-5, 1.2251e-5, 1.2e-5]]
+		] as const) {
+			const shown = shownQuantities(siText(text, IMPERIAL_UNITS)).filter((q) => q.unit === 'gpm');
+			const [header, , first, last, stop] = shown.map((q) => q.number);
+			expect(shown).toHaveLength(5);
+			// Each is its value in gpm at the figures it shows; the header at four, as before.
+			shown.forEach((q, i) =>
+				si[i] === 0
+					? expect(q.number).toBe('0')
+					: expect(Number(q.number)).toBe(Number((si[i]! / GPM).toPrecision(figures(q.number))))
+			);
+			expect(header).toBe(sig4(1.23e-5 / GPM));
+			expect(compareWritten(first!, last!)).toBe(1);
+			expect(compareWritten(last!, stop!)).toBe(1);
+		}
+	});
+
+	it("keeps the API's numbers where 15 figures in the display unit do not tell two apart", () => {
+		// Two doubles a step apart, as the API prints a last value and its tolerance where no print
+		// of 15 digits or fewer tells them apart (status._window's repr): 15 figures do not tell
+		// them apart in any unit, so the flows keep the API's own numbers and unit; the energy
+		// residuals, another kind, are shown in the display unit.
+		const text =
+			'from 2e-12 m³/s to 1.0614439672544569e-12 m³/s, at its stop tolerance ' +
+			'(1.0614439672544567e-12 m³/s); its energy residual fell from 0.5 m to 0.25 m';
+		expect((1.0614439672544569e-12).toPrecision(15)).toBe((1.0614439672544567e-12).toPrecision(15));
+		expect(siText(text, SI_UNITS)).toBe(text);
+		expect(siText(text, { ...SI_UNITS, flow: 'm3/s' })).toBe(text);
+		expect(siText(text, IMPERIAL_UNITS)).toBe(
+			text.replace('from 0.5 m to 0.25 m', `from ${sig4(0.5 / FT)} ft to ${sig4(0.25 / FT)} ft`)
+		);
+		// Two prints of 15 figures that 15 figures in gpm do not tell apart: 16 would, but the 16th
+		// figure of a converted double is the conversion's rounding (9e-09 m³/s is
+		// 9e-09 × 60 / (231 × 0.0254³) = 0.000142652908273400144… gpm, which the double nearest it
+		// shows as 0.0001426529082734002 at 16), so they keep the API's numbers too.
+		const close = 'from 9.00000000000002e-09 m³/s to 9e-09 m³/s';
+		expect((9.00000000000002e-9 / GPM).toPrecision(15)).toBe((9e-9 / GPM).toPrecision(15));
+		expect(siText(close, IMPERIAL_UNITS)).toBe(close);
 	});
 });
 

@@ -50,6 +50,7 @@ import {
 	verticalWords,
 	type MergedSystemPoint,
 	type PastLimit,
+	type RayBound,
 	type SystemLinePoint,
 	type SystemRay
 } from './system-curve-line';
@@ -74,12 +75,13 @@ export interface SystemRow {
  * A limit point of the system curve (open-defects-2.md §3 C3), display unit, and which limit it
  * is, as the grid's points past it say ('most': the beyond_limit points' limitFlow, the flow
  * limit, above which no steady state carries the flow; 'least': the below_floor points', the
- * floor, below which none does; null: neither says). Each is a bound from one cut, not always
- * reached (the review of open defects round two, AC-1).
+ * floor, below which none does; 'both': both say it, a floor equal to the limit, where any head
+ * can hold (docs/proposals/solver-limits.md §6.2); null: neither says). Each is a bound from one
+ * cut, not always reached (the review of open defects round two, AC-1).
  */
 export interface SystemLimit {
 	x: number;
-	kind: 'most' | 'least' | null;
+	kind: 'most' | 'least' | 'both' | null;
 }
 
 /** The projects a system-curve point's reason is told with (names; kinds as solved). */
@@ -267,12 +269,14 @@ export interface PumpChartData {
 	extrapolated: ChartPoint[][];
 	/**
 	 * The system curve, when given: a null head is a point the API could not solve (a gap), a
-	 * vertical part's point its `openHead` with its `bound` (system-curve-line.ts; C1).
+	 * vertical part's point its `openHead` with its `bound` (system-curve-line.ts; C1), one where
+	 * any head holds a gap marked 'both' (solver-limits.md §6.2).
 	 */
 	system: SystemLinePoint[] | null;
 	/**
 	 * Its vertical parts (open-defects-2.md C1): where a control valve sits at its switch, every
-	 * head on its bound's side of its `openHead` holds, drawn from there to the head axis's edge.
+	 * head on its bound's side of its `openHead` holds, drawn from there to the head axis's edge;
+	 * where any head holds, drawn from the axis's foot to its top (solver-limits.md §6.2).
 	 */
 	systemRays: SystemRay[];
 	/** Its points without a head past a flow limit, where no steady state carries the flow. */
@@ -474,12 +478,16 @@ export function pumpChartData(
 						: { text: p.message }
 					: { text: '' };
 			const npsha = p?.npshAvailable;
-			// A vertical part's point: the range that holds there (C1).
+			// A vertical part's point: the range that holds there (C1), "any" where any head holds
+			// (solver-limits.md §6.2), whose point has no head.
 			const ray = p ? pointRay(p) : null;
 			return {
 				flow: fmt(c.x),
-				head:
-					c.y === null ? '—' : ray ? verticalCell(fromSI(ray.from, headUnit), ray.bound) : fmt(c.y),
+				head: ray
+					? verticalCell(fromSI(ray.from, headUnit), ray.bound)
+					: c.y === null
+						? '—'
+						: fmt(c.y),
 				npsha: npsha === null || npsha === undefined ? '—' : fmt(fromSI(npsha, headUnit)),
 				note: why.text,
 				...(why.detail ? { detail: why.detail } : {}),
@@ -496,9 +504,11 @@ function systemLimits(points: readonly MergedSystemPoint[], flowUnit: UnitId): S
 		.map((p) => {
 			const past = (reason: string) =>
 				points.some((q) => !q.atLimit && q.reason === reason && q.limitFlow === p.flow);
+			const most = past('beyond_limit');
+			const least = past('below_floor');
 			return {
 				x: fromSI(p.flow, flowUnit),
-				kind: past('beyond_limit') ? 'most' : past('below_floor') ? 'least' : null
+				kind: most && least ? 'both' : most ? 'most' : least ? 'least' : null
 			};
 		});
 }
@@ -855,9 +865,10 @@ export interface ReadoutItem {
 	unit: string;
 	/**
 	 * At a system curve's vertical part (C1): every head on this side of `value` holds there, so the
-	 * readout says the range, never a bare head.
+	 * readout says the range, never a bare head; with 'both' any head holds there, and the readout
+	 * says "any", never `value` (the API's openHead, one of them: solver-limits.md §6.2).
 	 */
-	bound?: 'lower' | 'upper';
+	bound?: RayBound;
 }
 
 /** The pump curve as one line, extrapolated parts included, sorted by flow. */
@@ -888,18 +899,16 @@ export function chartReadout(
 	add('pump', 'Pump head', pumpLine(d), d.headUnit);
 	add('system', 'System head', d.system, d.headUnit);
 	// At a vertical part's flow the system head is its foot's range, the bound of the heads that
-	// hold (open-defects-2.md C1). Its flow within the chart's flow floor (ZERO_FLOW_FLOOR), not
-	// equal: a pump held by an FCV runs at the setpoint only to round-off, a hair on either side of
-	// the foot, where the line read alone gives a bare head or nothing (the review of open defects
-	// round two, WC-1).
-	const foot = d.system?.find(
-		(p) => p.bound && p.y !== null && Math.abs(p.x - flow) <= d.flowFloor
-	);
-	if (foot?.bound && foot.y !== null) {
+	// hold (open-defects-2.md C1), or any head where any holds (solver-limits.md §6.2). Its flow
+	// within the chart's flow floor (ZERO_FLOW_FLOOR), not equal: a pump held by an FCV runs at the
+	// setpoint only to round-off, a hair on either side of the foot, where the line read alone gives
+	// a bare head or nothing (the review of open defects round two, WC-1).
+	const foot = d.systemRays.find((r) => Math.abs(r.x - flow) <= d.flowFloor);
+	if (foot) {
 		const item: ReadoutItem = {
 			key: 'system',
 			label: 'System head',
-			value: foot.y,
+			value: foot.from,
 			unit: d.headUnit,
 			bound: foot.bound
 		};
@@ -1290,7 +1299,8 @@ export function offCasesNote(
  */
 const LIMIT_WORDS = {
 	most: 'the flow limit, above which no steady state carries the flow',
-	least: 'the flow floor, below which no steady state carries the flow'
+	least: 'the flow floor, below which no steady state carries the flow',
+	both: 'the flow limit and the flow floor, above and below which no steady state carries the flow'
 } as const;
 
 /** Why a system-curve point has no head, as the API's messages say (TSD §5.6). */
@@ -1303,7 +1313,8 @@ export type CurveNoteKind = 'loading' | 'error' | 'cancelled' | 'missing';
 
 /** The sentences the figure shows under the chart (export.md §3.4): the screen's and the image's. */
 export interface ChartNotes {
-	/** The pump off, or held at zero flow by its check. */
+	/** The pump off, or held at zero flow (its flag says what holds it: proposals/solver-limits.md
+	 * §3 D7). */
 	pump: string | null;
 	/**
 	 * The system curve's state: being computed, failed, not computed (cancelled, or never asked
@@ -1360,13 +1371,15 @@ export function chartNotes({
 }: ChartNotesInput): ChartNotes {
 	const fmt = (v: number) => formatNumber(v, 4);
 	const controlled = !!result.control;
+	// Held at zero flow by its check, or by a side closed off: its flag says which, so the note
+	// names no cause (proposals/solver-limits.md §3 D7).
 	const pump =
 		result.status === 'off'
 			? `This pump is off: it carries no flow. Its curve is shown at its ${
 					controlled ? 'maximum' : 'set'
 				} speed, for reference${controlled ? '; its flow control is not applied' : ''}.`
 			: data.held
-				? 'This pump is held at zero flow by its check (see its flag). The diamond marks zero flow ' +
+				? 'This pump is held at zero flow (see its flag). The diamond marks zero flow ' +
 					'at the head across the pump.'
 				: null;
 	const why = `${reasonsIn} why for each ${NO_HEAD_REASONS}`;

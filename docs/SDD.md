@@ -1343,6 +1343,8 @@ interface ResistanceRef {          // a valve's resistance taken from the librar
 
 Solver mapping: TSD §4.11.
 
+**Entries as scenario targets and goal-seek variables** (the library scenario slice; CLAUDE.md D15, D16, D22; `docs/proposals/library-scenarios.md`). `Scenario.overrides` takes `PipeSpecOverride` `{kind: 'pipeSpec', specId, field: 'innerDiameter' | 'roughness', value}` and `ResistanceEntryOverride` `{kind: 'resistanceEntry', resistanceId, field: 'value' | 'coefficient', value}`; `GoalSeekRequest.variables` takes `PipeSpecVariable` and `ResistanceEntryVariable` (`innerDiameter`, `roughness`, `value`; log scale). The allow-list is published as `x-override-fields`' `PipeSpec` and `ResistanceSpec` and `x-goal-variables`' same keys. The value is written on the entry before validation, so a case equals the base with the entry edited by hand.
+
 ---
 
 ### 4.19 Relief Valve Model

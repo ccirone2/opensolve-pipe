@@ -348,7 +348,15 @@ describe('fields in a scenario', () => {
 		}
 		expect(screen.getByRole('textbox', { name: 'Length (m)' })).not.toHaveAttribute('readonly');
 		// Every component type with allow-listed values was walked (the allow-list is the API's).
-		expect(Object.keys(OVERRIDE_FIELDS).sort()).toEqual(
+		// A project library entry's values (PipeSpec, ResistanceSpec) are no element's: the library
+		// dialog edits them, not the element panel.
+		const library = ['PipeSpec', 'ResistanceSpec'];
+		expect(Object.keys(OVERRIDE_FIELDS)).toEqual(expect.arrayContaining(library));
+		expect(
+			Object.keys(OVERRIDE_FIELDS)
+				.filter((schema) => !library.includes(schema))
+				.sort()
+		).toEqual(
 			[
 				'AssignedFlow',
 				'CheckValve',

@@ -18,8 +18,11 @@ from opensolve_pipe.models.components import Component, FlowCoefficient
 from opensolve_pipe.models.goal_seek import (
     GOAL_COMPONENT_FIELDS,
     GOAL_PIPE_FIELDS,
+    GOAL_PIPE_SPEC_FIELDS,
     GOAL_PROJECT_FIELDS,
     GOAL_QUANTITIES,
+    GOAL_RESISTANCE_ENTRY_FIELDS,
+    LOG_POSITIVE,
     MIN_TOLERANCE,
     NOT_VARIABLES,
     Coefficient,
@@ -31,7 +34,13 @@ from opensolve_pipe.models.goal_seek import (
     minimum_tolerance,
     tolerance_floor,
 )
-from opensolve_pipe.models.scenarios import COMPONENT_FIELDS, PIPE_FIELDS, PROJECT_FIELDS
+from opensolve_pipe.models.scenarios import (
+    COMPONENT_FIELDS,
+    PIPE_FIELDS,
+    PIPE_SPEC_ENTRY_FIELDS,
+    PROJECT_FIELDS,
+    RESISTANCE_ENTRY_FIELDS,
+)
 
 from .helpers import project_dict, two_reservoirs
 
@@ -81,6 +90,13 @@ EXPECTED: dict[str, dict[str, tuple[str, list[str], str]]] = {
     },
     "PipeDefinition": {"length": ("PipeDefinition", ["length"], "log")},
     "Project": {"fluid.temperature": ("BuiltinFluid", ["fluid", "temperature"], "linear")},
+    # Project library entries (CLAUDE.md D22; the library scenario slice): a spec's bore and
+    # roughness, an entry's value; an entry's whole coefficient is a group, not a variable.
+    "PipeSpec": {
+        "innerDiameter": ("PipeSpec", ["innerDiameter"], "log"),
+        "roughness": ("PipeSpec", ["roughness"], "log"),
+    },
+    "ResistanceSpec": {"value": ("ResistanceSpec", ["value"], "log")},
 }
 """The variables of proposal §2.1's table, written out (test input)."""
 
@@ -91,6 +107,8 @@ def _tables() -> dict[str, dict[str, Any]]:
     }
     tables["PipeDefinition"] = GOAL_PIPE_FIELDS
     tables["Project"] = GOAL_PROJECT_FIELDS
+    tables["PipeSpec"] = GOAL_PIPE_SPEC_FIELDS
+    tables["ResistanceSpec"] = GOAL_RESISTANCE_ENTRY_FIELDS
     return tables
 
 
@@ -98,6 +116,8 @@ def _allow_list() -> dict[str, dict[str, Any]]:
     lists: dict[str, dict[str, Any]] = {cls.__name__: f for cls, f in COMPONENT_FIELDS.items()}
     lists["PipeDefinition"] = PIPE_FIELDS
     lists["Project"] = PROJECT_FIELDS
+    lists["PipeSpec"] = PIPE_SPEC_ENTRY_FIELDS
+    lists["ResistanceSpec"] = RESISTANCE_ENTRY_FIELDS
     return lists
 
 
@@ -155,6 +175,7 @@ def test_every_allow_list_value_is_a_variable_or_says_why_not() -> None:
         "status",
         "spec",
         "fluid",
+        "coefficient",
         "rating",
         "capacity",
         "capacity.letter",
@@ -371,11 +392,15 @@ def test_x_goal_variables_states_exactly_the_tables() -> None:
             expected[target][name] = item
     assert published == expected
     for fields in published.values():
-        for item in fields.values():
+        for name, item in fields.items():
             prop = _property(item["schema"], item["path"])
             assert _is_number(prop), item
-            if item["scale"] == "log":  # > 0 by the field: the log map is defined
-                options = prop.get("anyOf", [prop])
+            options = prop.get("anyOf", [prop])
+            if item["scale"] == "log" and name in LOG_POSITIVE:
+                # The field admits 0 (a roughness): the service refuses a lower bound of 0, so
+                # the log map is still defined (services/goal_seek.py).
+                assert any(o.get("minimum") == 0 for o in options), item
+            elif item["scale"] == "log":  # > 0 by the field: the log map is defined
                 assert any(o.get("exclusiveMinimum") == 0 for o in options), item
 
 
@@ -477,7 +502,13 @@ def test_x_goal_quantities_states_the_quantities_and_their_tolerances() -> None:
 
 
 def test_the_variable_schemas_publish_their_ordered_bounds() -> None:
-    for name in ("ComponentVariable", "PipeVariable", "ProjectVariable"):
+    for name in (
+        "ComponentVariable",
+        "PipeVariable",
+        "ProjectVariable",
+        "PipeSpecVariable",
+        "ResistanceEntryVariable",
+    ):
         assert SCHEMAS[name]["x-ordered-fields"] == [
             {"lower": "lower", "upper": "upper", "strict": True}
         ]
@@ -549,6 +580,26 @@ DIFFERENT: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             "upper": 2.0,
         },
     ),
+    "specId": (
+        {"kind": "pipeSpec", "specId": "PS1", "field": "innerDiameter", "lower": 0.1, "upper": 1},
+        {"kind": "pipeSpec", "specId": "PS2", "field": "innerDiameter", "lower": 0.1, "upper": 1},
+    ),
+    "resistanceId": (
+        {
+            "kind": "resistanceEntry",
+            "resistanceId": "RS1",
+            "field": "value",
+            "lower": 1,
+            "upper": 9,
+        },
+        {
+            "kind": "resistanceEntry",
+            "resistanceId": "RS2",
+            "field": "value",
+            "lower": 1,
+            "upper": 9,
+        },
+    ),
     "field": (_variable(), _variable(field="surfacePressure")),
 }
 """Variables differing on one uniqueBy key each (test input)."""
@@ -571,6 +622,8 @@ def test_x_goal_seek_rules_are_what_the_request_validator_enforces() -> None:
         "componentId",
         "connectionId",
         "pipeIndex",
+        "specId",
+        "resistanceId",
         "field",
     ]
     assert rules["uniqueBy"]["goals"] == ["quantity", "elementId", "portId"]

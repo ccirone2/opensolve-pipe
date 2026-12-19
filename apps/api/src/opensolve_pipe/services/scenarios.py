@@ -42,19 +42,24 @@ from ..models.components import (
     WyeBranch,
 )
 from ..models.project import Project
-from ..models.project_library import PipeSpec
+from ..models.project_library import PipeSpec, ResistanceSpec
 from ..models.results import MethodsSection, SolvedState
 from ..models.scenarios import (
     COMPONENT_FIELDS,
     MAX_OVERRIDES,
     PIPE_FIELDS,
+    PIPE_SPEC_ENTRY_FIELDS,
     PROJECT_FIELDS,
+    RESISTANCE_ENTRY_FIELDS,
+    AnyOverride,
     ComponentOverride,
     Overridable,
     OverrideResult,
     OverrideState,
     PipeOverride,
+    PipeSpecOverride,
     ProjectOverride,
+    ResistanceEntryOverride,
     Scenario,
     ScenarioResult,
     override_label,
@@ -138,8 +143,11 @@ MISSING_HOLDER = {
 holds the values of its own kind only: proposal equipment-pressure-drop.md §5.1; a relief valve's
 capacity likewise, proposal pressure-relief-valve.md decision 18)."""
 
-AnyOverride = ComponentOverride | PipeOverride | ProjectOverride
 Location = tuple[str | int, ...]
+
+LIBRARY_LISTS = {"pipeLibrary": "pipe_library", "resistanceLibrary": "resistance_library"}
+"""The project library's lists, by their key in the project JSON and their attribute (an entry
+override's location starts with the key, CLAUDE.md D22)."""
 
 
 class ScenarioNotFoundError(LookupError):
@@ -322,6 +330,33 @@ def plan_override(project: Project, j: int, override: AnyOverride) -> OverridePl
             ("connections", k, "piping", "pipes", pipe_index),
             cid,
         )
+    elif isinstance(override, PipeSpecOverride | ResistanceEntryOverride):
+        spec = isinstance(override, PipeSpecOverride)
+        entry_id = (
+            override.spec_id if isinstance(override, PipeSpecOverride) else (override.resistance_id)
+        )
+        what = "pipe spec" if spec else "resistance entry"
+        table = PIPE_SPEC_ENTRY_FIELDS if spec else RESISTANCE_ENTRY_FIELDS
+        entry = table[override.field]
+        key = "pipeLibrary" if spec else "resistanceLibrary"
+        entries: Sequence[PipeSpec | ResistanceSpec] = (
+            project.pipe_library if spec else project.resistance_library
+        )
+        found_entry = [(i, e) for i, e in enumerate(entries) if e.id == entry_id]
+        if not found_entry:
+            return ignored(
+                "orphaned",
+                f"the project has no {what} {entry_id}",
+                f"project library {what} {entry_id}",
+                override_label(entry),
+            )
+        k, library_entry = found_entry[0]
+        target, location = library_entry, (key, k)
+        target_label = (
+            spec_label(library_entry)
+            if isinstance(library_entry, PipeSpec)
+            else resistance_label(library_entry)
+        )
     else:
         entry = PROJECT_FIELDS[override.field]
         target, location, target_label = project, (), "the fluid"
@@ -357,6 +392,26 @@ def _at(data: Any, location: Location) -> Any:
 def _spec_is_valid(value: JsonValue, keys: tuple[str, ...]) -> bool:
     allowed = {to_camel(k) for k in keys}
     return isinstance(value, dict) and set(value) <= allowed
+
+
+def _group_problem(plan: OverridePlan) -> tuple[str, str]:
+    """The issue code and message of a group override whose value is not an object of its keys
+    (a pipe's spec, a resistance entry's coefficient), naming keys only (never the value)."""
+    assert plan.entry is not None
+    if isinstance(plan.override, ResistanceEntryOverride):
+        return (
+            "invalid_coefficient",
+            "a coefficient is an object with kind and value, and referenceDiameter for a K, and "
+            "no other key",
+        )
+    *own, reference = plan.entry.keys  # spec_id last (models/scenarios.PIPE_SPEC_KEYS)
+    keys = ", ".join(to_camel(k) for k in own[1:])
+    return (
+        "invalid_pipe_spec",
+        f"a pipe spec is an object with {to_camel(own[0])} and optionally {keys}, or "
+        f"with {to_camel(reference)} alone (a pipe spec of the project library), and no "
+        "other key",
+    )
 
 
 def write_override(data: dict[str, Any], plan: OverridePlan) -> None:
@@ -506,10 +561,13 @@ def entry_value(model: BaseModel, entry: Overridable) -> JsonValue:
 
 def _effective_target(effective: Project, plan: OverridePlan) -> BaseModel:
     """The override's target in the effective project (its location's keys are attribute
-    names there too: components, connections, piping, pipes)."""
+    names there too: components, connections, piping, pipes; the project library's lists by
+    ``LIBRARY_LISTS``)."""
     target: Any = effective
     for key in plan.location:
-        target = target[key] if isinstance(key, int) else getattr(target, key)
+        target = (
+            target[key] if isinstance(key, int) else getattr(target, LIBRARY_LISTS.get(key, key))
+        )
     assert isinstance(target, BaseModel)
     return target
 
@@ -565,15 +623,9 @@ def apply_scenario(project: Project, scenario_id: str) -> AppliedScenario:
         if plan.entry is None:
             continue
         if plan.entry.keys and not _spec_is_valid(plan.override.value, plan.entry.keys):
-            *own, reference = plan.entry.keys  # spec_id last (models/scenarios.PIPE_SPEC_KEYS)
-            keys = ", ".join(to_camel(k) for k in own[1:])
-            message = (
-                f"a pipe spec is an object with {to_camel(own[0])} and optionally {keys}, or "
-                f"with {to_camel(reference)} alone (a pipe spec of the project library), and no "
-                "other key"
-            )
+            code, message = _group_problem(plan)
             where = f"body.project.scenarios.{s}.overrides.{plan.index}.value"
-            issues.append((plan.index, _issue("invalid_pipe_spec", where, message, plan)))
+            issues.append((plan.index, _issue(code, where, message, plan)))
             continue
         write_override(data, plan)
         written.append(plan)
@@ -740,6 +792,7 @@ def _capacity_text(capacity: dict[str, Any]) -> str:
 
 NULL_TEXTS = {
     "dischargeCoefficient": "ISO 5167-2's (the default)",
+    "roughness": "the material's cited roughness at the spec's bore (the default)",
     "capacity.overpressure": (
         f"ASME's {ASME_OVERPRESSURE_FRACTION * 100:g} % or "
         f"{RELIEF_DATA['asmeOverpressureFloor']['psi']:g} psi (the default)"
@@ -748,6 +801,17 @@ NULL_TEXTS = {
 """How a null value reads where null names a cited default rather than none (an orifice plate's
 discharge coefficient, proposal orifice-plate.md §5.1; a certified relief valve's overpressure,
 ASME's liquid certification overpressure, proposal pressure-relief-valve.md §5)."""
+
+
+def _coefficient_text(value: dict[str, Any]) -> str:
+    """A resistance entry's coefficient (CLAUDE.md D22), as entered: 'Cv 150', 'K 0.3 at
+    0.09 m'."""
+    number = value.get("value")
+    text = f"{value.get('kind')} " + (f"{number:.6g}" if isinstance(number, int | float) else "?")
+    bore = value.get("referenceDiameter")
+    if isinstance(bore, int | float):
+        text += f" at {_number(float(bore), 'm')}"
+    return text
 
 
 def value_text(field: str, value: JsonValue, unit: str, project: Project | None = None) -> str:
@@ -763,6 +827,8 @@ def value_text(field: str, value: JsonValue, unit: str, project: Project | None 
         return _rating_text(value)
     if field == "capacity" and isinstance(value, dict):
         return _capacity_text(value)
+    if field == "coefficient" and isinstance(value, dict):
+        return _coefficient_text(value)
     if field == "resistance" and isinstance(value, dict):
         if value.get("kind") == "library":
             return _library_text("resistance", value.get("id"), project)
@@ -776,8 +842,8 @@ def value_text(field: str, value: JsonValue, unit: str, project: Project | None 
 
 
 def _change(o: AppliedOverride, project: Project) -> str:
-    """``project``: the scenario's, whose library names the entries values refer to (the base's
-    library: entries are not scenario targets, proposal project-library.md §5.1)."""
+    """``project``: the scenario's, whose library names the entries values refer to (an entry's
+    name is base data, the same in every case, so the base's names)."""
     field = o.override.field
     used = value_text(field, o.value, o.unit, project)
     base = value_text(field, o.base_value, o.unit, project)
@@ -887,6 +953,37 @@ def _rating_part(o: AppliedOverride) -> bool:
     return isinstance(o.override, ComponentOverride) and o.override.field.startswith("rating.")
 
 
+def entry_users(project: Project, override: AnyOverride) -> dict[str, list[str]]:
+    """The elements of ``project`` that use the project library entry ``override`` targets, by
+    component or connection id, each with the parts that use it ('pipe 2', 'fitting 1'; empty
+    for a valve): every element whose trace notes the entry's change (CLAUDE.md D22)."""
+    users: dict[str, list[str]] = {}
+    if isinstance(override, PipeSpecOverride):
+        for conn in project.connections:
+            for i, pipe in enumerate(conn.piping.pipes):
+                if pipe.spec_id == override.spec_id:
+                    users.setdefault(conn.id, []).append(pipe_name(i))
+    elif isinstance(override, ResistanceEntryOverride):
+        for component in project.components:
+            resistance = getattr(component, "resistance", None)
+            if (
+                getattr(resistance, "kind", None) == "library"
+                and getattr(resistance, "id", None) == override.resistance_id
+            ):
+                users.setdefault(component.id, [])
+        for conn in project.connections:
+            for i, fitting in enumerate(conn.piping.fittings):
+                if fitting.resistance_id == override.resistance_id:
+                    users.setdefault(conn.id, []).append(f"fitting {i + 1}")
+    return users
+
+
+ENTRY_SOURCE_NOTE = (
+    "A project library entry's source describes its base values, not the scenario's."
+)
+"""The last sentence of a scenario note on an element that uses a changed entry."""
+
+
 def element_notes(
     applied: AppliedScenario,
     replaced: frozenset[int] = frozenset(),
@@ -901,6 +998,17 @@ def element_notes(
     changes: dict[str, list[str]] = {}
     marks: dict[str, list[str]] = {}
     plural: set[str] = set()
+    entries: set[str] = set()
+    for o in applied.overrides:
+        if o.state != "applied" or not isinstance(
+            o.override, PipeSpecOverride | ResistanceEntryOverride
+        ):
+            continue
+        text = f"{o.target_label}, {_change(o, applied.project)}"
+        for element, used in entry_users(applied.project, o.override).items():
+            where = f"{' and '.join(used)} on " if used else ""
+            changes.setdefault(element, []).append(f"{where}{text}")
+            entries.add(element)
     for o in applied.overrides:
         if o.state != "applied" or o.element_id is None:
             continue
@@ -925,6 +1033,8 @@ def element_notes(
             f"Scenario '{scenario.name}' (id {scenario.id}) overrides the base project here: "
             f"{'; '.join(texts)}. The inputs below are the scenario's values."
         )
+        if element in entries:
+            note += f" {ENTRY_SOURCE_NOTE}"
         if element in marks:
             found = (
                 "the values found take"

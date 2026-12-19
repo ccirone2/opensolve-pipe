@@ -1,0 +1,78 @@
+# Project library entries as scenario targets and goal-seek variables: design proposal
+
+**Status: API slice built** (2026-12-19, branch `claude/library-scenarios`; CLAUDE.md D15, D16, D22; §8 records where the build departs from this design). The web's editing of entry changes (the library dialog in a scenario, the goal-seek picker's library group) is the next slice, after the API is redeployed (§7). It was written against `e3e5810` (main after 1.6.7) by one designer, from D15, D16, D22, `project-library.md` §5 and §9.4, TSD §12 item 6, `services/scenarios.py`, `services/goal_seek.py`, `models/scenarios.py`, `models/goal_seek.py` and `models/project_library.py`. The design was first written as a Claude Doc for the owner's review ("Library entries as scenario and goal-seek targets: design pass", 2026-12-19); this file is its record in the repository.
+
+**The owner's request (2026-12-19):** "Start the design pass", on the project library's next slice, which D22's answer 4 named ("entries as scenario targets in the next slice"). **The owner's answer (2026-12-19):** "Start building", on the design and its eight questions with the designer's pick for each (§6); every pick stands.
+
+---
+
+## 1. Summary
+
+A scenario or a goal seek changes a project library entry once, and every element that uses it takes the new value in that case. The case solves bit for bit as the base project with that entry edited by hand. Nothing in the solver changes, `METHOD_VERSION` stays 1.6.7, and `schemaVersion` stays 1 with no migration (D14).
+
+| Entry | Field | Scenario value | Goal-seek variable |
+|---|---|---|---|
+| Pipe spec | `innerDiameter` | number, m | yes, log scale |
+| Pipe spec | `roughness` | number, m, or null for the material's cited roughness at the bore | yes, log scale, lower bound above 0 |
+| Resistance entry | `value` | number, in the entry's own kind (K, Cv or Kv) | yes, log scale |
+| Resistance entry | `coefficient` | the whole `{kind, value, referenceDiameter}`, replaced together | no, it is a group |
+
+In the condenser water example, resizing the 25 pipes on spec PS1 becomes one change instead of 25 (a scenario holds at most 30).
+
+TSD §12 sketched the target as `{kind: 'library', entryId}`. Ids are unique only within each list, and an id may be in both lists (`test_an_id_in_both_lists_resolves_in_its_own`), so the target names its list: two kinds.
+
+## 2. Format
+
+```json
+{"kind": "pipeSpec", "specId": "PS1", "field": "innerDiameter", "value": 1.3716}
+{"kind": "resistanceEntry", "resistanceId": "RS1", "field": "value", "value": 52000}
+```
+
+- Allow-list tables in `models/scenarios.py` beside `PIPE_FIELDS`: `PIPE_SPEC_ENTRY_FIELDS` (`innerDiameter`, `roughness`) and `RESISTANCE_ENTRY_FIELDS` (`value`, and `coefficient`, the group of `kind`, `value`, `referenceDiameter`), published in `x-override-fields` under `PipeSpec` and `ResistanceSpec`.
+- Not changeable in a scenario: an entry's id, name, source, material, outer diameter, nominal size, and a K's reference bore alone. Entries are not added or removed in a scenario.
+- Each value at most once per entry, and never `coefficient` with `value` (a value and a part of it).
+- `GoalVariable` gains the same two kinds, with `innerDiameter` and `roughness` on a pipe spec and `value` on a resistance entry, published in `x-goal-variables`; `x-goal-seek-rules`' `uniqueBy` gains `specId` and `resistanceId`.
+- `schemaVersion` stays 1; the schema-v1 fixture link is unchanged (no stored link uses the new kinds). `METHOD_VERSION` stays 1.6.7 (D15, D16: inputs change, calculations do not).
+- One message changes for projects without a library: an unknown override kind's 400, and an unknown variable kind's, list five kinds instead of three.
+
+## 3. Resolution
+
+An entry change is written into the project JSON before validation, and the network build does the rest exactly as for the base: each pipe on the spec takes the case's bore and roughness (Farshad's at the new bore when the spec gives none), each valve or fitting on the entry K₀ (D/d₀)⁴ or the Cv/Kv conversion on its own bore, and everything that depends on a bore follows. Every entry rule checks the scenario's value (a 400 at the override's index, never quoting it). An entry the project lacks is `orphaned`.
+
+Goal seek plans a variable with `plan_override` and writes each trial on the entry; the start is the case's value (a spec with no roughness starts at the roughness its pipes take); the network is built at each bound (a refusal there is the bounds 400 by index; one between the bounds an unusable trial); the reported `override` is the entry change, which applied gives the same state bit for bit.
+
+## 4. Web
+
+The library dialog becomes editable in a scenario for the allow-listed values (Changed mark, base value, Reset), element forms on a changed entry show the case's value marked, the Scenarios manager names entry changes by the trace's label, the goal-seek picker gains a Project library group, and the export's Scenario changes sheet gains the rows. Deleting an entry is refused while a scenario changes it.
+
+## 5. Proofs
+
+Tier 3: the reference cases by a tester who does not read `services/` (metamorphic equality with the hand-edited base; closed forms for a spec pipe's bore and a K entry at another bore; goal seek against brentq; the errors), the unit tests of the published tables, a corpus check of entry changes against the hand-edited base and of goal seeks on a spec's bore, the corpus comparison against `e3e5810` with no ignores, and the web's mirror patcher on fixture cases generated by the real `apply_scenario`.
+
+## 6. Questions and the picks (all taken, 2026-12-19)
+
+1. Which entry values a scenario can change: a spec's inner diameter and roughness, a resistance entry's value or whole coefficient.
+2. A spec's nominal size and outer diameter stay the base's when a scenario changes its bore.
+3. Swapping one entry for another everywhere ("use PS2 wherever PS1 is used"): the next slice.
+4. The source stays; the trace says it describes the base value.
+5. Roughness is searched on a log scale with a lower bound above 0.
+6. A goal seek on an entry no element uses is a 400.
+7. The API ships first, then the owner redeploys, then the web's editing.
+8. Two override kinds, `pipeSpec` with `specId` and `resistanceEntry` with `resistanceId`.
+
+## 7. Slices
+
+1. API (this branch): the kinds, the allow-list tables, `plan_override`, goal seek's start and bound builds, the texts, the reference file, the corpus check; then the owner redeploys the API (D25).
+2. Web, scenarios: the library dialog in a scenario, the element forms' marks, the Scenarios manager's names, the delete refusal's words, the export rows, e2e on desktop and phone.
+3. Web, goal seek: the library group in the variable picker, default bounds and start, Use in goal seek from a trace, applying to the base or a scenario.
+
+## 8. As built (API slice)
+
+Built on `e3e5810` on `claude/library-scenarios`. Where it departs from the design, each departure is reversible (D14):
+
+1. **The web reads and applies the new kinds in this slice.** The generated types widen `Scenario.overrides` and the goal-seek variables, so the web must handle the new kinds to compile. This slice gives the web what reading a project with them needs, and nothing that makes one: the `Override` and `GoalVariable` unions, `ChangeTarget` (`pipeSpec`, `resistanceEntry`), the mirror patcher (`applyScenario`, `valueOf`, `setValue` on the entry in its list), the problems located at their changes (an entry's own rules, `x-fields-by-value`, at the changes whose base value clears them), the change labels and value texts, the export's unit category, the goal-seek variable spec, and the library dialog's users (an entry change counts as a use, so Delete is refused while a scenario changes the entry). The editing UI is slice 2.
+2. **The source sentence is the scenario note's**, not the library provenance note's: each element that uses a changed entry gets the scenario's note naming the entry and the value, ending "A project library entry's source describes its base values, not the scenario's." Nothing under `services/solver/` changed. The methods summary's Project library section shows the case's values (it is the effective project's) without a mark; the Scenario section names each change.
+3. **A goal seek on an entry adds no element note**; the Goal seek section names the variable (`inner diameter of project library pipe spec "…" (PS1)`) and its values, and the result does not count the entry's users.
+4. **An unknown entry in a goal seek is a 404** (`UNKNOWN_PIPE_SPEC`, `UNKNOWN_RESISTANCE`, with the other unknown elements), as an unknown component is; the design said only "not found".
+5. **The corpus check is its own tool**, `tests/differential/library_scenario_check.py`, not a mode of `library_check`: it lifts each project as `library_check` mode exact does, draws entry changes, and compares the case with the base edited by hand (a patcher written there from the contract). Goal seeks on a spec's bore run there on every tenth project (`--goal-seek-stride`), not in `goal_seek_check`.
+6. **`test_project_library.py`'s two tests of the old limit** (an entry as an override target or a goal-seek variable is a 400) used an invented `{kind: 'library', entryId}` shape, which stays a 400; the reference tester rewrote them to test that, and that the real kinds are accepted. No tolerance or expected value changed.

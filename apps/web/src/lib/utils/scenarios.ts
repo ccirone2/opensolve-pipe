@@ -33,6 +33,7 @@ import type {
 	PipeConnection,
 	PipeDefinition,
 	Project,
+	ResistanceSpec,
 	Scenario,
 	UnitPreferences
 } from '../api/types';
@@ -58,11 +59,19 @@ import {
 	componentSchemaName,
 	holdersOf,
 	holdsSchema,
+	libraryOverrideFields,
 	pipeOverrideFields,
 	projectOverrideFields,
 	type OverrideField
 } from './model-rules';
-import { resistanceText, specRefText } from './project-library';
+import {
+	entryName,
+	entryValueText,
+	pipeSpecOf,
+	resistanceEntryOf,
+	resistanceText,
+	specRefText
+} from './project-library';
 import {
 	CAPACITY_KIND_WORDS,
 	capacityText,
@@ -104,11 +113,17 @@ export function sameValue(a: unknown, b: unknown): boolean {
 // Targets
 // ---------------------------------------------------------------------------------------------
 
-/** What a change is of: a component, one pipe of a connection, or the project (the fluid). */
+/**
+ * What a change is of: a component, one pipe of a connection, the project (the fluid), or a
+ * project library entry, a pipe spec or a resistance entry (CLAUDE.md D22; a spec and an entry
+ * may share an id, so the kind is part of the target).
+ */
 export type ChangeTarget =
 	| { kind: 'component'; componentId: string }
 	| { kind: 'pipe'; connectionId: string; pipeIndex: number }
-	| { kind: 'project' };
+	| { kind: 'project' }
+	| { kind: 'pipeSpec'; specId: string }
+	| { kind: 'resistanceEntry'; resistanceId: string };
 
 export function changeTarget(override: Override): ChangeTarget {
 	if (override.kind === 'component')
@@ -116,13 +131,22 @@ export function changeTarget(override: Override): ChangeTarget {
 	if (override.kind === 'pipe') {
 		return { kind: 'pipe', connectionId: override.connectionId, pipeIndex: override.pipeIndex };
 	}
+	if (override.kind === 'pipeSpec') return { kind: 'pipeSpec', specId: override.specId };
+	if (override.kind === 'resistanceEntry') {
+		return { kind: 'resistanceEntry', resistanceId: override.resistanceId };
+	}
 	return { kind: 'project' };
 }
 
-/** 'component:P1', 'pipe:L1:0', 'project': equal for changes of one target. */
+/**
+ * 'component:P1', 'pipe:L1:0', 'project', 'pipeSpec:PS1', 'resistanceEntry:RS1': equal for
+ * changes of one target.
+ */
 export function targetKey(target: ChangeTarget): string {
 	if (target.kind === 'component') return `component:${target.componentId}`;
 	if (target.kind === 'pipe') return `pipe:${target.connectionId}:${target.pipeIndex}`;
+	if (target.kind === 'pipeSpec') return `pipeSpec:${target.specId}`;
+	if (target.kind === 'resistanceEntry') return `resistanceEntry:${target.resistanceId}`;
 	return 'project';
 }
 
@@ -142,6 +166,22 @@ export function makeOverride(target: ChangeTarget, field: string, value: unknown
 			connectionId: target.connectionId,
 			pipeIndex: target.pipeIndex,
 			field: field as Extract<Override, { kind: 'pipe' }>['field'],
+			value
+		};
+	}
+	if (target.kind === 'pipeSpec') {
+		return {
+			kind: 'pipeSpec',
+			specId: target.specId,
+			field: field as Extract<Override, { kind: 'pipeSpec' }>['field'],
+			value
+		};
+	}
+	if (target.kind === 'resistanceEntry') {
+		return {
+			kind: 'resistanceEntry',
+			resistanceId: target.resistanceId,
+			field: field as Extract<Override, { kind: 'resistanceEntry' }>['field'],
 			value
 		};
 	}
@@ -355,6 +395,25 @@ function resolve(project: Project, override: Override): Resolved | Ignored {
 			return { state: 'not_applicable', message: `a pipe has no ${override.field}` };
 		}
 		return { state: 'applied', target: pipe as unknown as JsonObject, entry };
+	}
+	if (override.kind === 'pipeSpec' || override.kind === 'resistanceEntry') {
+		// A project library entry (CLAUDE.md D22): every element that refers to it takes the value.
+		const spec = override.kind === 'pipeSpec';
+		const id = spec ? override.specId : override.resistanceId;
+		const list: readonly { id: string }[] =
+			(spec ? project.pipeLibrary : project.resistanceLibrary) ?? [];
+		const libraryEntry = list.find((e) => e.id === id);
+		if (!libraryEntry) {
+			return {
+				state: 'orphaned',
+				message: `${spec ? 'pipe spec' : 'resistance entry'} ${id} was deleted`
+			};
+		}
+		const entry = libraryOverrideFields(override.kind)[override.field];
+		if (!entry) {
+			return { state: 'not_applicable', message: `a library entry has no ${override.field}` };
+		}
+		return { state: 'applied', target: libraryEntry as unknown as JsonObject, entry };
 	}
 	const entry = projectOverrideFields()[override.field];
 	if (!entry) return { state: 'not_applicable', message: `the project has no ${override.field}` };
@@ -623,6 +682,9 @@ function entriesOf(
 ): Readonly<Record<string, OverrideField>> {
 	if (target.kind === 'pipe') return pipeOverrideFields();
 	if (target.kind === 'project') return projectOverrideFields();
+	if (target.kind === 'pipeSpec' || target.kind === 'resistanceEntry') {
+		return libraryOverrideFields(target.kind);
+	}
 	const component = componentById(project, target.componentId);
 	return component ? componentOverrideFields(component) : {};
 }
@@ -1192,6 +1254,14 @@ export function changeFieldLabel(project: Project, override: Override): string {
 		return fieldLabelFor(componentById(project, override.componentId), override.field);
 	}
 	if (override.kind === 'pipe') return humanize(PIPE_FIELD_NAMES[override.field] ?? override.field);
+	if (override.kind === 'pipeSpec') {
+		return override.field === 'innerDiameter' ? 'Inner diameter' : 'Roughness';
+	}
+	if (override.kind === 'resistanceEntry') {
+		if (override.field === 'coefficient') return 'Coefficient';
+		const kind = resistanceEntryOf(project, override.resistanceId)?.kind;
+		return kind ?? 'Coefficient value';
+	}
 	return override.field === 'fluid' ? 'Fluid' : 'Fluid temperature';
 }
 
@@ -1208,6 +1278,18 @@ export function changeTargetLabel(project: Project, override: Override): string 
 			componentById(project, connection.fromComponentId)?.name ?? connection.fromComponentId;
 		const to = componentById(project, connection.toComponentId)?.name ?? connection.toComponentId;
 		return `Pipe ${override.pipeIndex + 1} of ${from} → ${to}`;
+	}
+	if (override.kind === 'pipeSpec') {
+		const spec = pipeSpecOf(project, override.specId);
+		return spec
+			? `Pipe spec ${spec.id} ${entryName(spec)}`
+			: `Pipe spec ${override.specId} (deleted)`;
+	}
+	if (override.kind === 'resistanceEntry') {
+		const entry = resistanceEntryOf(project, override.resistanceId);
+		return entry
+			? `Resistance entry ${entry.id} ${entryName(entry)}`
+			: `Resistance entry ${override.resistanceId} (deleted)`;
 	}
 	return 'Project';
 }
@@ -1339,6 +1421,22 @@ export function changeValueText(
 	}
 	if (override.kind === 'project') {
 		return override.field === 'fluid' ? fluidText(value, units) : number('temperature');
+	}
+	if (override.kind === 'pipeSpec') {
+		// A spec's bore, or its roughness: null takes the material's cited roughness at the bore.
+		if (value === null) return 'Default (the material’s cited roughness)';
+		return number('diameter');
+	}
+	if (override.kind === 'resistanceEntry') {
+		if (override.field === 'coefficient') {
+			return isRecord(value) && typeof value.value === 'number'
+				? entryValueText(value as unknown as ResistanceSpec, units, 4)
+				: String(value);
+		}
+		const kind = resistanceEntryOf(project, override.resistanceId)?.kind;
+		return typeof value === 'number'
+			? `${kind ? `${kind} ` : ''}${formatValue(value, 'dimensionless', units)}`
+			: String(value);
 	}
 	const component = componentById(project, override.componentId);
 	switch (override.field) {

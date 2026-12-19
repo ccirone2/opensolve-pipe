@@ -20,7 +20,9 @@ from opensolve_pipe.models.scenarios import (
     MAX_OVERRIDES,
     MAX_SCENARIOS,
     PIPE_FIELDS,
+    PIPE_SPEC_ENTRY_FIELDS,
     PROJECT_FIELDS,
+    RESISTANCE_ENTRY_FIELDS,
     ComponentField,
     Overridable,
     PipeField,
@@ -253,7 +255,27 @@ def test_x_override_fields_states_exactly_the_allow_list() -> None:
     expected["Project"] = {
         name: _published(entry, "Project") for name, entry in PROJECT_FIELDS.items()
     }
+    expected["PipeSpec"] = {
+        name: _published(entry, "PipeSpec") for name, entry in PIPE_SPEC_ENTRY_FIELDS.items()
+    }
+    expected["ResistanceSpec"] = {
+        name: _published(entry, "ResistanceSpec") for name, entry in RESISTANCE_ENTRY_FIELDS.items()
+    }
     assert published == expected
+    # Project library entries (CLAUDE.md D22): a spec's bore and roughness, an entry's value or
+    # its whole coefficient (kind, value and a K's bore, replaced together); never a name,
+    # source, material or display value.
+    assert published["PipeSpec"] == {
+        "innerDiameter": {"schema": "PipeSpec", "path": ["innerDiameter"]},
+        "roughness": {"schema": "PipeSpec", "path": ["roughness"]},
+    }
+    assert published["ResistanceSpec"] == {
+        "value": {"schema": "ResistanceSpec", "path": ["value"]},
+        "coefficient": {
+            "schema": "ResistanceSpec",
+            "keys": ["kind", "value", "referenceDiameter"],
+        },
+    }
     assert published["Pump"]["control.setpoint"] == {
         "schema": "PumpControl",
         "path": ["control", "setpoint"],
@@ -496,7 +518,13 @@ def test_bounds_are_in_the_schema() -> None:
 def test_the_override_union_is_discriminated_on_kind() -> None:
     members = SCHEMAS["Scenario"]["properties"]["overrides"]["items"]["oneOf"]
     names = sorted(m["$ref"].rsplit("/", 1)[1] for m in members)
-    assert names == ["ComponentOverride", "PipeOverride", "ProjectOverride"]
+    assert names == [
+        "ComponentOverride",
+        "PipeOverride",
+        "PipeSpecOverride",
+        "ProjectOverride",
+        "ResistanceEntryOverride",
+    ]
     for name, kind in (("ComponentOverride", "component"), ("PipeOverride", "pipe")):
         assert SCHEMAS[name]["properties"]["kind"]["const"] == kind
     # An override is reported as given in the response (OverrideResult.override).

@@ -8,7 +8,12 @@ import json
 from pathlib import Path
 from typing import Any
 
-from opensolve_pipe.models.scenarios import COMPONENT_FIELDS, PIPE_FIELDS, PROJECT_FIELDS
+from opensolve_pipe.models.scenarios import (
+    COMPONENT_FIELDS,
+    LIBRARY_FIELDS,
+    PIPE_FIELDS,
+    PROJECT_FIELDS,
+)
 from tests.fixtures.round_off import round_off_differences
 from tests.fixtures.scenario_cases import generate
 
@@ -36,6 +41,8 @@ def test_the_fixture_covers_every_value_state_and_rule() -> None:
     names = {f for entries in COMPONENT_FIELDS.values() for f in entries}
     expected = {("component", f) for f in names}
     expected |= {("pipe", f) for f in PIPE_FIELDS} | {("project", f) for f in PROJECT_FIELDS}
+    # A project library entry's own values (the library scenario slice).
+    expected |= {(kind, f) for kind, entries in LIBRARY_FIELDS.items() for f in entries}
     assert fields == expected
     assert states == {"applied", "orphaned", "not_applicable"}
     rejected = " ".join(i["message"] for c in cases if c["kind"] == "rejected" for i in c["issues"])

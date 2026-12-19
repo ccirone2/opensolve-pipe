@@ -11,7 +11,13 @@
  */
 import type { Override, Project, Scenario, UnitPreferences } from '../api/types';
 import { componentById, connectionById } from './graph';
-import { componentOverrideFields, pipeOverrideFields, projectOverrideFields } from './model-rules';
+import {
+	componentOverrideFields,
+	libraryOverrideFields,
+	pipeOverrideFields,
+	projectOverrideFields
+} from './model-rules';
+import { pipeSpecRuleProblems, resistanceSpecRuleProblems } from './project-library';
 import { applyScenario, overridesOf, withScenarios } from './scenarios';
 import { SI_UNITS } from './units';
 import { modelRuleIssues, schemaIssues } from './validate';
@@ -40,8 +46,40 @@ function pointers(project: Project, override: Override): string[] {
 			? entry.keys.map((k) => `${pipe}/${k}`)
 			: [`${pipe}/${entry.path.join('/')}`];
 	}
+	if (override.kind === 'pipeSpec' || override.kind === 'resistanceEntry') {
+		// A project library entry's value (CLAUDE.md D22), in its list.
+		const spec = override.kind === 'pipeSpec';
+		const list = spec ? 'pipeLibrary' : 'resistanceLibrary';
+		const id = spec ? override.specId : override.resistanceId;
+		const index = ((spec ? project.pipeLibrary : project.resistanceLibrary) ?? []).findIndex(
+			(e) => e.id === id
+		);
+		const entry = libraryOverrideFields(override.kind)[override.field];
+		if (index === -1 || !entry) return [];
+		const at = `/${list}/${index}`;
+		return entry.keys.length
+			? entry.keys.map((k) => `${at}/${k}`)
+			: [`${at}/${entry.path.join('/')}`];
+	}
 	const entry = projectOverrideFields()[override.field];
 	return entry ? [`/${entry.path.join('/')}`] : [];
+}
+
+/**
+ * The model rules a project library entry breaks in `project` (a custom spec states its roughness,
+ * a K its bore, a Cv or Kv none: x-fields-by-value), by the change's target; [] when the project
+ * does not have the entry.
+ */
+function entryRules(project: Project, override: Override): string[] {
+	if (override.kind === 'pipeSpec') {
+		const spec = (project.pipeLibrary ?? []).find((e) => e.id === override.specId);
+		return spec ? pipeSpecRuleProblems(spec) : [];
+	}
+	if (override.kind === 'resistanceEntry') {
+		const entry = (project.resistanceLibrary ?? []).find((e) => e.id === override.resistanceId);
+		return entry ? resistanceSpecRuleProblems(entry) : [];
+	}
+	return [];
 }
 
 /** Whether `a` and `b` are the same place, or one lies inside the other. */
@@ -144,6 +182,35 @@ export function scenarioProblems(
 		);
 		if (!owners.length) problems.push({ index: null, text: issue.message });
 		for (const owner of owners) problems.push({ index: owner.index, text: issue.message });
+	}
+	// A project library entry's own rules, which the case's changes of that entry break (the base
+	// entry keeps them): at the changes whose base value clears each, as above.
+	const entryChanges = live.filter(
+		(c) => !c.invalid && (c.override.kind === 'pipeSpec' || c.override.kind === 'resistanceEntry')
+	);
+	const seen = new Set<string>();
+	for (const change of entryChanges) {
+		const o = change.override;
+		const key =
+			o.kind === 'pipeSpec' ? `s:${o.specId}` : `r:${(o as { resistanceId: string }).resistanceId}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const baseRules = new Set(entryRules(base, o));
+		const same = entryChanges.filter((c) => {
+			const other = c.override;
+			return (
+				other.kind === o.kind &&
+				(other.kind === 'pipeSpec'
+					? other.specId === (o as { specId: string }).specId
+					: (other as { resistanceId: string }).resistanceId ===
+						(o as { resistanceId: string }).resistanceId)
+			);
+		});
+		for (const text of entryRules(applied.project, o)) {
+			if (baseRules.has(text)) continue;
+			const owners = causes(same, (project) => entryRules(project, o).includes(text), without);
+			for (const owner of owners) problems.push({ index: owner.index, text });
+		}
 	}
 	return problems;
 }

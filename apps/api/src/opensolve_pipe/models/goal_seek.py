@@ -49,11 +49,14 @@ from .components import (
 )
 from .piping import MAX_PIPES, PipeConnection, PipeDefinition
 from .project import Project
+from .project_library import PipeSpec, ResistanceSpec
 from .results import MethodsSection
 from .scenarios import (
     COMPONENT_FIELDS,
     PIPE_FIELDS,
+    PIPE_SPEC_ENTRY_FIELDS,
     PROJECT_FIELDS,
+    RESISTANCE_ENTRY_FIELDS,
     Overridable,
     Override,
 )
@@ -84,6 +87,11 @@ VariableComponentField = Literal[
 """The numeric overridable values of components (x-goal-variables gives each type's)."""
 VariablePipeField = Literal["length"]
 VariableProjectField = Literal["fluid.temperature"]
+VariablePipeSpecField = Literal["innerDiameter", "roughness"]
+"""A project library pipe spec's numeric values (CLAUDE.md D22)."""
+VariableResistanceEntryField = Literal["value"]
+"""A project library resistance entry's numeric value, in the entry's own kind (CLAUDE.md
+D22)."""
 Coefficient = Literal["K", "Cv", "Kv"]
 """A resistance variable's flow coefficient (FlowCoefficient.kind)."""
 Scale = Literal["linear", "log"]
@@ -118,6 +126,9 @@ LOG_FIELDS = frozenset(
         "rating.value",
         "boreDiameter",
         "capacity.area",
+        "innerDiameter",
+        "roughness",
+        "value",
     }
 )
 """Values searched in log x: each is > 0 by its field bounds, and spans decades (a K from 0.01
@@ -125,7 +136,13 @@ to 10⁵), proposal §1.2 decision 6; an equipment item's rated pressure drop, r
 Kv likewise (equipment-pressure-drop.md decision 15; its rated density is linear), an orifice
 plate's bore (orifice-plate.md decision 21; its discharge coefficient, in (0, 1], is linear) and
 a relief valve's orifice area (pressure-relief-valve.md decision 19: API 526's D to T span 2.4
-decades; its set pressure, rated coefficient of discharge and overpressure are linear)."""
+decades; its set pressure, rated coefficient of discharge and overpressure are linear), and a
+project library pipe spec's inner diameter and roughness and a resistance entry's value (CLAUDE.md
+D22; a roughness, which its field lets be 0, needs a lower bound above 0, LOG_POSITIVE)."""
+
+LOG_POSITIVE = frozenset({"roughness"})
+"""Log-scale values whose field admits 0: such a variable's lower bound must be above 0 (a 400
+at the lower bound otherwise)."""
 
 _NUMBER_IN: dict[type[BaseModel], tuple[str, ...]] = {FlowCoefficient: ("value",)}
 """Values that are a model holding one number: the attributes to it."""
@@ -187,11 +204,20 @@ GOAL_PIPE_FIELDS: dict[str, Variable] = _variables(PIPE_FIELDS, PipeDefinition)
 """Variables of one pipe of a connection."""
 GOAL_PROJECT_FIELDS: dict[str, Variable] = _variables(PROJECT_FIELDS, Project)
 """Variables of the project itself."""
+GOAL_PIPE_SPEC_FIELDS: dict[str, Variable] = _variables(PIPE_SPEC_ENTRY_FIELDS, PipeSpec)
+"""Variables of a project library pipe spec (CLAUDE.md D22)."""
+GOAL_RESISTANCE_ENTRY_FIELDS: dict[str, Variable] = _variables(
+    RESISTANCE_ENTRY_FIELDS, ResistanceSpec
+)
+"""Variables of a project library resistance entry (CLAUDE.md D22)."""
 
 NOT_VARIABLES: dict[str, str] = {
     "status": "discrete: set it in a scenario and compare cases",
     "spec": "a library choice replaced as a group, not a number",
     "fluid": "a whole definition; vary its temperature",
+    "coefficient": (
+        "a resistance entry's whole coefficient (a K with its bore, a Cv or a Kv); vary its value"
+    ),
     "rating": "a whole rating, a rated point or a flow coefficient; vary one of its values",
     "capacity": "a whole relief valve capacity of one kind; vary one of its values",
     "capacity.letter": (
@@ -227,6 +253,13 @@ def goal_variables() -> JsonDict:
     }
     published["Project"] = {
         name: _published_variable(v, Project) for name, v in GOAL_PROJECT_FIELDS.items()
+    }
+    published["PipeSpec"] = {
+        name: _published_variable(v, PipeSpec) for name, v in GOAL_PIPE_SPEC_FIELDS.items()
+    }
+    published["ResistanceSpec"] = {
+        name: _published_variable(v, ResistanceSpec)
+        for name, v in GOAL_RESISTANCE_ENTRY_FIELDS.items()
     }
     return published
 
@@ -311,24 +344,57 @@ class ProjectVariable(_Bounds):
     field: VariableProjectField = Field(description="fluid.temperature: K, a built-in fluid's")
 
 
-AnyVariable = ComponentVariable | PipeVariable | ProjectVariable
+class PipeSpecVariable(_Bounds):
+    """A numeric value of a project library pipe spec, varied between lower and upper: every
+    pipe segment that refers to the spec takes each value tried (CLAUDE.md D22)."""
+
+    kind: Literal["pipeSpec"]
+    spec_id: Identifier = Field(description="The id of a pipe spec of the project's pipeLibrary")
+    field: VariablePipeSpecField = Field(
+        description="innerDiameter: m; roughness: m, with a lower bound above 0 (log scale)"
+    )
+
+
+class ResistanceEntryVariable(_Bounds):
+    """The value of a project library resistance entry, in its own kind (K, Cv or Kv), varied
+    between lower and upper: every valve and fitting that refers to the entry takes each value
+    tried (CLAUDE.md D22)."""
+
+    kind: Literal["resistanceEntry"]
+    resistance_id: Identifier = Field(
+        description="The id of a resistance entry of the project's resistanceLibrary"
+    )
+    field: VariableResistanceEntryField = Field(description="value: the entry's K, Cv or Kv")
+
+
+AnyVariable = (
+    ComponentVariable | PipeVariable | ProjectVariable | PipeSpecVariable | ResistanceEntryVariable
+)
+
+VARIABLE_KINDS = ("component", "pipe", "project", "pipeSpec", "resistanceEntry")
+"""The tags of the variable union."""
 
 
 def _variable_tag(value: object) -> str | None:
     kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
-    return kind if kind in ("component", "pipe", "project") else None
+    return kind if kind in VARIABLE_KINDS else None
 
 
 GoalVariable = Annotated[
     Annotated[ComponentVariable, Tag("component")]
     | Annotated[PipeVariable, Tag("pipe")]
-    | Annotated[ProjectVariable, Tag("project")],
+    | Annotated[ProjectVariable, Tag("project")]
+    | Annotated[PipeSpecVariable, Tag("pipeSpec")]
+    | Annotated[ResistanceEntryVariable, Tag("resistanceEntry")],
     Discriminator(
         # A callable discriminator, as Override's, so that the error never quotes the
         # submitted tag (SDD §5.1.2).
         _variable_tag,
         custom_error_type="invalid_variable",
-        custom_error_message="unknown variable kind (expected 'component', 'pipe' or 'project')",
+        custom_error_message=(
+            "unknown variable kind (expected 'component', 'pipe', 'project', 'pipeSpec' or "
+            "'resistanceEntry')"
+        ),
     ),
 ]
 
@@ -593,7 +659,15 @@ class Goal(CamelModel):
 # --------------------------------------------------------------------------- request rules
 
 UNIQUE_BY: dict[str, tuple[str, ...]] = {
-    "variables": ("kind", "componentId", "connectionId", "pipeIndex", "field"),
+    "variables": (
+        "kind",
+        "componentId",
+        "connectionId",
+        "pipeIndex",
+        "specId",
+        "resistanceId",
+        "field",
+    ),
     "goals": ("quantity", "elementId", "portId"),
 }
 """Items of each list must differ on these keys (camelCase; an absent key counts as null):

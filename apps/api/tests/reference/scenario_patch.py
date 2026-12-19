@@ -12,7 +12,20 @@ is a list of overrides of base values, each naming a target and a field:
   project library, ``specId``, CLAUDE.md D22: replaced together) or its ``length``, with
   ``pipeIndex`` 0-based;
 - ``{"kind": "project", "field", "value"}``: the whole ``fluid``, or a built-in fluid's
-  ``fluid.temperature``.
+  ``fluid.temperature``;
+- ``{"kind": "pipeSpec", "specId", "field", "value"}``: a project library pipe spec's
+  ``innerDiameter`` (m) or ``roughness`` (m, or null: the spec's library material's Farshad
+  roughness at its bore; a custom spec needs one), CLAUDE.md D22, the library scenario slice;
+- ``{"kind": "resistanceEntry", "resistanceId", "field", "value"}``: a project library resistance
+  entry's ``value`` (a number in the entry's own kind, K, Cv or Kv) or its whole ``coefficient``
+  (``{kind, value, referenceDiameter?}``, replaced together: a K states its bore, a Cv or Kv
+  takes none). An entry's name, source, material and display fields, and a K's bore alone, are
+  base data, the same in every case.
+
+A library override is written on the entry itself, in ``pipeLibrary`` or ``resistanceLibrary``,
+so every element that refers to the entry takes it: the pipes that name it by ``specId``, the
+valves whose resistance is ``{kind: 'library', id}`` and the fittings that name it by
+``resistanceId``. An entry the project lacks is orphaned.
 
 An equipment item (docs/proposals/equipment-pressure-drop.md §5.1, decisions 14 and 22) takes its
 whole ``rating`` (another datasheet, of either kind, as ``fluid`` is the whole fluid) and each of
@@ -39,7 +52,9 @@ gone is orphaned, and one whose target has no such value is not applicable; both
 (proposal decision 4). ``expected_records`` derives what the API must report for each override
 (§3.2): its state, the value used (read back from the hand-edited project as validated), the base
 value (an unset field gives its default) and the unit. ``note_elements`` names the elements whose
-trace gets the scenario's note (§5.2).
+trace gets the scenario's note (§5.2), and ``library_note_elements`` the elements of the case that
+use an entry an applied library override changes, which get it too (each element that uses a
+changed entry, the library scenario slice).
 """
 
 import copy
@@ -124,6 +139,25 @@ RATING_PARTS: dict[str, tuple[str, ...]] = {
 SETPOINT_UNITS = {"prv": "Pa(g)", "psv": "Pa(g)", "fcv": "m³/s"}
 PIPE_FIELDS: dict[str, str | None] = {"spec": None, "length": "m"}
 PROJECT_FIELDS: dict[str, str | None] = {"fluid": None, "fluid.temperature": "K"}
+PIPE_SPEC_FIELDS: dict[str, str | None] = {"innerDiameter": "m", "roughness": "m"}
+"""A project library pipe spec's overridable values (the library scenario slice): its bore and its
+roughness, both in m. Its name, source, material, outer diameter and nominal size are not."""
+RESISTANCE_ENTRY_FIELDS: dict[str, str | None] = {"value": "", "coefficient": ""}
+"""A project library resistance entry's overridable values: its value, in the entry's own kind
+(dimensionless as a K, or a Cv or Kv as entered, so the record states no unit), and its whole
+coefficient. Its name and source are not, nor a K's referenceDiameter alone."""
+RESISTANCE_COEFFICIENT_KEYS = ("kind", "value", "referenceDiameter")
+"""The keys a resistance entry's ``coefficient`` replaces together: a change of kind takes or
+drops the bore with it."""
+LIBRARY_LISTS = {
+    "pipeSpec": ("specId", "pipeLibrary"),
+    "resistanceEntry": ("resistanceId", "resistanceLibrary"),
+}
+"""Each library override kind: the key naming its entry and the project list that holds it."""
+LIBRARY_FIELDS: dict[str, dict[str, str | None]] = {
+    "pipeSpec": PIPE_SPEC_FIELDS,
+    "resistanceEntry": RESISTANCE_ENTRY_FIELDS,
+}
 COMPONENT_FIELD_NAMES = (
     "status",
     "speed",
@@ -156,7 +190,8 @@ spec change moves a pipe to, from or between library specs."""
 
 Where = tuple[Any, ...]
 """Where an applied override's value sits: ('component', index, field),
-('pipe', connection index, pipe index, field) or ('project', field)."""
+('pipe', connection index, pipe index, field), ('project', field), or ('pipeSpec', index, field)
+and ('resistanceEntry', index, field), the index into the project's library list."""
 
 
 @dataclass(frozen=True)
@@ -169,7 +204,7 @@ class Outcome:
     where: Where | None
     element_id: str | None
     """The component or connection whose trace gets the scenario's note (None: a project value,
-    or not applied)."""
+    a library entry, whose users are ``library_note_elements``', or not applied)."""
 
 
 @dataclass(frozen=True)
@@ -230,6 +265,15 @@ def resolve(base: Project, override: dict[str, Any]) -> tuple[State, Where | Non
             ("pipe", index, override["pipeIndex"], field),
             base.connections[index].id,
         )
+    if kind in LIBRARY_LISTS:
+        entries = base.pipe_library if kind == "pipeSpec" else base.resistance_library
+        key = LIBRARY_LISTS[kind][0]
+        index = next((i for i, e in enumerate(entries) if e.id == override[key]), None)
+        if index is None:
+            return "orphaned", None, None
+        if field not in LIBRARY_FIELDS[kind]:
+            return "not_applicable", None, None
+        return "applied", (kind, index, field), None
     if field == "fluid.temperature" and not isinstance(base.fluid, BuiltinFluid):
         return "not_applicable", None, None
     return "applied", ("project", field), None
@@ -251,6 +295,14 @@ def _write(data: dict[str, Any], where: Where, value: Any) -> None:
             pipe.update(value)
         else:
             pipe["length"] = value
+    elif where[0] in LIBRARY_LISTS:
+        entry = data[LIBRARY_LISTS[where[0]][1]][where[1]]
+        if where[2] == "coefficient":
+            for key in RESISTANCE_COEFFICIENT_KEYS:
+                entry.pop(key, None)
+            entry.update(value)
+        else:
+            entry[where[2]] = value
     elif where[1] == "fluid":
         data["fluid"] = value
     else:
@@ -289,6 +341,12 @@ def read(project: Project, where: Where) -> Any:
             return pipe.length
         dumped = pipe.model_dump(mode="json", exclude_unset=True)
         return {k: v for k, v in dumped.items() if k in SPEC_KEYS and v is not None}
+    if where[0] in LIBRARY_LISTS:
+        entries = project.pipe_library if where[0] == "pipeSpec" else project.resistance_library
+        entry = entries[where[1]].model_dump(mode="json", by_alias=True)
+        if where[2] == "coefficient":
+            return {k: entry[k] for k in RESISTANCE_COEFFICIENT_KEYS if entry.get(k) is not None}
+        return entry[where[2]]
     if where[1] == "fluid":
         return project.fluid.model_dump(mode="json", exclude_unset=True)
     return project.fluid.temperature
@@ -303,6 +361,8 @@ def unit(project: Project, where: Where) -> str | None:
         return COMPONENT_FIELDS[type(component)][where[2]]
     if where[0] == "pipe":
         return PIPE_FIELDS[where[3]]
+    if where[0] in LIBRARY_FIELDS:
+        return LIBRARY_FIELDS[where[0]][where[2]]
     return PROJECT_FIELDS[where[1]]
 
 
@@ -328,6 +388,44 @@ def expected_records(hand: HandApplied) -> list[dict[str, Any]]:
 def note_elements(hand: HandApplied) -> Counter[str]:
     """Elements whose trace gets the scenario's note, with how many applied overrides each."""
     return Counter(o.element_id for o in hand.applied() if o.element_id is not None)
+
+
+def library_users(project: dict[str, Any], kind: str, entry_id: str) -> list[str]:
+    """The elements of ``project`` (API JSON) that refer to a library entry (CLAUDE.md D22): for
+    a pipe spec, every connection with a pipe on it (``specId``); for a resistance entry, every
+    valve whose resistance is ``{kind: 'library', id}`` and every connection with a fitting on it
+    (``resistanceId``)."""
+    users: list[str] = []
+    if kind == "resistanceEntry":
+        users += [
+            c["id"]
+            for c in project["components"]
+            if isinstance(c.get("resistance"), dict)
+            and c["resistance"].get("kind") == "library"
+            and c["resistance"].get("id") == entry_id
+        ]
+    for c in project["connections"]:
+        piping = c["piping"]
+        if kind == "pipeSpec":
+            used = any(p.get("specId") == entry_id for p in piping["pipes"])
+        else:
+            used = any(f.get("resistanceId") == entry_id for f in piping.get("fittings", []))
+        if used:
+            users.append(c["id"])
+    return users
+
+
+def library_note_elements(hand: HandApplied) -> dict[str, set[str]]:
+    """Elements of the case (the hand-edited project) that use an entry an applied library
+    override changes, each with the ids of those entries: each gets the scenario's note, naming
+    the entries."""
+    out: dict[str, set[str]] = {}
+    for o in hand.applied():
+        if o.override["kind"] in LIBRARY_LISTS:
+            entry_id = o.override[LIBRARY_LISTS[o.override["kind"]][0]]
+            for element in library_users(hand.project, o.override["kind"], entry_id):
+                out.setdefault(element, set()).add(entry_id)
+    return out
 
 
 def same_json(a: Any, b: Any) -> bool:

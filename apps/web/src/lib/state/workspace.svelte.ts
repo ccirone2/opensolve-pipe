@@ -737,9 +737,13 @@ export class Workspace {
 				? o.kind === 'project'
 				: target.kind === 'component'
 					? o.kind === 'component' && o.componentId === target.componentId
-					: o.kind === 'pipe' &&
-						o.connectionId === target.connectionId &&
-						o.pipeIndex === target.pipeIndex);
+					: target.kind === 'pipeSpec'
+						? o.kind === 'pipeSpec' && o.specId === target.specId
+						: target.kind === 'resistanceEntry'
+							? o.kind === 'resistanceEntry' && o.resistanceId === target.resistanceId
+							: o.kind === 'pipe' &&
+								o.connectionId === target.connectionId &&
+								o.pipeIndex === target.pipeIndex);
 		const scenario = this.activeScenario;
 		const component =
 			target.kind === 'component'

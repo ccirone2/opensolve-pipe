@@ -60,8 +60,12 @@ export function libraryUsers(project: Project): LibraryUsers {
 				override
 			};
 			// A pipe's spec change {specId} uses that spec; a valve's resistance {kind: 'library', id}
-			// that entry.
-			if (override.kind === 'pipe' && override.field === 'spec') {
+			// that entry; a change of an entry's own values that entry.
+			if (override.kind === 'pipeSpec') {
+				add(pipe, override.specId, user);
+			} else if (override.kind === 'resistanceEntry') {
+				add(resistance, override.resistanceId, user);
+			} else if (override.kind === 'pipe' && override.field === 'spec') {
 				const value = override.value as { specId?: unknown } | null;
 				if (value && typeof value === 'object') add(pipe, value.specId, user);
 			} else if (

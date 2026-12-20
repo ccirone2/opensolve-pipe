@@ -29,6 +29,7 @@ import type {
 	GoalVariable,
 	OrificeResult,
 	Override,
+	PipeSpecVariable,
 	Project,
 	RatedFlowCoefficient,
 	Scenario,
@@ -55,7 +56,11 @@ import {
 	entryKAtBore,
 	entryRefText,
 	isResistanceRef,
+	pipeSpecUsers,
+	pipeSpecs,
+	resistanceEntries,
 	resistanceEntryOf,
+	resistanceUsers,
 	resolvePipe,
 	type PipeSizeLookup
 } from './project-library';
@@ -96,6 +101,7 @@ import {
 import { schemaBounds, type Bounds } from './schema-bounds';
 import {
 	caseProject,
+	changeTarget,
 	changeTargetLabel,
 	changeValueText,
 	fieldLabelFor,
@@ -657,6 +663,7 @@ export type VariableGroup =
 	| 'referenceNode'
 	| 'assignedFlow'
 	| 'pipe'
+	| 'library'
 	| 'fluid';
 
 export const VARIABLE_GROUPS: readonly VariableGroup[] = [
@@ -670,6 +677,7 @@ export const VARIABLE_GROUPS: readonly VariableGroup[] = [
 	'referenceNode',
 	'assignedFlow',
 	'pipe',
+	'library',
 	'fluid'
 ];
 
@@ -684,6 +692,7 @@ export const VARIABLE_GROUP_LABELS: Readonly<Record<VariableGroup, string>> = {
 	referenceNode: 'Reference nodes',
 	assignedFlow: 'Assigned-flow nodes',
 	pipe: 'Pipes',
+	library: 'Project library',
 	fluid: 'Fluid'
 };
 
@@ -883,6 +892,13 @@ export function variableFieldLabel(
 ): string {
 	if (variable.target.kind === 'pipe') return 'Length';
 	if (variable.target.kind === 'project') return 'Fluid temperature';
+	if (variable.target.kind === 'pipeSpec') {
+		return variable.field === 'roughness' ? 'Roughness' : 'Inner diameter';
+	}
+	if (variable.target.kind === 'resistanceEntry') {
+		// The entry's value, by its kind ("Cv"): a K is varied at the bore it is stated at.
+		return resistanceEntryOf(project, variable.target.resistanceId)?.kind ?? 'Value';
+	}
 	const component = componentOf(project, variable.target);
 	if (variable.field === 'resistance') return `Resistance ${variable.coefficient ?? 'K'}`;
 	if (variable.field === 'flow') return 'Assigned flow (+ demand, − supply)';
@@ -1081,6 +1097,26 @@ export function variableChoices(project: Project): VariableChoice[] {
 			});
 		}
 	}
+	// The project library's entries that an element of the case uses (proposal
+	// library-scenarios.md §3: the API refuses one nothing uses), in the library's order.
+	const elementUse = (users: readonly { kind: string }[]) =>
+		users.some((u) => u.kind !== 'scenario');
+	for (const spec of pipeSpecs(project)) {
+		if (!elementUse(pipeSpecUsers(project, spec.id))) continue;
+		for (const field of Object.keys(libraryGoalFields('pipeSpec'))) {
+			add({ group: 'library', target: { kind: 'pipeSpec', specId: spec.id }, field });
+		}
+	}
+	for (const entry of resistanceEntries(project)) {
+		if (!elementUse(resistanceUsers(project, entry.id))) continue;
+		for (const field of Object.keys(libraryGoalFields('resistanceEntry'))) {
+			add({
+				group: 'library',
+				target: { kind: 'resistanceEntry', resistanceId: entry.id },
+				field
+			});
+		}
+	}
 	for (const field of Object.keys(projectGoalFields())) {
 		if (valueOf(project, { kind: 'project' }, field) !== undefined) {
 			add({ group: 'fluid', target: { kind: 'project' }, field });
@@ -1205,6 +1241,15 @@ export function nowText(project: Project, variable: VariableDraft, context: NowC
 				? `${asmeRuleText(context.prefs)}, the default (${formatValue(op, 'fraction', context.prefs, 4)} at this set)`
 				: `${asmeRuleText(context.prefs)}, the default (none below ASME VIII's scope: enter one)`;
 		start = '; the search starts at the middle of the bounds';
+	} else if (
+		variable.target.kind === 'pipeSpec' &&
+		variable.field === 'roughness' &&
+		held === null
+	) {
+		// No roughness on the spec: its material's cited one at its bore, which the server evaluates
+		// (D10); the search starts there (services/goal_seek's start for a library variable).
+		text = "the material's cited roughness at this bore (computed when solving)";
+		start = '; the search starts at the roughness its pipes take';
 	} else if (variable.field === 'resistance' && isResistanceRef(held)) {
 		// A project library entry (proposal project-library.md §5.2): the search starts at its value
 		// when it is of the variable's kind, and a value found is the valve's own coefficient.
@@ -1249,7 +1294,10 @@ export function nowText(project: Project, variable: VariableDraft, context: NowC
 		text =
 			value === null ? '—' : variableText(value, variableSpec(project, variable), context.prefs);
 	}
-	const fields = valueAndWholes(variable.field);
+	const fields =
+		variable.target.kind === 'resistanceEntry'
+			? [variable.field, 'coefficient']
+			: valueAndWholes(variable.field);
 	const own = context.scenario
 		? fields.some((f) => findChange(context.scenario, variable.target, f))
 		: false;
@@ -1467,6 +1515,32 @@ function temperatureRange(project: Project, info: FluidInfo): { min: number; max
 	return { min: Math.max(min, freezing), max };
 }
 
+/** The smallest roughness a default box starts from: log scale needs a lower bound above 0. */
+const ROUGHNESS_FLOOR = 1e-7;
+
+/**
+ * Default bounds of a project library variable (proposal library-scenarios.md §3, slice 3): a
+ * spec's bore half to twice the case's, its roughness a tenth to ten times (on a spec with none,
+ * the material's, which the server evaluates: 1 µm to 1 mm, drawn and commercial pipe to rough
+ * concrete), an entry's value a hundredth to a hundred times, as a valve's resistance.
+ */
+function libraryBounds(
+	kind: 'pipeSpec' | 'resistanceEntry',
+	field: string,
+	now: number | null
+): { lower: number; upper: number } {
+	if (kind === 'resistanceEntry') {
+		const v = now ?? 1;
+		return { lower: v / 100, upper: 100 * v };
+	}
+	if (field === 'roughness') {
+		if (now === null || now <= 0) return { lower: 1e-6, upper: 1e-3 };
+		return { lower: Math.max(now / 10, ROUGHNESS_FLOOR), upper: 10 * now };
+	}
+	const v = now ?? 0.1;
+	return { lower: v / 2, upper: 2 * v };
+}
+
 /**
  * Default bounds of a variable (§6.6): pre-fill values only, clipped to the field's bounds. "Now"
  * is the case's value; for a resistance on its default it is the last converged solve's K (so the
@@ -1481,6 +1555,11 @@ export function defaultBounds(
 	const component = componentOf(project, variable.target);
 	let lower: number;
 	let upper: number;
+	if (variable.target.kind === 'pipeSpec' || variable.target.kind === 'resistanceEntry') {
+		const library = libraryBounds(variable.target.kind, variable.field, now);
+		const bounds = fieldBounds(project, variable);
+		return { lower: clip(library.lower, bounds), upper: clip(library.upper, bounds) };
+	}
 	switch (variable.field) {
 		case 'speed': {
 			const min = component?.type === 'pump' ? component.control?.minSpeed : undefined;
@@ -1728,6 +1807,24 @@ export function requestVariable(
 			upper
 		};
 	}
+	if (target.kind === 'pipeSpec') {
+		return {
+			kind: 'pipeSpec',
+			specId: target.specId,
+			field: variable.field as PipeSpecVariable['field'],
+			lower,
+			upper
+		};
+	}
+	if (target.kind === 'resistanceEntry') {
+		return {
+			kind: 'resistanceEntry',
+			resistanceId: target.resistanceId,
+			field: 'value',
+			lower,
+			upper
+		};
+	}
 	return { kind: 'project', field: 'fluid.temperature', lower, upper };
 }
 
@@ -1914,7 +2011,11 @@ export function draftsOf(request: GoalSeekRequest): {
 					? { kind: 'component', componentId: v.componentId }
 					: v.kind === 'pipe'
 						? { kind: 'pipe', connectionId: v.connectionId, pipeIndex: v.pipeIndex }
-						: { kind: 'project' };
+						: v.kind === 'pipeSpec'
+							? { kind: 'pipeSpec', specId: v.specId }
+							: v.kind === 'resistanceEntry'
+								? { kind: 'resistanceEntry', resistanceId: v.resistanceId }
+								: { kind: 'project' };
 			return {
 				target,
 				field: v.field,
@@ -2648,11 +2749,7 @@ export function foundOverrides(response: GoalSeekResponse | null): Override[] {
 
 /** A target of an override (component, pipe or project). */
 function targetOf(o: Override): ChangeTarget {
-	return o.kind === 'component'
-		? { kind: 'component', componentId: o.componentId }
-		: o.kind === 'pipe'
-			? { kind: 'pipe', connectionId: o.connectionId, pipeIndex: o.pipeIndex }
-			: { kind: 'project' };
+	return changeTarget(o);
 }
 
 /**
@@ -2819,7 +2916,10 @@ export function keptByScenarios(
 					: target.kind === 'pipeSpec' || target.kind === 'resistanceEntry'
 						? libraryOverrideFields(target.kind)
 						: componentOverrideFields(componentById(project, target.componentId) ?? {});
-		const fields = [...valueAndWholes(o.field), ...partsOf(entries, o.field)];
+		// A part of a key group (a resistance entry's value, of its coefficient) is kept by the
+		// group's change too.
+		const groups = Object.keys(entries).filter((f) => partsOf(entries, f).includes(o.field));
+		const fields = [...valueAndWholes(o.field), ...groups, ...partsOf(entries, o.field)];
 		const names = (project.scenarios ?? [])
 			.filter((s) => fields.some((f) => findChange(s, target, f)))
 			.map((s) => s.name);

@@ -47,6 +47,12 @@
 		...sizes.map((s) => ({ value: String(s.nominalSize), label: `NPS ${s.nps}` }))
 	]);
 	const selected = $derived(current ? String(current.nominalSize) : String(value ?? ''));
+	/**
+	 * Why the size is typed: the size list needs the pipe library. A field with help of its own (a
+	 * port's size, repeated under every port) says it in its help, not as a note under each.
+	 */
+	const TYPED_NOTE =
+		'Nominal pipe size designation in inches (the size list needs the pipe library).';
 	// NPS is a designation in inches whatever the display units.
 	const inches = $derived({ ...units, diameter: 'in' as const });
 </script>
@@ -74,8 +80,8 @@
 		units={inches}
 		ownUnitOnly
 		bounds={schemaBounds('PipeDefinition', 'nominalSize')}
-		hint={hint ?? 'Nominal pipe size designation in inches (the size list needs the pipe library).'}
-		{help}
+		hint={hint ?? (help ? undefined : TYPED_NOTE)}
+		help={help && !hint ? `${help} ${TYPED_NOTE}` : help}
 		{change}
 		changeNote={false}
 		{describedby}

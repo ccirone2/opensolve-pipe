@@ -218,6 +218,54 @@
 		}
 	}
 
+	/*
+	 * PREVIEW ONLY (branch web/field-grouping-options, never merged): other ways to tie a prompt to
+	 * its control, picked by `?fields=` in the address (see app.html). Each turns the dots off and
+	 * keeps the hover and focus band.
+	 */
+	@container (min-width: 21rem) {
+		[data-fields] .field > .label::after {
+			display: none;
+		}
+
+		/* A: a hairline under each row, as in a table. */
+		[data-fields='rules'] .field {
+			@apply border-b border-slate-200 pb-2;
+		}
+
+		/* B: every other row shaded, as in a striped table. */
+		[data-fields='zebra'] .fields > .field:nth-child(odd) {
+			@apply bg-slate-100/70 shadow-[0_0_0_0.25rem_--alpha(var(--color-slate-100)/70%)];
+		}
+
+		/* C: the prompt set against its control (right-aligned), so the gap sits before the words. */
+		[data-fields='near'] .field > .label {
+			@apply justify-end text-right;
+		}
+
+		/* D: the prompt in a grey box joined to the control's box, like the unit box on its right. */
+		[data-fields='joined'] .field {
+			@apply gap-x-0;
+		}
+
+		[data-fields='joined'] .field > .label {
+			@apply min-h-ctl self-start rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
+		}
+
+		[data-fields='joined'] .field > :nth-child(2) :is(.input, select) {
+			@apply rounded-l-none;
+		}
+
+		/* E: the prompt above its control, as on a phone, at every width. */
+		[data-fields='stacked'] .field {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		[data-fields='stacked'] .field > :not(.label) {
+			grid-column: 1;
+		}
+	}
+
 	@container (min-width: 44rem) {
 		.fields-pairs {
 			@apply grid-cols-2;

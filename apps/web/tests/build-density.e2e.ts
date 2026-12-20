@@ -472,55 +472,87 @@ test('a value beside a unit box is right-aligned, and every placeholder fits its
 	}
 });
 
-test('a dotted leader runs from each prompt beside its control to the control, and a pair of fields shares a top', async ({
+test('each prompt beside its control is a box joined to it, coloured by the field’s state, and a pair of fields shares a top', async ({
 	page
 }, info) => {
-	// layout.css, the owner's request of 2026-12-20: "maybe try '.....' connector between prompt
-	// and field". A phone stacks its fields (label above), with no leader.
+	// layout.css, the owner's requests of 2026-12-20: the prompt was "disconnected" from its input;
+	// a joined box was chosen, in the app's own colours. A phone stacks its fields (label above),
+	// with no box.
 	await open(page, everyKind());
 	await showPane(page, 'Build');
 	await jumpTo(page, 'Reservoir R1');
-	const rows = await page.evaluate(() => {
-		const pane = document.querySelector('section[aria-label="Build"]')!;
-		return [...pane.querySelectorAll<HTMLLabelElement>('.field > label.label')]
-			.filter(
-				(l) =>
-					l.checkVisibility() &&
-					l.getBoundingClientRect().width > 0 &&
-					!!l.control?.checkVisibility()
-			)
-			.map((label) => {
-				const control = label.control!;
-				const leader = getComputedStyle(label, '::after');
-				const l = label.getBoundingClientRect();
-				const c = control.getBoundingClientRect();
-				return {
-					text: label.textContent!.trim(),
-					beside:
-						c.left > l.left + 8 &&
-						Math.abs(c.top + c.height / 2 - (l.top + l.height / 2)) < c.height,
-					style: leader.backgroundImage.startsWith('radial-gradient') ? 'dots' : 'none',
-					width: parseFloat(leader.width),
-					gap: c.left - l.right
-				};
-			});
-	});
+	const measure = () =>
+		page.evaluate(() => {
+			const pane = document.querySelector('section[aria-label="Build"]')!;
+			return [...pane.querySelectorAll<HTMLLabelElement>('.field > label.label')]
+				.filter(
+					(l) =>
+						l.checkVisibility() &&
+						l.getBoundingClientRect().width > 0 &&
+						!!l.control?.checkVisibility()
+				)
+				.map((label) => {
+					const control = label.control!;
+					const own = getComputedStyle(label);
+					const box = getComputedStyle(control);
+					const l = label.getBoundingClientRect();
+					const c = control.getBoundingClientRect();
+					return {
+						text: label.textContent!.trim(),
+						beside:
+							c.left > l.left + 8 &&
+							Math.abs(c.top + c.height / 2 - (l.top + l.height / 2)) < c.height,
+						filled: own.backgroundColor !== 'rgba(0, 0, 0, 0)',
+						fill: own.backgroundColor,
+						edge: own.borderTopColor,
+						controlEdge: box.borderTopColor,
+						controlCorner: parseFloat(box.borderTopLeftRadius),
+						gap: c.left - l.right,
+						top: c.top - l.top,
+						height: c.height - l.height
+					};
+				});
+		});
+	const rows = await measure();
 	expect(rows.length, 'prompts in the reservoir’s form').toBeGreaterThan(2);
 	for (const row of rows) {
 		if (!row.beside) {
-			expect.soft(row.style, `${row.text}: stacked, no leader`).toBe('none');
+			expect.soft(row.filled, `${row.text}: stacked, no box`).toBe(false);
 			continue;
 		}
-		expect.soft(row.style, `${row.text}: dotted leader`).toBe('dots');
-		expect.soft(row.width, `${row.text}: leader width`).toBeGreaterThanOrEqual(12);
-		// The dots run to 4 px from the control (the column gap beside a prompt).
-		expect.soft(row.gap, `${row.text}: gap to the control`).toBeLessThanOrEqual(5);
+		expect.soft(row.filled, `${row.text}: a filled box`).toBe(true);
+		// Joined: no gap, one top, one height, the control's left corners square.
+		expect.soft(Math.abs(row.gap), `${row.text}: gap to the control`).toBeLessThanOrEqual(1);
+		expect.soft(Math.abs(row.top), `${row.text}: top`).toBeLessThanOrEqual(1);
+		expect.soft(Math.abs(row.height), `${row.text}: height`).toBeLessThanOrEqual(1);
+		expect.soft(row.controlCorner, `${row.text}: control's left corner`).toBe(0);
 	}
-	if (info.project.name === 'desktop')
+	if (info.project.name === 'desktop') {
 		expect(
 			rows.some((r) => r.beside),
 			'a laptop puts prompts beside their controls'
 		).toBe(true);
+		// In use, the prompt box takes another fill; refused, it takes the control's red edge. Each
+		// colour eases in (`transition-colors`), so the reads wait for it to settle.
+		const level = buildPane(page).getByRole('textbox', { name: /^Liquid level/ });
+		const rest = rows.find((r) => r.text === 'Liquid level')!;
+		const now = async () => (await measure()).find((r) => r.text === 'Liquid level')!;
+		await level.focus();
+		await expect
+			.poll(async () => (await now()).fill, { message: 'Liquid level in use: another fill' })
+			.not.toBe(rest.fill);
+		await level.fill('abc');
+		await level.press('Tab');
+		await expect
+			.poll(
+				async () => {
+					const r = await now();
+					return r.edge === r.controlEdge && r.edge !== rest.edge;
+				},
+				{ message: 'Liquid level refused: the control’s red edge, not the resting edge' }
+			)
+			.toBe(true);
+	}
 
 	// Two fields side by side start at one top, even when one has a note under it: a port's size
 	// (with its note) and its elevation.

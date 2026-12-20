@@ -389,7 +389,7 @@
 		</div>
 		{#if boxed}
 			<span
-				class="inline-flex min-h-ctl min-w-unit shrink-0 items-center rounded-r-md border border-l-0 border-slate-300 bg-slate-50 px-2 text-sm whitespace-nowrap text-slate-600"
+				class="inline-flex min-h-ctl min-w-unit shrink-0 items-center rounded-r-md border border-l-0 border-slate-300 bg-slate-100 px-2 text-sm whitespace-nowrap text-slate-700"
 				data-unit
 				aria-hidden="true">{unitText}</span
 			>

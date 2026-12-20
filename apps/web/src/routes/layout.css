@@ -166,55 +166,52 @@
 		}
 
 		/*
-		 * A prompt beside its control is tied to it (the owner's requests of 2026-12-20: "maybe try
-		 * '.....' connector between prompt and field", then a design critique of the first try):
-		 * - a leader of round dots, 1 px every 4 px (a radial gradient: a browser's dotted border
-		 *   draws square, uneven dashes), from where the prompt's words end across the column, to
-		 *   4 px from the control: the column gap is 4 px beside a prompt, so the dots meet the
-		 *   control instead of stopping short of it. They sit at the row's vertical middle, where
-		 *   the control's middle is (the prompt is centred on its control), not on the text's
-		 *   baseline, which is lower than the control's middle (the owner's request of 2026-12-20);
-		 * - the row it belongs to, prompt to unit box, shaded while hovered or in use (a 4 px band
-		 *   past its edges, drawn by a shadow, so nothing moves), and in use the prompt and its
-		 *   dots blue, so the row reads as one unit, as a table row does.
-		 * A word longer than the column (a name with no spaces) breaks anywhere, as it wrapped
-		 * before the label was a flex row. A stacked field (label above) has neither.
+		 * A prompt beside its control is joined to it (the owner's requests of 2026-12-20: the
+		 * prompt was "disconnected" from its input; of options mocked up, a joined box, then a
+		 * deeper grey "because the prompts stand out more", in the app's own colours, "with
+		 * cohesion and purpose with function"). The prompt is a box of its own, as tall as the
+		 * control, joined to the control's left edge as the unit box is to its right, so prompt,
+		 * value and unit read as one control:
+		 * - grey is text the app wrote, white is where the user types: the prompt box and the unit
+		 *   box share one fill (slate-100), so the value is the one white part of the row;
+		 * - hover deepens the prompt box one step (slate-200);
+		 * - in use, the prompt box takes the focus ring's blue (blue-50, blue-800 words, blue-600
+		 *   edge); changed in this case, the teal of the control's own 2 px edge; refused, the red
+		 *   of the control's own edge and fill. Each colour means here what it means elsewhere.
+		 * The prompts' `mb-1` (a stacked field's gap) would leave the box 4 px short, so it is
+		 * cleared; the control's left corners are squared, a select's too (it is the field's own
+		 * child), and a segmented choice's group. A field whose control is a group of buttons
+		 * (Add now) keeps a plain prompt, since there is no one box to join. A word longer than
+		 * the column (a name with no spaces) breaks anywhere, its lines tight so two of them fit
+		 * in a dense control's 40 px. A stacked field (label above) has no box.
 		 */
-		.field {
-			@apply gap-x-1 rounded transition-[background-color,box-shadow] motion-reduce:transition-none;
+		.field:not(:has(> [role='group'])) {
+			@apply gap-x-0;
 		}
 
-		.field:hover {
-			@apply bg-slate-50 shadow-[0_0_0_0.25rem_var(--color-slate-50)];
+		.field:not(:has(> [role='group'])) > .label {
+			@apply mb-0! flex min-h-ctl items-center self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-100 px-2 leading-tight font-medium wrap-anywhere text-slate-800 transition-colors motion-reduce:transition-none;
 		}
 
-		.field:focus-within {
-			@apply bg-blue-50/60 shadow-[0_0_0_0.25rem_--alpha(var(--color-blue-50)/60%)];
+		.field > :nth-child(2):is(.input, select, [role='radiogroup']),
+		.field > :nth-child(2) :is(.input, select) {
+			@apply rounded-l-none;
 		}
 
-		.field > .label {
-			@apply flex items-center gap-1.5 wrap-anywhere;
+		.field:not(:has(> [role='group'])):hover > .label {
+			@apply bg-slate-200;
 		}
 
-		.field > .label::after {
-			content: '';
-			@apply h-0.5 min-w-3 flex-1 text-slate-300 transition-colors motion-reduce:transition-none;
-			background-image: radial-gradient(circle, currentColor 0.75px, transparent 1px);
-			background-size: 4px 2px;
-			background-repeat: repeat-x;
-			background-position: left center;
+		.field:not(:has(> [role='group'])):focus-within > .label {
+			@apply border-blue-600 bg-blue-50 text-blue-800;
 		}
 
-		.field:hover > .label::after {
-			@apply text-slate-400;
+		.field:not(:has(> [role='group'])):has(.border-teal-600) > .label {
+			@apply border-teal-600 bg-teal-50 text-teal-900;
 		}
 
-		.field:focus-within > .label {
-			@apply text-blue-800;
-		}
-
-		.field:focus-within > .label::after {
-			@apply text-blue-400;
+		.field:not(:has(> [role='group'])):has([aria-invalid='true']) > .label {
+			@apply border-red-600 bg-red-50 text-red-800;
 		}
 	}
 

@@ -14,9 +14,12 @@ import {
 	applyToCase,
 	caseValueText,
 	defaultBounds,
+	draftsOf,
 	entryStart,
+	keptByScenarios,
 	newVariable,
 	nowText,
+	toRequest,
 	variableChoices,
 	variableValue,
 	type VariableDraft
@@ -195,5 +198,108 @@ describe('applying a value found', () => {
 			} as never
 		);
 		expect(text).toBe('“Gate, open” (project library, Cv 900)');
+	});
+});
+
+/**
+ * A project library entry as the variable itself (proposal library-scenarios.md §3, web slice 3):
+ * a spec's bore or roughness, an entry's value, offered for the entries an element uses, with
+ * default bounds, sent and read back as the API's library variables, and applied as an entry change.
+ */
+describe('an entry as the variable', () => {
+	const PS1 = { kind: 'pipeSpec', specId: 'PS1' } as const;
+	const PS2 = { kind: 'pipeSpec', specId: 'PS2' } as const;
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+
+	it('is offered under Project library for each entry an element uses', () => {
+		const project = libraryProject();
+		// PS2 is used by no element: no choice (the API refuses it).
+		project.pipeLibrary = [
+			...project.pipeLibrary!,
+			{ ...project.pipeLibrary![1]!, id: 'PS3', name: 'Unused' }
+		];
+		const library = variableChoices(project).filter((c) => c.group === 'library');
+		expect(library.map((c) => [c.label, c.field])).toEqual([
+			['Pipe spec PS1 “NPS 4 measured” · Inner diameter', 'innerDiameter'],
+			['Pipe spec PS1 “NPS 4 measured” · Roughness', 'roughness'],
+			['Resistance entry RS1 “Gate, open” · Cv', 'value'],
+			['Resistance entry RS2 “Elbow (K)” · K', 'value']
+		]);
+		expect(library.some((c) => c.target.kind === 'pipeSpec' && c.target.specId === 'PS3')).toBe(
+			false
+		);
+	});
+
+	it('takes default bounds from the case: a bore halved and doubled, a value a factor of 100', () => {
+		const project = libraryProject();
+		expect(newVariable(project, { target: PS1, field: 'innerDiameter' })).toMatchObject({
+			lower: 0.05,
+			upper: 0.2
+		});
+		expect(newVariable(project, { target: RS1, field: 'value' })).toMatchObject({
+			lower: 9,
+			upper: 90000
+		});
+		// A custom spec's roughness, a factor of 10; a spec with none: the material's, unknown here.
+		expect(newVariable(project, { target: PS2, field: 'roughness' })).toMatchObject({
+			lower: 1.5e-7,
+			upper: 1.5e-5
+		});
+		const blank = newVariable(project, { target: PS1, field: 'roughness' });
+		expect(blank).toMatchObject({ lower: 1e-6, upper: 1e-3 });
+		expect(blank.lower).toBeGreaterThan(0);
+		expect(nowText(project, blank, { prefs: SI_UNITS })).toBe(
+			"Now the material's cited roughness at this bore (computed when solving); the search starts at the roughness its pipes take"
+		);
+	});
+
+	it("is sent as the API's library variable and read back the same", () => {
+		const project = libraryProject();
+		const spec = newVariable(project, { target: PS1, field: 'innerDiameter' });
+		const entry = newVariable(project, { target: RS1, field: 'value' });
+		const request = toRequest({ goals: [], variables: [spec, entry] }, project, null);
+		expect(request.variables).toEqual([
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter', lower: 0.05, upper: 0.2 },
+			{ kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value', lower: 9, upper: 90000 }
+		]);
+		const back = draftsOf(request).variables;
+		expect(back.map((v) => [v.target, v.field])).toEqual([
+			[PS1, 'innerDiameter'],
+			[RS1, 'value']
+		]);
+	});
+
+	it('applies a value found as the entry change, in the base or the scenario it ran on', () => {
+		const found: Override = {
+			kind: 'resistanceEntry',
+			resistanceId: 'RS1',
+			field: 'value',
+			value: 640
+		};
+		const base = deepFreeze(libraryProject());
+		expect(applyToCase(base, null, [found]).resistanceLibrary![0]).toMatchObject({
+			kind: 'Cv',
+			value: 640
+		});
+		const project = deepFreeze(withScenarios(libraryProject(), [{ id: 'S1', name: 'Winter' }]));
+		const applied = applyToCase(project, 'S1', [found]);
+		expect(applied.scenarios![0]!.overrides).toEqual([found]);
+		expect(applied.resistanceLibrary![0]!.value).toBe(900);
+		// A scenario's whole coefficient keeps its own when the value is applied to the base.
+		const kept = withScenarios(libraryProject(), [
+			{
+				id: 'S1',
+				name: 'Winter',
+				overrides: [
+					{
+						kind: 'resistanceEntry',
+						resistanceId: 'RS1',
+						field: 'coefficient',
+						value: { kind: 'Kv', value: 700 }
+					}
+				]
+			}
+		]);
+		expect(keptByScenarios(kept, [found]).map((k) => k.scenarios)).toEqual([['Winter']]);
 	});
 });

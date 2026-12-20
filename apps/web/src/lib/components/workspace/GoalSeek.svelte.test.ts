@@ -194,6 +194,42 @@ describe('setting up a goal seek', () => {
 		expect(ws.goalSeekSetup.variables[0]).toMatchObject({ lower: k / 100, upper: 100 * k });
 	});
 
+	it("varies a project library spec's bore from the Project library group, in mm", async () => {
+		// Proposal library-scenarios.md §3 (web slice 3): libraryProject's PS1, 100 mm (made up).
+		const { ws } = mount(libraryProject(), false, {
+			getLibrary: () => Promise.resolve(TEST_LIBRARY)
+		});
+		const d = await open();
+		await fireEvent.click(d.getByRole('button', { name: 'Add variable' }));
+		const vform = d.getByRole('group', { name: 'New variable' });
+		const target = within(vform).getByRole('combobox', { name: 'Element' });
+		const group = [...target.querySelectorAll('optgroup')].find(
+			(g) => g.label === 'Project library'
+		)!;
+		expect([...group.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+			'Pipe spec PS1 “NPS 4 measured”',
+			'Resistance entry RS1 “Gate, open”',
+			'Resistance entry RS2 “Elbow (K)”'
+		]);
+		const option = within(target).getByRole('option', { name: 'Pipe spec PS1 “NPS 4 measured”' });
+		await fireEvent.change(target, { target: { value: (option as HTMLOptionElement).value } });
+		expect(
+			within(vform)
+				.getAllByRole('radio')
+				.map((r) => r.parentElement?.textContent?.trim())
+		).toEqual(['Inner diameter', 'Roughness']);
+		await fireEvent.click(within(vform).getByRole('radio', { name: 'Inner diameter' }));
+		await fireEvent.click(within(vform).getByRole('button', { name: 'Add variable' }));
+		expect(ws.goalSeekSetup.variables[0]).toMatchObject({
+			target: { kind: 'pipeSpec', specId: 'PS1' },
+			field: 'innerDiameter',
+			lower: 0.05,
+			upper: 0.2
+		});
+		const card = d.getByRole('group', { name: /Pipe spec PS1/ });
+		expect(within(card).getByText(/^Now 100 mm/)).toBeInTheDocument();
+	});
+
 	it("opens on a trace's element, with the New goal form and the focus on its results", async () => {
 		screenWidth(false);
 		const { ws } = mount(pumpTransferExample(), false);

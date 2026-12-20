@@ -1,6 +1,6 @@
 # Project library entries as scenario targets and goal-seek variables: design proposal
 
-**Status: API slice built and deployed, web slice 2 built** (API 2026-12-19, branch `claude/library-scenarios`, merged as `88f6813` and redeployed; web slice 2 2026-12-20, branch `web/library-scenarios`; CLAUDE.md D15, D16, D22; §8 and §9 record where the builds depart from this design). The goal-seek picker's library group is slice 3 (§7). It was written against `e3e5810` (main after 1.6.7) by one designer, from D15, D16, D22, `project-library.md` §5 and §9.4, TSD §12 item 6, `services/scenarios.py`, `services/goal_seek.py`, `models/scenarios.py`, `models/goal_seek.py` and `models/project_library.py`. The design was first written as a Claude Doc for the owner's review ("Library entries as scenario and goal-seek targets: design pass", 2026-12-19); this file is its record in the repository.
+**Status: API slice built and deployed, web slice 2 built** (API 2026-12-19, branch `claude/library-scenarios`, merged as `88f6813` and redeployed; web slice 2 2026-12-20, branch `web/library-scenarios`; CLAUDE.md D15, D16, D22; §8 and §9 record where the builds depart from this design). Web slice 3, the goal-seek picker's library group, is built on `web/library-goal-seek` (§10). It was written against `e3e5810` (main after 1.6.7) by one designer, from D15, D16, D22, `project-library.md` §5 and §9.4, TSD §12 item 6, `services/scenarios.py`, `services/goal_seek.py`, `models/scenarios.py`, `models/goal_seek.py` and `models/project_library.py`. The design was first written as a Claude Doc for the owner's review ("Library entries as scenario and goal-seek targets: design pass", 2026-12-19); this file is its record in the repository.
 
 **The owner's request (2026-12-19):** "Start the design pass", on the project library's next slice, which D22's answer 4 named ("entries as scenario targets in the next slice"). **The owner's answer (2026-12-19):** "Start building", on the design and its eight questions with the designer's pick for each (§6); every pick stands.
 
@@ -88,3 +88,13 @@ Built on `88f6813` on `web/library-scenarios`. Where it departs from §4, each d
 5. **Unchanged from slice 1:** the Scenarios manager's names, the export's rows and Delete's refusal ("Scenario {name}, change N uses this spec.").
 
 Proofs: `scenarios-library.test.ts` (the sorting, both kinds, refusals), `ProjectLibrary.svelte.test.ts` and `PipeSegmentForm.svelte.test.ts` (the dialog and the note), and a `project-library` e2e flow on desktop and phone (a spec's bore changed in the condenser example's winter case, the solve carrying the base's spec and the change).
+
+## 10. As built (web slice 3, goal seek)
+
+Built on `web/library-scenarios` (slice 2) on `web/library-goal-seek`:
+
+1. **The picker** has a Project library group, after Pipes: each pipe spec an element of the case uses, with Inner diameter and Roughness, and each resistance entry one uses, with its value by its kind (Cv, Kv or K). An entry nothing uses is not offered (the API refuses it, §6 question 6). Labels are the Scenarios manager's ("Pipe spec PS1 “…” · Inner diameter").
+2. **Default bounds:** a bore half to twice the case's; a roughness a tenth to ten times, at least 10⁻⁷ m, and on a spec with no roughness (the material's cited one, which only the server evaluates, D10) 1 µm to 1 mm, its "Now" saying that the search starts at the roughness its pipes take; an entry's value a hundredth to a hundred times, as a valve's resistance.
+3. **Request and Apply:** the variables are sent as `pipeSpec` and `resistanceEntry` variables and read back from a run's request; Apply writes the value found on the entry in the base, or upserts the entry change in the scenario it ran on (a value equal to the base's removes it). A scenario's whole coefficient keeps its own when a value is applied to the base, and says so.
+4. **Not built:** a way from a trace's mention of an entry to a goal-seek variable on it ("Use in goal seek" there prefills a goal, as before). No e2e flow: the component test drives the picker, and the request and Apply are unit-tested.
+

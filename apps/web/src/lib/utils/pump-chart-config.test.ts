@@ -2161,11 +2161,11 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 // The values beside the cursor (owner, 2026-12-20: "you cant see the pump curve and the data at the
 // same time"): the readout drawn on the canvas, a dot on each line, a label beside it, stacked in
 // its panel, and the flow at the line's foot. The values are made-up test inputs.
-describe('the reading on the pump chart, stacked in each panel’s top-right corner', () => {
+describe('the reading on the pump chart, in a column beside the plot', () => {
 	function recording() {
-		const texts: { text: string; x: number; y: number }[] = [];
+		const texts: { text: string; x: number; y: number; align: string; font: string }[] = [];
 		const dots: { x: number; y: number; color: unknown }[] = [];
-		const boxes: { x: number; y: number; w: number; h: number }[] = [];
+		const cards: { x: number; y: number; w: number; h: number }[] = [];
 		const moves: { x: number; y: number }[] = [];
 		let pending: { x: number; y: number } | null = null;
 		const ctx = {
@@ -2174,6 +2174,7 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 			lineWidth: 1,
 			font: '',
 			textBaseline: '',
+			textAlign: 'left',
 			save() {},
 			restore() {},
 			setLineDash() {},
@@ -2189,17 +2190,17 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 				pending = { x, y };
 			},
 			roundRect(x: number, y: number, w: number, h: number) {
-				boxes.push({ x, y, w, h });
+				cards.push({ x, y, w, h });
 			},
 			fill() {
 				if (pending) dots.push({ ...pending, color: ctx.fillStyle });
 			},
 			fillText(text: string, x: number, y: number) {
-				texts.push({ text, x, y });
+				texts.push({ text, x, y, align: ctx.textAlign, font: ctx.font });
 			},
 			measureText: (text: string) => ({ width: text.length * 6 })
 		};
-		return { ctx, texts, dots, boxes, moves };
+		return { ctx, texts, dots, cards, moves };
 	}
 	const scalesFor = () => ({
 		x: { getPixelForValue: (v: number) => v * 20 },
@@ -2235,6 +2236,7 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 	};
 	const reading = (atCursor: boolean): CursorReading => ({
 		flow: '10 L/s',
+		note: '121 % of BEP',
 		atCursor,
 		panels: [
 			{
@@ -2244,37 +2246,75 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 					{ label: 'System', text: '27.5 m', y: 27.5, color: '#eb6834' }
 				]
 			},
-			{ axis: 'yEfficiency', items: [{ label: '', text: '50 %', y: 50, color: '#2a78d6' }] },
+			{
+				axis: 'yEfficiency',
+				items: [
+					{ label: 'Efficiency', text: '50 %', y: 50, color: '#2a78d6' },
+					// A derived value: a row of its own, with no swatch and no dot.
+					{ label: 'Margin', text: '1 m', y: null }
+				]
+			},
 			// No NPSH panel on this chart: its values are not drawn.
 			{ axis: 'yNpsh', items: [{ label: 'NPSHr', text: '3 m', y: 3, color: '#2a78d6' }] }
 		]
 	});
+	/** The margin's column: the plot to 1,000 px, then READING_GUTTER. */
+	const inColumn = (atCursor = false) =>
+		draw(reading(atCursor), atCursor ? 10 : null, false, 1000 + READING_GUTTER);
 
-	it('stacks each panel’s values in a box in its top-right corner, the flow first in the head’s', () => {
-		const { texts, boxes, dots } = draw(reading(false), null);
-		expect(texts.map((t) => t.text)).toEqual(['10 L/s', 'Pump 28 m', 'System 27.5 m', '50 %']);
-		// The head's box: its widest row "System 27.5 m" (78 px) after a 14 px swatch and 4 px, with
-		// 4 px each side: 104 px wide, 4 px in from the plot's right edge and top; three 16 px rows.
-		expect(boxes[0]).toEqual({ x: 1000 - 4 - 104, y: 4, w: 104, h: 3 * 16 + 8 });
-		expect(texts.slice(0, 3).map((t) => t.y)).toEqual([16, 32, 48]);
-		// The flow at the box's left; each value after its swatch, one under another.
-		expect(texts[0]!.x).toBe(896);
-		expect(texts[1]!.x).toBe(896 + 18);
-		expect(texts[2]!.x).toBe(896 + 18);
-		// The efficiency panel's box in its own corner, one row.
-		expect(boxes[1]).toEqual({ x: 1000 - 4 - 50, y: 424, w: 50, h: 16 + 8 });
-		expect(texts[3]!.y).toBe(436);
-		// At the duty no dot: the duty has its own marks.
-		expect(dots).toEqual([]);
+	it('heads the column with the flow and its share of the BEP’s, over a hairline', () => {
+		const { texts, moves } = inColumn();
+		expect(texts.slice(0, 2)).toMatchObject([
+			{ text: '10 L/s', x: 1014, y: 8.5, align: 'left' },
+			{ text: '121 % of BEP', x: 1014, y: 23.5, align: 'left' }
+		]);
+		// The hairline under them, across the column.
+		expect(moves).toContainEqual({ x: 1014, y: 34 });
 	});
 
-	it('puts the boxes in the margin right of the plot where the canvas has it, level with each panel’s top', () => {
-		// A canvas 1,128 px wide: the plot to 1,000 px, then the 128 px margin.
-		const { boxes } = draw(reading(false), null, false, 1000 + READING_GUTTER);
-		expect(boxes).toEqual([
-			{ x: 1008, y: 0, w: 104, h: 3 * 16 + 8 },
-			{ x: 1008, y: 420, w: 50, h: 16 + 8 }
+	it('gives every value a row alike: its name on the left, its value right-aligned', () => {
+		const { texts } = inColumn();
+		const rows = texts.slice(2);
+		expect(rows.map((t) => [t.text, t.x, t.y, t.align])).toEqual([
+			['Pump', 1029, 44.5, 'left'],
+			['28 m', 1142, 44.5, 'right'],
+			['System', 1029, 61.5, 'left'],
+			['27.5 m', 1142, 61.5, 'right'],
+			// Each panel's rows start level with its top.
+			['Efficiency', 1029, 428.5, 'left'],
+			['50 %', 1142, 428.5, 'right'],
+			['Margin', 1029, 445.5, 'left'],
+			['1 m', 1142, 445.5, 'right']
 		]);
+		// No card in the column.
+		expect(inColumn().cards).toEqual([]);
+	});
+
+	it('draws a dot on each line at the cursor, none for a derived value or at the duty', () => {
+		expect(inColumn(true).dots).toEqual([
+			{ x: 200, y: 120, color: '#2a78d6' },
+			{ x: 200, y: 125, color: '#eb6834' },
+			{ x: 200, y: 510, color: '#2a78d6' }
+		]);
+		expect(inColumn(false).dots).toEqual([]);
+	});
+
+	it('on a canvas without the margin, sets the lines’ values on a card in each panel’s corner', () => {
+		const { texts, cards } = draw(reading(false), null);
+		// The head's card: its widest row, "System" and "27.5 m" (15 + 36 + 10 + 36 = 97 px), its
+		// right edge 10 px in from the plot's, 6 px of card each side; the flow and two rows.
+		expect(cards[0]).toEqual({ x: 1000 - 10 - 97 - 6, y: 4, w: 97 + 12, h: 3 * 17 + 6 });
+		// The lines' values only: no share of the BEP, no derived value.
+		expect(texts.map((t) => t.text)).toEqual([
+			'10 L/s',
+			'Pump',
+			'28 m',
+			'System',
+			'27.5 m',
+			'Efficiency',
+			'50 %'
+		]);
+		expect(texts[0]).toMatchObject({ x: 1000 - 10 - 97, y: 15.5 });
 	});
 
 	it('keeps the margin on a canvas at least READING_GUTTER_FROM wide, never in the image', () => {
@@ -2291,15 +2331,6 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 		expect(right({ chart: { width: READING_GUTTER_FROM } })).toBe(READING_GUTTER);
 		expect(right({ chart: { width: READING_GUTTER_FROM - 1 } })).toBe(0);
 		expect(layoutOf(true)).toBeUndefined();
-	});
-
-	it('draws a dot on each line at the cursor, inside its panel', () => {
-		const { dots } = draw(reading(true), 10);
-		expect(dots).toEqual([
-			{ x: 200, y: 120, color: '#2a78d6' },
-			{ x: 200, y: 125, color: '#eb6834' },
-			{ x: 200, y: 510, color: '#2a78d6' }
-		]);
 	});
 
 	it('draws nothing with nothing to read, and never in the image', () => {

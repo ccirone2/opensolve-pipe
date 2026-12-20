@@ -550,21 +550,24 @@
 				: {
 						flow: `${fmt(readAt)} ${data.flowUnit}`,
 						atCursor: cursor !== null,
+						...(bepAt !== null ? { note: `${formatNumber(bepAt, 3)} % of BEP` } : {}),
 						panels: rows
 							.filter((row) => row.panel === 'head' || shown.includes(row.panel))
-							.map((row) => {
-								const lines = row.fields.filter((field) => field.swatch);
-								return {
-									axis: READING_AXES[row.panel],
-									items: lines.map((field) => ({
-										label: lines.length > 1 ? field.short : '',
-										text: field.value === null ? '—' : readValue(field),
-										y: field.value !== null && field.bound !== 'both' ? field.value : null,
-										color: field.swatch!.color,
-										...(field.swatch!.dash ? { dash: field.swatch!.dash } : {})
-									}))
-								};
-							})
+							.map((row) => ({
+								axis: READING_AXES[row.panel],
+								items: row.fields.map((field) => ({
+									// "Power", so the name and its value fit the column beside the chart.
+									label: field.key === 'power' ? 'Power' : field.short,
+									text: field.value === null ? '—' : readValue(field),
+									y: field.value !== null && field.bound !== 'both' ? field.value : null,
+									...(field.swatch
+										? {
+												color: field.swatch.color,
+												...(field.swatch.dash ? { dash: field.swatch.dash } : {})
+											}
+										: {})
+								}))
+							}))
 					};
 		drawnChart?.draw();
 	});

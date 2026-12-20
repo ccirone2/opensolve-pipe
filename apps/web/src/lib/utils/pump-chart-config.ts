@@ -64,16 +64,16 @@ export const CHART_COLORS = {
 	allowableFill: 'rgba(71, 85, 105, 0.08)'
 } as const;
 
-/** One line's value in its panel's corner box (CursorReading). */
+/** One value in its panel's part of the reading (CursorReading). */
 export interface ReadingItem {
-	/** Its short name ("Pump", "NPSHr"); empty where the panel reads one line. */
+	/** Its name ("Pump", "Efficiency", "Margin"). */
 	label: string;
-	/** Its value in words with its unit ("23.39 m"), or a dash where no line is drawn there. */
+	/** Its value in words with its unit ("23.39 m"), or a dash where there is none at the flow. */
 	text: string;
 	/** The value on its panel's axis, for its dot at the cursor; null: no dot. */
 	y: number | null;
-	/** Its line's colour and dashes (chart-marks.ts LINE_SWATCHES). */
-	color: string;
+	/** Its line's colour and dashes (chart-marks.ts LINE_SWATCHES); none for a derived value. */
+	color?: string;
 	dash?: readonly number[];
 }
 
@@ -81,9 +81,11 @@ export interface ReadingItem {
 export interface CursorReading {
 	/** The flow read, in words with its unit ("12.5 L/s"). */
 	flow: string;
+	/** The flow as a share of the BEP's ("121 % of BEP"); absent without a BEP. */
+	note?: string;
 	/** A flow other than the duty is read: a dot on each line at the cursor (the duty has its own). */
 	atCursor: boolean;
-	/** Each shown panel's values, by its y axis, stacked in the panel's top-right corner. */
+	/** Each shown panel's values, by its y axis, beside the panel. */
 	panels: readonly { axis: string; items: readonly ReadingItem[] }[];
 }
 
@@ -93,7 +95,7 @@ export interface CursorReading {
  * READING_GUTTER_FROM wide; on a narrower canvas, a phone's, the boxes stand in each panel's
  * top-right corner instead. Fixed, so the plot never moves as the values change.
  */
-export const READING_GUTTER = 128;
+export const READING_GUTTER = 148;
 export const READING_GUTTER_FROM = 520;
 
 /** The legend entry of a pump held at zero flow. */
@@ -1485,66 +1487,109 @@ export function pumpChartConfig(
 			if (!reading) return;
 			const px = at === null || at === undefined ? NaN : scale.getPixelForValue(at);
 			const dots = reading.atCursor && px >= chartArea.left && px <= chartArea.right;
-			// The values in a fixed place (owner, 2026-12-20: "put the dynamic numbers on the top
-			// right, and stack them vertical", then "add margin to the right side of the chart for
-			// the dynamic data"): each panel's one under another in a box in the margin right of the
-			// plot, level with the panel's top, or on a canvas too narrow for the margin in the
-			// panel's top-right corner; a short swatch of its line before each, the flow first in
-			// the head panel's; the box white at 85 %, so in the corner a line under it still shows.
-			const size = 12;
-			const line = 16;
-			const pad = 4;
-			const swatch = 14;
+			// The values in a fixed place beside the plot (owner, 2026-12-20: "put the dynamic numbers
+			// on the top right, and stack them vertical", "add margin to the right side of the chart
+			// for the dynamic data", then "a refined, thoughtful appearance"): one column, no boxes,
+			// each panel's rows starting level with its top, every row alike: its line's short swatch
+			// and its name in the muted ink on the left, its value right-aligned in the ink; the flow
+			// read and its share of the BEP's head the column, over a hairline. On a canvas too narrow
+			// for the margin, a phone's, the same rows (the lines' values only) stand on a soft white
+			// card in each panel's top-right corner.
+			const rowH = 17;
+			const swatchW = 10;
+			const nameAt = swatchW + 5;
+			const nameFont = `11px system-ui, sans-serif`;
+			const valueFont = `500 12px system-ui, sans-serif`;
+			const flowFont = `600 13px system-ui, sans-serif`;
+			const width = (chart as { width?: number }).width ?? chartArea.right;
+			const column = width - chartArea.right >= READING_GUTTER - 1;
 			ctx.save();
-			ctx.font = `${size}px system-ui, sans-serif`;
 			ctx.textBaseline = 'middle';
-			for (const panel of reading.panels) {
-				const axis = scales[panel.axis];
-				if (!axis) continue;
-				const rows = panel.items.map((item) => ({
-					item,
-					text: item.label ? `${item.label} ${item.text}` : item.text
-				}));
-				const flowRow = panel.axis === 'y' ? reading.flow : null;
-				const widths = rows.map((r) => swatch + 4 + ctx.measureText(r.text).width);
-				if (flowRow) widths.push(ctx.measureText(flowRow).width);
-				const w = Math.max(0, ...widths) + 2 * pad;
-				const h = (rows.length + (flowRow ? 1 : 0)) * line + 2 * pad;
-				// In the margin right of the plot, level with the panel's top, where the canvas has
-				// it; otherwise in the panel's top-right corner.
-				const outside = chart.width - chartArea.right >= w + 8;
-				const x = outside ? chartArea.right + 8 : chartArea.right - 4 - w;
-				const y = outside ? axis.top : axis.top + 4;
-				ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-				ctx.strokeStyle = GRID;
-				ctx.lineWidth = 1;
-				ctx.setLineDash([]);
-				ctx.beginPath();
-				ctx.roundRect(x, y, w, h, 3);
-				ctx.fill();
-				ctx.stroke();
-				let mid = y + pad + line / 2;
-				if (flowRow) {
-					ctx.fillStyle = CHART_COLORS.slate;
-					ctx.fillText(flowRow, x + pad, mid);
-					mid += line;
-				}
-				for (const { item, text } of rows) {
+			const measure = (font: string, text: string) => {
+				ctx.font = font;
+				return ctx.measureText(text).width;
+			};
+			const row = (item: ReadingItem, left: number, right: number, mid: number) => {
+				if (item.color) {
 					ctx.strokeStyle = item.color;
 					ctx.lineWidth = 2;
 					ctx.setLineDash(item.dash ? [...item.dash] : []);
 					ctx.beginPath();
-					ctx.moveTo(x + pad, mid);
-					ctx.lineTo(x + pad + swatch, mid);
+					ctx.moveTo(left, mid);
+					ctx.lineTo(left + swatchW, mid);
 					ctx.stroke();
-					ctx.fillStyle = CHART_COLORS.ink;
-					ctx.fillText(text, x + pad + swatch + 4, mid);
-					mid += line;
+				}
+				ctx.textAlign = 'left';
+				ctx.font = nameFont;
+				ctx.fillStyle = SLATE;
+				ctx.fillText(item.label, left + nameAt, mid);
+				ctx.textAlign = 'right';
+				ctx.font = valueFont;
+				ctx.fillStyle = INK;
+				ctx.fillText(item.text, right, mid);
+			};
+			for (const panel of reading.panels) {
+				const axis = scales[panel.axis];
+				if (!axis) continue;
+				const head = panel.axis === 'y';
+				const items = column ? panel.items : panel.items.filter((item) => item.color);
+				let left: number;
+				let right: number;
+				let mid: number;
+				if (column) {
+					left = chartArea.right + 14;
+					right = width - 6;
+					mid = axis.top + rowH / 2;
+				} else {
+					// The card: as wide as its widest row, with a gap between name and value.
+					const rowW = Math.max(
+						0,
+						...items.map(
+							(item) => nameAt + measure(nameFont, item.label) + 10 + measure(valueFont, item.text)
+						),
+						head ? measure(flowFont, reading.flow) : 0
+					);
+					const rows = items.length + (head ? 1 : 0);
+					right = chartArea.right - 10;
+					left = right - rowW;
+					const top = axis.top + 4;
+					ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+					ctx.beginPath();
+					ctx.roundRect(left - 6, top, rowW + 12, rows * rowH + 6, 4);
+					ctx.fill();
+					mid = top + 3 + rowH / 2;
+				}
+				if (head) {
+					ctx.textAlign = 'left';
+					ctx.font = flowFont;
+					ctx.fillStyle = INK;
+					ctx.fillText(reading.flow, left, mid);
+					mid += rowH;
+					if (column && reading.note) {
+						ctx.font = nameFont;
+						ctx.fillStyle = SLATE;
+						ctx.fillText(reading.note, left, mid - 2);
+						mid += rowH - 2;
+					}
+					if (column) {
+						ctx.strokeStyle = GRID;
+						ctx.lineWidth = 1;
+						ctx.setLineDash([]);
+						ctx.beginPath();
+						ctx.moveTo(left, mid - rowH / 2 + 2);
+						ctx.lineTo(right, mid - rowH / 2 + 2);
+						ctx.stroke();
+						mid += 4;
+					}
+				}
+				for (const item of items) {
+					row(item, left, right, mid);
+					mid += rowH;
 				}
 				// A dot on each line at the cursor; the duty has its own marks.
 				if (!dots) continue;
 				for (const item of panel.items) {
-					if (item.y === null) continue;
+					if (item.y === null || !item.color) continue;
 					const py = axis.getPixelForValue(item.y);
 					if (!Number.isFinite(py) || py < axis.top - 1 || py > axis.bottom + 1) continue;
 					ctx.setLineDash([]);

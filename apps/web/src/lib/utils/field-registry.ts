@@ -39,7 +39,10 @@ export const FACETS = {
 export type Facet = keyof typeof FACETS;
 export const FACET_ORDER = Object.keys(FACETS) as Facet[];
 
-/** core: shown; more: in the form's "More" disclosure (open while it holds a set value). */
+/**
+ * core: shown; more: in the form's "More" disclosure (open while it holds a set value), named
+ * Ports where the ports are all it holds (FieldSections.svelte).
+ */
 export type Tier = 'core' | 'more';
 
 /** A number in the project's display unit of its category (NumberField). */
@@ -149,7 +152,7 @@ export const FIELD_REGISTRY: Readonly<Record<string, Entries>> = {
 		},
 		surfacePressure: {
 			facet: 'operation',
-			tier: 'more',
+			tier: 'core',
 			label: 'Surface pressure',
 			help: 'Gauge pressure on the liquid surface; 0 means open to the atmosphere.',
 			input: { kind: 'number', category: 'pressure', gauge: true }

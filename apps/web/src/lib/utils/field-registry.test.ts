@@ -71,10 +71,11 @@ describe('the Build form registry (proposal build-density.md §5)', () => {
 			['placement', ['elevation']]
 		]);
 		expect(sectionsOf('Pump', 'more').map((s) => s.paths)).toEqual([['ports']]);
-		expect(sectionsOf('Reservoir', 'more').map((s) => s.paths)).toEqual([
-			['surfacePressure'],
-			['ports']
+		expect(sectionsOf('Reservoir', 'core').map((s) => s.paths)).toEqual([
+			['liquidLevel', 'surfacePressure'],
+			['elevation']
 		]);
+		expect(sectionsOf('Reservoir', 'more').map((s) => s.paths)).toEqual([['ports']]);
 	});
 
 	it('states gauge or not for every pressure it draws (D4)', () => {

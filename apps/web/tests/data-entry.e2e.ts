@@ -100,7 +100,7 @@ test('a new US project: round pipe lengths, units typed and checked, a curve pas
 	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(currentHeading(page)).toHaveText('Reservoir R2');
 	await setNumber(panel, /^Liquid level/, '20');
-	await panel.getByText(/^More/).first().click();
+	// Surface pressure is a core field: in sight without opening anything.
 	const surface = panel.getByRole('textbox', { name: 'Surface pressure (psig)' });
 	await surface.fill('14.7 psia');
 	await surface.press('Enter');

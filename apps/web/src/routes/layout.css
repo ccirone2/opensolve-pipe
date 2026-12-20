@@ -161,22 +161,23 @@
 		}
 
 		/*
-		 * A dotted leader runs from a prompt beside its control to the control, so a short prompt
-		 * at the left of its column still reads with its input (the owner's request of
-		 * 2026-12-20, "maybe try '.....' connector between prompt and field"), as in a data
-		 * sheet or a table of contents. It sits on the prompt's last line (`last baseline`), so a
-		 * prompt that wraps leads from where its words end; a stacked field (label above) has
-		 * none. Hover and focus darken it, and focus colours the prompt, so the row in use stands
-		 * out as one.
+		 * A dotted leader runs from a prompt beside its control to the end of the prompt's column,
+		 * so a short prompt at the left of its column still reads with its input (the owner's
+		 * request of 2026-12-20, "maybe try '.....' connector between prompt and field"), as in a
+		 * data sheet or a table of contents. It sits on the prompt's last line (`last baseline`),
+		 * so a prompt that wraps leads from where its words end, and it stays inside the label's
+		 * box; a word longer than the column (a name with no spaces) breaks anywhere, as it
+		 * wrapped before the label was a flex row. A stacked field (label above) has none. Hover
+		 * darkens it, and focus colours the prompt, so the row in use stands out as one.
 		 */
 		.field > .label {
-			@apply flex items-baseline gap-1.5;
+			@apply flex items-baseline gap-1.5 wrap-anywhere;
 			align-items: last baseline;
 		}
 
 		.field > .label::after {
 			content: '';
-			@apply -mr-2 min-w-3 flex-1 border-b border-dotted border-slate-300 transition-colors motion-reduce:transition-none;
+			@apply min-w-3 flex-1 border-b border-dotted border-slate-300 transition-colors motion-reduce:transition-none;
 		}
 
 		.field:hover > .label::after {

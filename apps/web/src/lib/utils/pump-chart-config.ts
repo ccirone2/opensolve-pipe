@@ -85,11 +85,8 @@ export interface CursorReading {
 	note?: string;
 	/** A flow other than the duty is read: a dot on each line at the cursor (the duty has its own). */
 	atCursor: boolean;
-	/**
-	 * Each shown panel's values, by its y axis, beside the panel; a folded panel's (`strip`) one
-	 * row, level with the middle of its strip.
-	 */
-	panels: readonly { axis: string; items: readonly ReadingItem[]; strip?: boolean }[];
+	/** Each shown panel's values, by its y axis, beside the panel (a folded panel has none). */
+	panels: readonly { axis: string; items: readonly ReadingItem[] }[];
 }
 
 /**
@@ -99,6 +96,8 @@ export interface CursorReading {
  * page puts each panel's control over it: a strip opens its panel, an open panel's axis folds it.
  */
 export interface PanelsLaid {
+	/** The canvas's height (CSS px): with the plot's, what the axis's labels and the legend take. */
+	height: number;
 	plot: PxBox;
 	gutter: boolean;
 	panels: { key: PanelKey; top: number; bottom: number; folded: boolean }[];
@@ -1167,6 +1166,7 @@ function panelsReport(onpanels: (laid: PanelsLaid) => void): Plugin<'line'> {
 					folded: (s.options as { ticks?: { display?: boolean } }).ticks?.display === false
 				}));
 			const laid: PanelsLaid = {
+				height: chart.height,
 				plot: {
 					left: chartArea.left,
 					top: chartArea.top,
@@ -1718,8 +1718,7 @@ export function pumpChartConfig(
 				if (column) {
 					left = chartArea.right + 14;
 					right = width - 6;
-					// A strip's one row level with its middle.
-					mid = panel.strip ? (axis.top + axis.bottom) / 2 : axis.top + rowH / 2;
+					mid = axis.top + rowH / 2;
 				} else {
 					// The card: as wide as its widest row, with a gap between name and value.
 					const rowW = Math.max(
@@ -1733,7 +1732,7 @@ export function pumpChartConfig(
 					const rows = items.length + (head ? 1 : 0) + (note ? 1 : 0);
 					right = chartArea.right - 10;
 					left = right - rowW;
-					const top = panel.strip ? (axis.top + axis.bottom - rows * rowH - 6) / 2 : axis.top + 4;
+					const top = axis.top + 4;
 					ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
 					ctx.beginPath();
 					ctx.roundRect(left - 6, top, rowW + 12, rows * rowH + 6, 4);
@@ -1944,6 +1943,11 @@ export function pumpChartConfig(
 			...(forImage ? { devicePixelRatio: 2, events: [] } : {}),
 			parsing: false,
 			interaction: { mode: 'nearest', intersect: false },
+			// On screen no line's sample grows under the pointer (owner, 2026-12-20: "there are two
+			// sets of snapping trackers ... eliminate the less granular snapping"): the reading's
+			// dots follow the cursor at any flow; the marks (the duty, the BEP, the rings) keep their
+			// own hover radius.
+			...(forImage ? {} : { elements: { point: { hoverRadius: 0 } } }),
 			// The reading's margin right of the plot, on a canvas wide enough for it (READING_GUTTER).
 			...((!forImage && cursorReading
 				? {
@@ -1978,6 +1982,9 @@ export function pumpChartConfig(
 						color: CHART_COLORS.legend,
 						usePointStyle: true,
 						boxHeight: 12,
+						// On screen, rows 24 px apart and entries 12 px apart, so each entry's button over it is
+						// 24 px tall without touching the next (WCAG 2.5.8, target size; owner, 2026-12-20).
+						...(forImage ? {} : { padding: 12 }),
 						// The panels' duty dots repeat the operating point's entry.
 						filter: (item) => listed(item.datasetIndex ?? -1),
 						...font(14),

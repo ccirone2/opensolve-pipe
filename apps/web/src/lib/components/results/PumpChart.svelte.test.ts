@@ -1487,10 +1487,11 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 			b.getAttribute('aria-hidden'),
 			(b as HTMLElement).style.top
 		]);
+		// Each 24 px tall, centred on its entry's 14 px row (WCAG 2.5.8).
 		expect(buttons).toEqual([
-			['System curve', 'true', null, '562px'],
-			['Pump curve at 100 % speed', 'false', null, '562px'],
-			['100 % speed', 'false', 'true', '578px']
+			['System curve', 'true', null, '557px'],
+			['Pump curve at 100 % speed', 'false', null, '557px'],
+			['100 % speed', 'false', 'true', '573px']
 		]);
 	});
 

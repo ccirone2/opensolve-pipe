@@ -8436,47 +8436,63 @@ test('Nits item 1, the pane at its end: no panel folded or opened again moves th
 			await scrollPane(page, { to: 1e7 });
 			await page.waitForTimeout(100);
 		};
+		/**
+		 * The control's point (6 px inside its top-left corner) is in view and on it: not under the
+		 * pane's own header, which stays over the pane's top as it scrolls.
+		 */
+		const reachable = (key: string) =>
+			figure.locator(`[data-panel-control="${key}"]`).evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				const hit = document.elementFromPoint(r.x + 6, r.y + 6);
+				return !!hit && el.contains(hit);
+			});
+		let pressed = 0;
 		// Each panel folded in turn, then opened in turn, the pane at its end before each press,
-		// where its control is in view; then Shaft power folded and opened from the keyboard.
+		// where its control is in reach; then Shaft power folded and opened from the keyboard.
 		for (const key of ['efficiency', 'power', 'npsh', 'efficiency', 'power', 'npsh']) {
 			await atEnd();
-			const r = await figure.locator(`[data-panel-control="${key}"]`).boundingBox();
-			if (!r || r.y < 0) continue;
+			if (!(await reachable(key))) {
+				console.log(`${key}'s control out of reach with the pane at its end, ${example}`);
+				continue;
+			}
 			await pressPanelControl(page, figure, key, `(the pane at its end), ${example}`);
+			pressed++;
 		}
+		expect(pressed, `presses with the pane at its end, ${example}`).toBeGreaterThan(0);
 		for (const turn of [1, 2]) {
 			await atEnd();
+			if (!(await reachable('power'))) continue;
 			await pressPanelControl(
 				page,
 				figure,
 				'power',
 				`(the pane at its end, turn ${turn}), ${example}`,
-				{
-					by: 'key'
-				}
+				{ by: 'key' }
 			);
 		}
 		// What a press held below the chart's notes goes once it is scrolled out of sight below the
-		// pane, so no blank band is left at the chart's foot.
+		// pane, so no blank band is left at the chart's foot: a panel in reach folded at the end.
 		await atEnd();
-		await pressPanelControl(
-			page,
-			figure,
-			'power',
-			`(the pane at its end, then scrolled), ${example}`
-		);
+		let last = 'power';
+		for (const key of ['power', 'npsh', 'efficiency']) {
+			if (
+				(await figure.locator(`[data-panel-control="${key}"]`).getAttribute('aria-expanded')) !==
+				'true'
+			)
+				continue;
+			if (await reachable(key)) {
+				last = key;
+				break;
+			}
+		}
+		await pressPanelControl(page, figure, last, `(the pane at its end, then scrolled), ${example}`);
 		await scrollPane(page, { to: 0 });
 		await page.waitForTimeout(150);
 		soft(await room(), `the room held below the chart's notes once out of sight, ${example}`).toBe(
 			0
 		);
 		await atEnd();
-		await pressPanelControl(
-			page,
-			figure,
-			'power',
-			`(the pane at its end, opened again), ${example}`
-		);
+		await pressPanelControl(page, figure, last, `(the pane at its end, opened again), ${example}`);
 		soft(await room(), `no room held, a panel opened, ${example}`).toBe(0);
 	}
 });

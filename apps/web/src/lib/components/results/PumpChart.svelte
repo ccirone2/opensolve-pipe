@@ -413,10 +413,9 @@
 	 * scrolled back, so the canvas stays put; each press sets it anew, and it goes as it is scrolled
 	 * out of sight below the pane (the effect below).
 	 */
-	async function toggleFold(key: FoldKey, event: MouseEvent) {
+	async function toggleFold(key: FoldKey) {
 		const area = canvasArea;
 		const before = area?.getBoundingClientRect().top ?? 0;
-		const keyboard = event.detail === 0;
 		tail = 0;
 		const opening = foldedKeys.includes(key);
 		foldedKeys = opening ? foldedKeys.filter((p) => p !== key) : [...foldedKeys, key];
@@ -434,14 +433,7 @@
 				}
 			}
 		}
-		// From the keyboard, the focus stays on the panel's control, which the press replaced: its
-		// strip once folded, its fold control once opened.
-		if (keyboard) {
-			await tick();
-			figure
-				?.querySelector<HTMLButtonElement>(`[data-panel-control="${key}"]`)
-				?.focus({ preventScroll: true });
-		}
+		// From the keyboard the focus stays on the panel's control: one button, kept as it folds.
 	}
 	// The room held goes as it leaves the pane's view below, as far as it is out of sight: what lies
 	// after it is out of sight too, so nothing in view moves and the pane is never pulled back.
@@ -466,10 +458,26 @@
 	const heightRem = $derived(chartHeightRem(shown, phone.current, folded));
 	/** The root font's size in px: a rem as the canvas's height is drawn. */
 	const rootFontPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-	/** The canvas's height: the panels' (rem), each open panel and strip at its own height. */
-	const canvasHeight = $derived(`${heightRem}rem`);
 	/** Where the last drawing on screen laid the panels (their controls go over them). */
 	let panelsLaid = $state.raw<PanelsLaid | null>(null);
+	/**
+	 * Room for a legend taller than its usual (px): what the canvas takes below the plot, the flow
+	 * axis's labels and the legend, past 6 rem, as the last drawing laid it out. Each open panel
+	 * and strip has a fixed height, so without it a long legend (many other cases) would take its
+	 * room from the head panel alone; with it the head keeps its height. Folding or opening a
+	 * panel leaves the legend as it was (checkDatasets keeps a folded panel's entries), so this
+	 * room does not change with a press.
+	 */
+	const legendRoom = $derived.by(() => {
+		const laid = panelsLaid;
+		if (!laid || !Number.isFinite(laid.height)) return 0;
+		const below = laid.height - (laid.plot.bottom - laid.plot.top) - 6 * rootFontPx();
+		return Math.max(0, Math.round(below));
+	});
+	/** The canvas's height: the panels' (rem), each open panel and strip at its own height. */
+	const canvasHeight = $derived(
+		legendRoom ? `calc(${heightRem}rem + ${legendRoom}px)` : `${heightRem}rem`
+	);
 	/** The canvas legend's entries as last drawn (each one a button over it). */
 	let legendLaid = $state.raw<LegendDrawn | null>(null);
 	/**
@@ -532,12 +540,6 @@
 	 * flow read, and a dot on each line at the cursor; never in the image.
 	 */
 	let readingNow: CursorReading | null = null;
-	/** A folded panel's value's name beside its strip. */
-	const STRIP_NAMES: Readonly<Record<FoldKey, string>> = {
-		efficiency: 'Efficiency',
-		power: 'Power',
-		npsh: 'NPSH margin'
-	};
 	const READING_AXES: Readonly<Record<PanelKey, string>> = {
 		head: 'y',
 		efficiency: 'yEfficiency',
@@ -570,28 +572,6 @@
 										: {})
 								}))
 							}))
-							.concat(
-								// A folded panel's one value, level with its strip: efficiency, shaft power, the
-								// NPSH margin.
-								rows
-									.filter((row): row is typeof row & { panel: FoldKey } =>
-										folded.includes(row.panel as FoldKey)
-									)
-									.map((row) => {
-										const field = row.fields.find((f) => f.key === 'npshMargin') ?? row.fields[0]!;
-										return {
-											axis: READING_AXES[row.panel],
-											strip: true,
-											items: [
-												{
-													label: STRIP_NAMES[row.panel],
-													text: field.value === null ? '—' : readValue(field),
-													y: null
-												}
-											]
-										};
-									})
-							)
 					};
 		drawnChart?.draw();
 	});
@@ -1135,64 +1115,61 @@
 			>
 				<canvas bind:this={canvas} aria-hidden="true"></canvas>
 			</div>
-			{#if drawn && panelsLaid}
+			{#if panelsLaid}
 				{@const plot = panelsLaid.plot}
 				<div class="pointer-events-none absolute inset-0" data-chart-controls>
-					{#each panelsLaid.panels as panel (panel.key)}
-						{#if panel.key !== 'head' && panel.folded}
-							<!-- A folded panel's strip, the whole band a button: its name and the chevron that
-								opens it at its left, over the strip's faint curves. -->
-							<button
-								type="button"
-								class="group pointer-events-auto absolute flex items-center rounded-sm text-left outline-offset-1 hover:bg-blue-50/60"
-								style:left="0px"
-								style:top="{panel.top}px"
-								style:width="{plot.right}px"
-								style:height="{panel.bottom - panel.top}px"
-								aria-expanded="false"
-								aria-label="Open the {PANEL_LABELS[panel.key].toLowerCase()} panel"
-								data-panel-control={panel.key}
-								onclick={(event) => void toggleFold(panel.key as FoldKey, event)}
-							>
+					{#each panelsLaid.panels.filter((p) => p.key !== 'head') as panel (panel.key)}
+						{@const key = panel.key as FoldKey}
+						{@const open = !folded.includes(key)}
+						<!-- One button per panel below the head, kept as it opens and folds (so the focus
+							stays on it): folded, the whole strip, its name and the chevron that opens it at
+							its left, over the strip's faint curves; open, the whole of its axis, the chevron
+							that folds it at its top. Placed as the last drawing laid the panel out; its state
+							(aria-expanded, its name) at once. -->
+						<button
+							type="button"
+							class={[
+								'group pointer-events-auto absolute rounded-sm text-left outline-offset-1',
+								panel.folded ? 'hover:bg-blue-50/60' : 'hover:bg-slate-100/70'
+							]}
+							style:left="0px"
+							style:top="{panel.top}px"
+							style:width="{panel.folded ? plot.right : Math.max(0, plot.left - 2)}px"
+							style:height="{panel.bottom - panel.top}px"
+							aria-expanded={open}
+							aria-label="{open ? 'Fold' : 'Open'} the {PANEL_LABELS[key].toLowerCase()} panel"
+							data-panel-control={key}
+							onclick={() => void toggleFold(key)}
+						>
+							{#if panel.folded}
 								<span
-									class="absolute inline-flex items-center gap-1 rounded-sm bg-white/85 px-1.5 text-xs font-medium text-slate-600 group-hover:text-blue-800"
+									class="absolute top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded-sm bg-white/85 px-1.5 text-xs font-medium text-slate-600 group-hover:text-blue-800"
 									style:left="{plot.left + 6}px"
-									><Icon name="down" class="size-3.5" />{PANEL_LABELS[panel.key]}</span
+									><Icon name="down" class="size-3.5" />{PANEL_LABELS[key]}</span
 								>
-							</button>
-						{:else if panel.key !== 'head'}
-							<!-- An open panel's axis, the whole of it a button that folds the panel, its chevron
-								at its top. -->
-							<button
-								type="button"
-								class="group pointer-events-auto absolute rounded-sm outline-offset-1 hover:bg-slate-100/70"
-								style:left="0px"
-								style:top="{panel.top}px"
-								style:width="{Math.max(0, plot.left - 2)}px"
-								style:height="{panel.bottom - panel.top}px"
-								aria-expanded="true"
-								aria-label="Fold the {PANEL_LABELS[panel.key].toLowerCase()} panel"
-								data-panel-control={panel.key}
-								onclick={(event) => void toggleFold(panel.key as FoldKey, event)}
-							>
+							{:else}
 								<Icon
 									name="up"
 									class="absolute top-0.5 left-0.5 size-3.5 text-slate-500 group-hover:text-blue-800"
 								/>
-							</button>
-						{/if}
+							{/if}
+						</button>
 					{/each}
 					{#each legendButtons as entry (entry.k)}
 						<!-- A legend entry: hides or shows what it names (its datasets, every one of a
 									collapsed entry's); a wrapped entry's later rows repeat its first's button for the
 									pointer only. -->
+						<!-- At least 24 px each way, centred on the entry (WCAG 2.5.8): the legend's rows
+							are 24 px apart on screen. -->
 						<button
 							type="button"
 							class="pointer-events-auto absolute rounded-sm outline-offset-1 hover:bg-slate-100/60"
-							style:left="{entry.box.left}px"
-							style:top="{entry.box.top}px"
-							style:width="{entry.box.right - entry.box.left}px"
-							style:height="{entry.box.bottom - entry.box.top}px"
+							style:left="{(entry.box.left + entry.box.right) / 2 -
+								Math.max(24, entry.box.right - entry.box.left) / 2}px"
+							style:top="{(entry.box.top + entry.box.bottom) / 2 -
+								Math.max(24, entry.box.bottom - entry.box.top) / 2}px"
+							style:width="{Math.max(24, entry.box.right - entry.box.left)}px"
+							style:height="{Math.max(24, entry.box.bottom - entry.box.top)}px"
 							aria-pressed={!entry.hidden}
 							aria-label={entry.name}
 							aria-hidden={entry.swatch ? undefined : true}

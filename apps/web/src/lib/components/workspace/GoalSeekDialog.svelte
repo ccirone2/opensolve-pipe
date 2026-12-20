@@ -58,7 +58,12 @@
 	// A trace's prefill opens the goal form at once; it is used once (Add goal and Cancel clear
 	// it), so a later Add goal opens on the first element.
 	let addingGoal = $state(!!untrack(() => ws.goalSeekPrefill));
-	let addingVariable = $state(false);
+	// A library entry's Use in goal seek opens the variable form on that entry, used once too.
+	let addingVariable = $state(
+		untrack(
+			() => !!ws.goalSeekVariablePrefill && ws.goalSeekSetup.variables.length < limits.variables
+		)
+	);
 
 	const problems = $derived(runProblems(setup, ws.project, store.calculating, ws.displayUnits));
 	const reason = $derived(running ? '' : (problems[0] ?? ''));
@@ -197,6 +202,7 @@
 		});
 		setVariables([...setup.variables, variable]);
 		addingVariable = false;
+		ws.goalSeekVariablePrefill = null;
 		await focusLast('[data-variable-card]');
 	}
 
@@ -220,6 +226,7 @@
 
 	async function closeVariableForm() {
 		addingVariable = false;
+		ws.goalSeekVariablePrefill = null;
 		await tick();
 		addVariableButton?.focus();
 	}
@@ -335,7 +342,11 @@
 					/>
 				{/each}
 				{#if addingVariable}
-					<NewVariableForm onadd={addVariable} oncancel={closeVariableForm} />
+					<NewVariableForm
+						initial={ws.goalSeekVariablePrefill}
+						onadd={addVariable}
+						oncancel={closeVariableForm}
+					/>
 				{/if}
 			</section>
 		</div>

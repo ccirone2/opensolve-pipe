@@ -237,6 +237,11 @@ export class Workspace {
 	goalSeekOpen = $state(false);
 	/** The element the dialog's New goal form opens on (Use in goal seek in a trace), or null. */
 	goalSeekPrefill = $state.raw<ElementRef | null>(null);
+	/**
+	 * The target the dialog's New variable form opens on (Use in goal seek on a project library
+	 * entry, proposal library-scenarios.md §11), by its targetKey ('pipeSpec:PS1'), or null.
+	 */
+	goalSeekVariablePrefill = $state.raw<string | null>(null);
 	/** The goal-seek setup: goals and variables (SI). Page state: not in the project or the link. */
 	goalSeekSetup = $state.raw<GoalSeekSetup>(EMPTY_SETUP);
 	/**
@@ -375,6 +380,7 @@ export class Workspace {
 		this.announcement = '';
 		this.goalSeekOpen = false;
 		this.goalSeekPrefill = null;
+		this.goalSeekVariablePrefill = null;
 		this.goalSeekSetup = EMPTY_SETUP;
 		this.pumpGroup = null;
 		this.pumpGroupShown = [];
@@ -438,12 +444,26 @@ export class Workspace {
 	/** Open the goal-seek dialog; `prefill` opens its New goal form on that element. */
 	openGoalSeek(prefill?: ElementRef): void {
 		this.goalSeekPrefill = prefill ?? null;
+		this.goalSeekVariablePrefill = null;
+		this.goalSeekOpen = true;
+	}
+
+	/**
+	 * Open the goal-seek dialog with its New variable form on project library entry `target` (its
+	 * targetKey, 'pipeSpec:PS1' or 'resistanceEntry:RS1'), from the library: the library closes
+	 * first (modals are never stacked).
+	 */
+	varyEntryInGoalSeek(targetKey: string): void {
+		this.closeLibrary();
+		this.goalSeekPrefill = null;
+		this.goalSeekVariablePrefill = targetKey;
 		this.goalSeekOpen = true;
 	}
 
 	closeGoalSeek(): void {
 		this.goalSeekOpen = false;
 		this.goalSeekPrefill = null;
+		this.goalSeekVariablePrefill = null;
 	}
 
 	/**

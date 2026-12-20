@@ -6,10 +6,11 @@
 	(x-goal-variables; a flow setpoint only with flow control, a temperature only for a built-in
 	fluid). Statuses, a pipe's size and material and the whole fluid are never variables. A value
 	already a variable is unavailable. Add adds it with its default bounds (the dialog moves the
-	focus to From).
+	focus to From). Opened from a project library entry's Use in goal seek (`initial`), it opens on
+	that entry, its value chosen when it has one.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { useWorkspace } from '$lib/state/workspace.svelte';
 	import {
 		hasVariable,
@@ -23,9 +24,14 @@
 	interface Props {
 		onadd: (choice: VariableChoice) => void;
 		oncancel: () => void;
+		/**
+		 * The element to open on, by its key (a project library entry's Use in goal seek: its
+		 * targetKey); its value is chosen too when it has one value to vary.
+		 */
+		initial?: string | null;
 	}
 
-	let { onadd, oncancel }: Props = $props();
+	let { onadd, oncancel, initial = null }: Props = $props();
 	const ws = useWorkspace();
 	const id = $props.id();
 
@@ -38,9 +44,12 @@
 			? elements.filter((e) => e.label.toLowerCase().includes(filter.trim().toLowerCase()))
 			: elements
 	);
-	let selected = $state('');
+	const start = untrack(() => (initial ? elements.find((e) => e.key === initial) : undefined));
+	let selected = $state(start?.key ?? '');
 	const element = $derived(elements.find((e) => e.key === selected) ?? elements[0]);
-	let chosenValue = $state<string | null>(null);
+	let chosenValue = $state<string | null>(
+		start?.choices.length === 1 ? (start.choices[0]?.value ?? null) : null
+	);
 	const chosen = $derived(
 		element?.choices.find((c) => c.value === chosenValue && !hasVariable(ws.goalSeekSetup, c)) ??
 			null

@@ -17,6 +17,12 @@
 	/* inline: utilities read --ctl-h where they apply, so `.dense` sets it for its subtree. */
 	--spacing-ctl: var(--ctl-h, 2.75rem);
 	--spacing-label: 10rem;
+	/*
+	 * A number field's unit box: one width for every unit, so the boxes in a column of fields line
+	 * up on both edges, across sections too (the owner's request of 2026-12-20). Wide enough for the
+	 * widest unit label at 14 px ("MPa(g)", "lb/ft³", "mPa·s"); a wider one grows its box.
+	 */
+	--spacing-unit: 4.5rem;
 }
 
 @layer base {
@@ -120,8 +126,12 @@
 		@apply grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1;
 	}
 
+	/*
+	 * A field's prompt is regular weight, so the bold capitals of its section's title stand apart
+	 * from it (the owner's request of 2026-12-20); a group's legend keeps `.label`'s medium weight.
+	 */
 	.field > .label {
-		@apply mb-0;
+		@apply mb-0 font-normal;
 	}
 
 	/*
@@ -173,6 +183,11 @@
 
 	.section-title {
 		@apply text-xs font-semibold tracking-wide text-slate-600 uppercase;
+	}
+
+	/* In Build, a section's title is bold and dark, a step above its fields' regular prompts. */
+	.dense .section-title {
+		@apply font-bold tracking-wider text-slate-800;
 	}
 
 	.card {

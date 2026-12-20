@@ -233,9 +233,13 @@
 			@apply border-b border-slate-200 pb-2;
 		}
 
-		/* B: every other row shaded, as in a striped table. */
-		[data-fields='zebra'] .fields > .field:nth-child(odd) {
-			@apply bg-slate-100/70 shadow-[0_0_0_0.25rem_--alpha(var(--color-slate-100)/70%)];
+		/* B: every row on a light grey band, prompt to unit box, with white between rows. */
+		[data-fields='band'] .field {
+			@apply bg-slate-50 shadow-[0_0_0_0.25rem_var(--color-slate-50)];
+		}
+
+		[data-fields='band'] .field:hover {
+			@apply bg-slate-100 shadow-[0_0_0_0.25rem_var(--color-slate-100)];
 		}
 
 		/* C: the prompt set against its control (right-aligned), so the gap sits before the words. */

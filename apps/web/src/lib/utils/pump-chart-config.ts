@@ -87,6 +87,15 @@ export interface CursorReading {
 	panels: readonly { axis: string; items: readonly ReadingItem[] }[];
 }
 
+/**
+ * The margin right of the plot that holds the reading's boxes (owner, 2026-12-20: "add margin to
+ * the right side of the chart for the dynamic data"), px, kept while the canvas is at least
+ * READING_GUTTER_FROM wide; on a narrower canvas, a phone's, the boxes stand in each panel's
+ * top-right corner instead. Fixed, so the plot never moves as the values change.
+ */
+export const READING_GUTTER = 128;
+export const READING_GUTTER_FROM = 520;
+
 /** The legend entry of a pump held at zero flow. */
 export const HELD_LABEL = 'Held at zero flow';
 
@@ -1477,9 +1486,11 @@ export function pumpChartConfig(
 			const px = at === null || at === undefined ? NaN : scale.getPixelForValue(at);
 			const dots = reading.atCursor && px >= chartArea.left && px <= chartArea.right;
 			// The values in a fixed place (owner, 2026-12-20: "put the dynamic numbers on the top
-			// right, and stack them vertical"): each panel's one under another in a box in its
-			// top-right corner, a short swatch of its line before each, the flow first in the head
-			// panel's; the box white at 85 %, so the words read over a line under it and the line still shows.
+			// right, and stack them vertical", then "add margin to the right side of the chart for
+			// the dynamic data"): each panel's one under another in a box in the margin right of the
+			// plot, level with the panel's top, or on a canvas too narrow for the margin in the
+			// panel's top-right corner; a short swatch of its line before each, the flow first in
+			// the head panel's; the box white at 85 %, so in the corner a line under it still shows.
 			const size = 12;
 			const line = 16;
 			const pad = 4;
@@ -1499,8 +1510,11 @@ export function pumpChartConfig(
 				if (flowRow) widths.push(ctx.measureText(flowRow).width);
 				const w = Math.max(0, ...widths) + 2 * pad;
 				const h = (rows.length + (flowRow ? 1 : 0)) * line + 2 * pad;
-				const x = chartArea.right - 4 - w;
-				const y = axis.top + 4;
+				// In the margin right of the plot, level with the panel's top, where the canvas has
+				// it; otherwise in the panel's top-right corner.
+				const outside = chart.width - chartArea.right >= w + 8;
+				const x = outside ? chartArea.right + 8 : chartArea.right - 4 - w;
+				const y = outside ? axis.top : axis.top + 4;
 				ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
 				ctx.strokeStyle = GRID;
 				ctx.lineWidth = 1;
@@ -1677,6 +1691,17 @@ export function pumpChartConfig(
 			...(forImage ? { devicePixelRatio: 2, events: [] } : {}),
 			parsing: false,
 			interaction: { mode: 'nearest', intersect: false },
+			// The reading's margin right of the plot, on a canvas wide enough for it (READING_GUTTER).
+			...((!forImage && cursorReading
+				? {
+						layout: {
+							padding: {
+								right: (c: { chart: { width: number } }) =>
+									c.chart.width >= READING_GUTTER_FROM ? READING_GUTTER : 0
+							}
+						}
+					}
+				: {}) as object),
 			scales: {
 				x: {
 					type: 'linear',

@@ -23,7 +23,9 @@ import {
 	GROUP_SYSTEM_TAG,
 	type CurveLabelsDrawn,
 	type SystemRayDrawn,
-	type CursorReading
+	type CursorReading,
+	READING_GUTTER,
+	READING_GUTTER_FROM
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
 import {
@@ -2205,7 +2207,12 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 		y: { top: 0, bottom: 400, getPixelForValue: (v: number) => 400 - v * 10 },
 		yEfficiency: { top: 420, bottom: 600, getPixelForValue: (v: number) => 600 - v * 1.8 }
 	});
-	const draw = (reading: CursorReading | null, at: number | null, forImage = false) => {
+	const draw = (
+		reading: CursorReading | null,
+		at: number | null,
+		forImage = false,
+		width?: number
+	) => {
 		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
 			speedText: '100 % speed',
 			legendLabels: () => [],
@@ -2219,6 +2226,7 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 		const rec = recording();
 		const chart = {
 			ctx: rec.ctx,
+			width,
 			chartArea: { left: 0, right: 1000, top: 0, bottom: 600 },
 			scales: scalesFor()
 		};
@@ -2258,6 +2266,31 @@ describe('the reading on the pump chart, stacked in each panel’s top-right cor
 		expect(texts[3]!.y).toBe(436);
 		// At the duty no dot: the duty has its own marks.
 		expect(dots).toEqual([]);
+	});
+
+	it('puts the boxes in the margin right of the plot where the canvas has it, level with each panel’s top', () => {
+		// A canvas 1,128 px wide: the plot to 1,000 px, then the 128 px margin.
+		const { boxes } = draw(reading(false), null, false, 1000 + READING_GUTTER);
+		expect(boxes).toEqual([
+			{ x: 1008, y: 0, w: 104, h: 3 * 16 + 8 },
+			{ x: 1008, y: 420, w: 50, h: 16 + 8 }
+		]);
+	});
+
+	it('keeps the margin on a canvas at least READING_GUTTER_FROM wide, never in the image', () => {
+		const layoutOf = (forImage: boolean) =>
+			pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+				speedText: '100 % speed',
+				legendLabels: () => [],
+				format: (v: number) => formatNumber(v, 4),
+				forImage,
+				cursorReading: () => null
+			}).options!.layout as
+				{ padding: { right: (c: { chart: { width: number } }) => number } } | undefined;
+		const right = layoutOf(false)!.padding.right;
+		expect(right({ chart: { width: READING_GUTTER_FROM } })).toBe(READING_GUTTER);
+		expect(right({ chart: { width: READING_GUTTER_FROM - 1 } })).toBe(0);
+		expect(layoutOf(true)).toBeUndefined();
 	});
 
 	it('draws a dot on each line at the cursor, inside its panel', () => {

@@ -782,45 +782,55 @@ export const PANEL_LABELS: Readonly<Record<PanelKey, string>> = {
 	npsh: 'NPSH'
 };
 
-/** The chart's height (rem) for the panels shown: the head panel's, plus each other panel's. */
-export function chartHeightRem(panels: readonly PanelKey[], phone: boolean): number {
-	const extra = panels.filter((p) => p !== 'head').length;
-	return (phone ? 16 : 18) + extra * (phone ? 6 : 7);
-}
-
-/** localStorage key of the panels the user hid (a per-browser choice, never project data). */
-export const HIDDEN_PANELS_KEY = 'opensolve-pipe:pump-chart-hidden-panels';
+/** A panel below the head: the ones that fold into a strip (owner, 2026-12-20). */
+export type FoldKey = Exclude<PanelKey, 'head'>;
 
 /**
- * What a chip shows or hides: a panel below the head, a speed-controlled pump's speed range, or
- * the design checks' limits (D19).
+ * Each open panel's own height below the head (rem): on a desktop 5.5, on a phone 5. Fixed, so a
+ * panel opened or folded leaves the head and every panel above it as they were (panelFloors'
+ * `fixed`), and the canvas grows or shrinks by that panel alone.
  */
-export type ChipKey = Exclude<PanelKey, 'head'> | 'speed' | 'checks';
-const CHIP_KEYS: readonly ChipKey[] = ['efficiency', 'power', 'npsh', 'speed', 'checks'];
+export function panelRem(phone: boolean): number {
+	return phone ? 5 : 5.5;
+}
 
-/** The chips' names. */
-export const CHIP_LABELS: Readonly<Record<ChipKey, string>> = {
-	efficiency: 'Efficiency',
-	power: 'Shaft power',
-	npsh: 'NPSH',
-	speed: 'Speed range',
-	checks: 'Design checks'
-};
+/** A folded panel's strip inside the plot (rem): its name and a faint preview of its curves. */
+export const STRIP_REM = 1.75;
 
-/** What was hidden before in this browser ([] where storage is refused or holds nothing). */
-export function loadHiddenPanels(): ChipKey[] {
+/**
+ * The chart's height (rem): the head panel's, plus each open panel's (panelRem) and each folded
+ * panel's strip (STRIP_REM). With panels below it, open or folded, the head is given 3 rem more on
+ * a desktop and 2.5 on a phone (the x axis's labels and the legend come once, under the lowest
+ * panel), so it is as tall whatever is folded.
+ */
+export function chartHeightRem(
+	panels: readonly PanelKey[],
+	phone: boolean,
+	folded: readonly PanelKey[] = []
+): number {
+	const open = panels.filter((p) => p !== 'head').length;
+	const head = (phone ? 16 : 18) + (open + folded.length ? (phone ? 2.5 : 3) : 0);
+	return head + open * panelRem(phone) + folded.length * STRIP_REM;
+}
+
+/** localStorage key of the panels the user folded (a per-browser choice, never project data). */
+export const HIDDEN_PANELS_KEY = 'opensolve-pipe:pump-chart-hidden-panels';
+const FOLD_KEYS: readonly FoldKey[] = ['efficiency', 'power', 'npsh'];
+
+/** What was folded before in this browser ([] where storage is refused or holds nothing). */
+export function loadFoldedPanels(): FoldKey[] {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(HIDDEN_PANELS_KEY) ?? '[]');
-		return Array.isArray(parsed) ? CHIP_KEYS.filter((p) => parsed.includes(p)) : [];
+		return Array.isArray(parsed) ? FOLD_KEYS.filter((p) => parsed.includes(p)) : [];
 	} catch {
 		return [];
 	}
 }
 
-/** Remember what is hidden; a refused write only loses the convenience. */
-export function saveHiddenPanels(hidden: readonly ChipKey[]): void {
+/** Remember what is folded; a refused write only loses the convenience. */
+export function saveFoldedPanels(folded: readonly FoldKey[]): void {
 	try {
-		if (hidden.length) localStorage.setItem(HIDDEN_PANELS_KEY, JSON.stringify(hidden));
+		if (folded.length) localStorage.setItem(HIDDEN_PANELS_KEY, JSON.stringify(folded));
 		else localStorage.removeItem(HIDDEN_PANELS_KEY);
 	} catch {
 		// Private modes and blocked site data refuse storage.

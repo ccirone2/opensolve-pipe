@@ -5,7 +5,8 @@ import { cellText, openCurveTable, resultsView, solveConverged } from './support
  * The pump chart's panels (proposal pump-chart.md §4), against the real app and API, on desktop
  * and on a phone: the pump example's efficiency, shaft-power and NPSH panels from the API's
  * curves, NPSHa along the computed system curve, the readout at the duty agreeing with the Pumps
- * table, a chip hiding a panel (remembered after a reload), and no sideways scrolling.
+ * table, a panel folded to its strip from its axis (remembered after a reload), and no sideways
+ * scrolling.
  */
 
 test('draws the efficiency, power and NPSH panels and reads them at the duty', async ({
@@ -24,9 +25,13 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	await expect(chart).toHaveAccessibleName(
 		/below, on the same flow axis: efficiency, shaft power, npsh/
 	);
-	const panels = figure.getByRole('group', { name: 'Panels' });
-	for (const name of ['Efficiency', 'Shaft power', 'NPSH'])
-		await expect(panels.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+	// Each panel open, folded from its axis (owner, 2026-12-20: the panels opened and folded inside
+	// the chart).
+	for (const name of ['efficiency', 'shaft power', 'npsh'])
+		await expect(figure.getByRole('button', { name: `Fold the ${name} panel` })).toHaveAttribute(
+			'aria-expanded',
+			'true'
+		);
 
 	// At the duty, the efficiency read from the chart is the table's (the duty is a sample's
 	// neighbour, so the drawn line agrees to the table's four figures within a few units).
@@ -63,8 +68,12 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	await page.keyboard.press('Escape');
 	await expect(readAt).toHaveText(/^At the duty /);
 
-	// Hiding a panel is remembered in this browser.
-	await panels.getByRole('button', { name: 'Shaft power' }).click();
+	// Folding a panel is remembered in this browser.
+	await figure.getByRole('button', { name: 'Fold the shaft power panel' }).click();
+	await expect(figure.getByRole('button', { name: 'Open the shaft power panel' })).toHaveAttribute(
+		'aria-expanded',
+		'false'
+	);
 	await expect(chart).toHaveAccessibleName(/below, on the same flow axis: efficiency, npsh/);
 	await figure.getByRole('button', { name: 'Show data table of the pump chart' }).click();
 	// Each curve table in its disclosure, opened first (proposal pumps-results-layout.md §9 S7).
@@ -81,7 +90,9 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	await page.reload();
 	await solveConverged(page);
 	const again = await resultsView(page, 'Pumps');
-	await expect(
-		again.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Shaft power' })
-	).toHaveAttribute('aria-pressed', 'false', { timeout: 30_000 });
+	await expect(again.getByRole('button', { name: 'Open the shaft power panel' })).toHaveAttribute(
+		'aria-expanded',
+		'false',
+		{ timeout: 30_000 }
+	);
 });

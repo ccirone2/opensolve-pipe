@@ -44,7 +44,12 @@
 	import { STALE_CHUNK_MESSAGE } from '$lib/utils/export/load';
 	import type { Chart as ChartInstance } from 'chart.js';
 	import { notLabelledNote, type NotLabelledPoint } from '$lib/utils/point-labels';
-	import type { CursorReading, PointLabelsDrawn } from '$lib/utils/pump-chart-config';
+	import type {
+		CursorReading,
+		LegendDrawn,
+		PanelsLaid,
+		PointLabelsDrawn
+	} from '$lib/utils/pump-chart-config';
 	import {
 		chartHeightRem,
 		chartNotes,
@@ -52,7 +57,7 @@
 		readoutRows,
 		bepPercent,
 		checksDrawn,
-		loadHiddenPanels,
+		loadFoldedPanels,
 		loadTableShown,
 		caseNamed,
 		caseStateWords,
@@ -61,15 +66,16 @@
 		offCasesNote,
 		otherCasesData,
 		pumpChartCases,
-		CHIP_LABELS,
 		PANEL_LABELS,
+		panelRem,
+		STRIP_REM,
 		pumpChartData,
 		pumpLine,
-		saveHiddenPanels,
+		saveFoldedPanels,
 		saveTableShown,
 		valueNotes,
 		type CaseNumber,
-		type ChipKey,
+		type FoldKey,
 		type OtherCaseInput,
 		type PanelKey,
 		type PumpChecksInput,
@@ -375,85 +381,67 @@
 	const loading = $derived(system?.status === 'loading');
 
 	/**
-	 * What the user hid (this browser), and what is shown: the head panel, the other panels with
-	 * data, and a speed-controlled pump's speed range.
+	 * The panels below the head that the user folded (this browser), and what is shown: the head
+	 * panel and the other panels with data, each open or folded to a strip inside the plot (owner,
+	 * 2026-12-20: "integrate the toggles into the chart area", then "take a fresh approach to how
+	 * to progressively disclose the different chart areas"). A speed-controlled pump's speed range
+	 * and the design checks' limits are always drawn; their legend entries hide each line or region
+	 * (the legend's buttons below).
 	 */
-	let hidden = $state<ChipKey[]>(loadHiddenPanels());
+	let foldedKeys = $state<FoldKey[]>(loadFoldedPanels());
 	const shown = $derived(
-		data.panels.filter((p): p is PanelKey => p === 'head' || !hidden.includes(p))
+		data.panels.filter((p): p is PanelKey => p === 'head' || !foldedKeys.includes(p))
 	);
-	const speedShown = $derived(!!data.facts.speedRange && !hidden.includes('speed'));
-	const checksShown = $derived(!!data.checks && !hidden.includes('checks'));
-	const chips = $derived([
-		...data.panels.filter((p): p is Exclude<PanelKey, 'head'> => p !== 'head'),
-		...(data.facts.speedRange ? (['speed'] as const) : []),
-		...(data.checks ? (['checks'] as const) : [])
-	]);
-	const isShown = (key: ChipKey) =>
-		key === 'speed' ? speedShown : key === 'checks' ? checksShown : shown.includes(key as PanelKey);
-	function togglePanel(key: ChipKey) {
-		hidden = hidden.includes(key) ? hidden.filter((p) => p !== key) : [...hidden, key];
-		saveHiddenPanels(hidden);
-	}
+	const folded = $derived(
+		data.panels.filter((p): p is FoldKey => p !== 'head' && foldedKeys.includes(p))
+	);
+	const speedShown = $derived(!!data.facts.speedRange);
+	const checksShown = $derived(!!data.checks);
 	/**
-	 * Room held at the figure's foot (px, below its last note) by the last chip pressed, so a chip
-	 * pressed with its pane at the end stays under the pointer too (review PUMPS-NITS-B1; below).
+	 * Room held at the figure's foot (px, below its last note) by the last panel opened or folded,
+	 * so the panel stays where it was pressed with the pane at its end too (review PUMPS-NITS-B1;
+	 * below).
 	 */
 	let tail = $state(0);
 	/**
-	 * The canvas held at a height by the last chip pressed with its pane at the top (leftover L9,
-	 * below): `px` its height then, `rem` the natural height (chartHeightRem) it was held against.
-	 * Applied only while the natural height is still that one, and never below it, so a new solve's
-	 * panels, a change across 640 px or a pump change (`{#key}` in PumpsView) drops it.
+	 * A panel opened or folded stays under the pointer (ui-guide, a press moves nothing under the
+	 * pointer; the owner's nits of 2026-11-12, item 1, docs/proposals/pumps-nits.md): its control is
+	 * on the canvas, at the panel's top, and every panel above it keeps its height (panelFloors'
+	 * `fixed`), so the canvas only grows or shrinks below that panel and nothing at or above its top
+	 * moves. At the pane's end the browser pulls the pane back to its new end as the canvas
+	 * shrinks (review PUMPS-NITS-B1): what it pulled is held as room at the figure's foot and
+	 * scrolled back, so the canvas stays put; each press sets it anew, and it goes as it is scrolled
+	 * out of sight below the pane (the effect below).
 	 */
-	let hold = $state<{ px: number; rem: number } | null>(null);
-	/**
-	 * A chip stays under the pointer (ui-guide, a press moves nothing under the pointer; the owner's
-	 * nits of 2026-11-12, item 1, docs/proposals/pumps-nits.md): a panel's chip makes the canvas
-	 * above it a panel taller or shorter (chartHeightRem), so once the press is drawn its scroller
-	 * scrolls by what the chip moved, as switchOverlay does; a press from the keyboard too. Where the
-	 * browser already kept it in place (scroll anchoring) it moved nothing, and nothing scrolls.
-	 *
-	 * At the pane's end the scroll cannot take it all (review PUMPS-NITS-B1): pressed off, a panel's
-	 * chip takes its note below the row as well as its panel above it, so the pane's range shrinks
-	 * by both and the browser pulls the pane back to its new end, leaving the row lower by the note.
-	 * What the scroll could not take is held as room at the figure's foot, where the note was, and
-	 * scrolled; each press sets it anew (an "on" press gives the note back), and it goes as it is
-	 * scrolled out of sight below the pane (the effect below). Where even that cannot hold the chip
-	 * (a pane too short to scroll) none is held.
-	 *
-	 * At the pane's top the scroll cannot take it either (docs/proposals/pumps-nits.md §11.4,
-	 * leftover L9): pressed off, a panel's chip lifts by its panel, and on a tall window the pane
-	 * cannot scroll up by all of it (112 px at its top, 52 at a scroll of 60 on the transfer example
-	 * at 1280×1400). What the scroll could not take is held as canvas height (`hold`, never below the
-	 * natural height), the panels shown sharing it, so the row stays where it was pressed; the next
-	 * press lets it go, and a press back on finds the canvas the height it then needs.
-	 */
-	async function pressChip(button: HTMLButtonElement, key: ChipKey) {
-		const before = button.getBoundingClientRect().top;
+	async function toggleFold(key: FoldKey, event: MouseEvent) {
+		const area = canvasArea;
+		const before = area?.getBoundingClientRect().top ?? 0;
+		const keyboard = event.detail === 0;
 		tail = 0;
-		hold = null;
-		togglePanel(key);
+		const opening = foldedKeys.includes(key);
+		foldedKeys = opening ? foldedKeys.filter((p) => p !== key) : [...foldedKeys, key];
+		saveFoldedPanels(foldedKeys);
 		await tick();
-		if (!button.isConnected) return;
-		/** Scroll by what the chip moved; what it is still off by. */
-		const follow = () => {
-			const moved = button.getBoundingClientRect().top - before;
-			if (Math.abs(moved) > 0.5) scrollerOf(button).scrollTop += moved;
-			return button.getBoundingClientRect().top - before;
-		};
-		const left = follow();
-		if (left < -0.5 && canvasArea) {
-			// Lifted, the pane at its top: the canvas keeps the height that holds the row.
-			hold = { px: Math.ceil(canvasArea.getBoundingClientRect().height - left), rem: heightRem };
-			await tick();
-			if (button.isConnected) follow();
-			return;
+		if (area?.isConnected) {
+			const moved = area.getBoundingClientRect().top - before;
+			if (Math.abs(moved) > 0.5) scrollerOf(area).scrollTop += moved;
+			const left = area.getBoundingClientRect().top - before;
+			if (left > 0.5) {
+				tail = Math.ceil(left);
+				await tick();
+				if (area.isConnected) {
+					scrollerOf(area).scrollTop += area.getBoundingClientRect().top - before;
+				}
+			}
 		}
-		if (left <= 0.5) return;
-		tail = Math.ceil(left);
-		await tick();
-		if (button.isConnected && follow() > 0.5) tail = 0;
+		// From the keyboard, the focus stays on the panel's control, which the press replaced: its
+		// strip once folded, its fold control once opened.
+		if (keyboard) {
+			await tick();
+			figure
+				?.querySelector<HTMLButtonElement>(`[data-panel-control="${key}"]`)
+				?.focus({ preventScroll: true });
+		}
 	}
 	// The room held goes as it leaves the pane's view below, as far as it is out of sight: what lies
 	// after it is out of sight too, so nothing in view moves and the pane is never pulled back.
@@ -475,17 +463,27 @@
 		return () => target.removeEventListener('scroll', trim);
 	});
 	const phone = mediaQuery('(max-width: 639px)');
-	const heightRem = $derived(chartHeightRem(shown, phone.current));
+	const heightRem = $derived(chartHeightRem(shown, phone.current, folded));
 	/** The root font's size in px: a rem as the canvas's height is drawn. */
 	const rootFontPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+	/** The canvas's height: the panels' (rem), each open panel and strip at its own height. */
+	const canvasHeight = $derived(`${heightRem}rem`);
+	/** Where the last drawing on screen laid the panels (their controls go over them). */
+	let panelsLaid = $state.raw<PanelsLaid | null>(null);
+	/** The canvas legend's entries as last drawn (each one a button over it). */
+	let legendLaid = $state.raw<LegendDrawn | null>(null);
 	/**
-	 * The canvas's height: the panels' natural one (rem), or a chip's hold where it still applies,
-	 * never below the natural height in px (leftover L9).
+	 * A button over each legend entry that names datasets, named by its whole words: a wrapped
+	 * entry's later rows (no swatch) add theirs to its first's, and get a button for the pointer
+	 * only.
 	 */
-	const canvasHeight = $derived(
-		hold && hold.rem === heightRem
-			? `${Math.max(hold.px, heightRem * rootFontPx())}px`
-			: `${heightRem}rem`
+	const legendButtons = $derived(
+		(legendLaid?.entries ?? []).flatMap((entry, k, all) => {
+			if (!entry.datasets.some((i) => i >= 0)) return [];
+			let name = entry.text;
+			for (let j = k + 1; j < all.length && !all[j]!.swatch; j++) name += ` ${all[j]!.text}`;
+			return [{ ...entry, name, k }];
+		})
 	);
 
 	/** The flow the readout reads (display unit): the pointer's or the slider's, else the duty. */
@@ -496,7 +494,6 @@
 	const bepAt = $derived(bepPercent(data, readAt));
 	/** The readout's rows: every field always there, its value where a line is drawn (readoutRows). */
 	const rows = $derived(readoutRows(data, readAt));
-	/** The chips that are not a panel's (their rows hold those): the speed range, the checks. */
 	const xMax = $derived(
 		Math.max(
 			0,
@@ -535,6 +532,12 @@
 	 * flow read, and a dot on each line at the cursor; never in the image.
 	 */
 	let readingNow: CursorReading | null = null;
+	/** A folded panel's value's name beside its strip. */
+	const STRIP_NAMES: Readonly<Record<FoldKey, string>> = {
+		efficiency: 'Efficiency',
+		power: 'Power',
+		npsh: 'NPSH margin'
+	};
 	const READING_AXES: Readonly<Record<PanelKey, string>> = {
 		head: 'y',
 		efficiency: 'yEfficiency',
@@ -567,9 +570,56 @@
 										: {})
 								}))
 							}))
+							.concat(
+								// A folded panel's one value, level with its strip: efficiency, shaft power, the
+								// NPSH margin.
+								rows
+									.filter((row): row is typeof row & { panel: FoldKey } =>
+										folded.includes(row.panel as FoldKey)
+									)
+									.map((row) => {
+										const field = row.fields.find((f) => f.key === 'npshMargin') ?? row.fields[0]!;
+										return {
+											axis: READING_AXES[row.panel],
+											strip: true,
+											items: [
+												{
+													label: STRIP_NAMES[row.panel],
+													text: field.value === null ? '—' : readValue(field),
+													y: null
+												}
+											]
+										};
+									})
+							)
 					};
 		drawnChart?.draw();
 	});
+	/**
+	 * A legend entry's button pressed: what it names hidden, or shown where all of it is hidden (a
+	 * collapsed entry's datasets together, as the canvas legend's own click; legendClick).
+	 */
+	function toggleLegend(datasets: readonly number[]) {
+		const chart = drawnChart;
+		if (!chart) return;
+		const indices = datasets.filter((i) => i >= 0 && i < chart.data.datasets.length);
+		const show = indices.every((i) => !chart.isDatasetVisible(i));
+		for (const i of indices) chart.setDatasetVisibility(i, show);
+		chart.update();
+	}
+	/**
+	 * The head panel's card of values on a canvas too narrow for the reading's column (px from the
+	 * panel's top to the card's foot: pump-chart-config's flowLines), so Back to the duty stands
+	 * under it.
+	 */
+	const headCardPx = $derived(
+		4 +
+			6 +
+			17 *
+				(1 +
+					(bepAt !== null ? 1 : 0) +
+					(rows.find((row) => row.panel === 'head')?.fields.length ?? 0))
+	);
 	function pointerRead(event: PointerEvent) {
 		const chart = drawnChart;
 		const scale = chart?.scales.x;
@@ -856,6 +906,12 @@
 		const speed = speedText;
 		const drawnCases = otherData;
 		const panels = shown;
+		const strips = folded;
+		const root = rootFontPx();
+		const panelPx = {
+			panel: panelRem(phone.current) * root,
+			strip: STRIP_REM * root
+		};
 		const speedRange = speedShown;
 		const checkLimits = checksShown;
 		// A phone's screen: each ring labelled by its number alone (the list names it; rule 4).
@@ -886,14 +942,23 @@
 						legendLabels: Chart.defaults.plugins.legend.labels.generateLabels,
 						format: fmt,
 						panels,
+						folded: strips,
+						panelPx,
+						onpanels: (laid) => (panelsLaid = laid),
 						speedRange,
 						checks: checkLimits,
 						compactLabels: compact,
 						cursor: () => cursorNow,
 						cursorReading: () => readingNow,
 						onlabels: (placed) => ringsDrawn(element, d, drawnCases, placed),
-						// The canvas legend as laid out, for measuring the layout (leftovers L16 to L18).
-						onlegend: (laid) => (element.dataset.legend = JSON.stringify(laid)),
+						// The canvas legend as laid out, for measuring the layout (leftovers L16 to L18) and
+						// for its buttons, kept when it changes (a drawing per hover).
+						onlegend: (laid) => {
+							const text = JSON.stringify(laid);
+							if (element.dataset.legend === text) return;
+							element.dataset.legend = text;
+							legendLaid = laid;
+						},
 						// The system curves' vertical parts as drawn (open-defects-2.md C1).
 						onrays: (rays) => (element.dataset.systemRays = JSON.stringify(rays))
 					})
@@ -1044,68 +1109,120 @@
 			{STALE_CHUNK_MESSAGE} The table below lists its points.
 		</p>
 	{:else if !unavailable}
-		{#if chips.length || data.operating}
-			<!-- The chart's toggles, on the chart (owner, 2026-12-20: "remove the rows, integrate the
-				toggles into the chart area to show/hide the different chart components"): one slim bar
-				over the plot, the panels' toggles, then the chips that are not a panel's after a rule,
-				and Back to the duty at its end, kept in place while not needed (invisible, out of the
-				accessibility tree), so nothing on the bar moves as it comes and goes. One group, so a
-				press of any chip moves none of them (ui-guide, Toggle chips). -->
-			<div class="flex flex-wrap items-center gap-1.5" data-pump-toolbar>
-				{#if chips.length}
-					<div role="group" aria-label="Panels" class="flex flex-wrap items-center gap-1.5">
-						{#each chips as chip, i (chip)}
-							{@const on = isShown(chip)}
-							{#if i > 0 && (chip === 'speed' || chip === 'checks') && chips[i - 1] !== 'speed' && chips[i - 1] !== 'checks'}<span
-									class="mx-1 h-4 w-px bg-slate-200"
-									aria-hidden="true"
-								></span>{/if}
+		<!--
+			The chart and its controls on it (owner, 2026-12-20: "integrate the toggles into the chart
+			area", then "take a fresh approach to how to progressively disclose the different chart
+			areas"): each panel below the head opens from its strip and folds from its axis, each legend
+			entry hides or shows what it names, and Back to the duty stands in the reading's column. The
+			controls are buttons over the canvas, beside its image (an image's children are not read),
+			placed where the last drawing laid out its panels and its legend.
+		-->
+		<div class="relative">
+			<div
+				bind:this={canvasArea}
+				class="relative w-full touch-pan-y"
+				style:height={canvasHeight}
+				role="img"
+				aria-label={summary}
+				aria-busy={loading}
+				onpointermove={pointerRead}
+				onpointerdown={pointerRead}
+				onpointerleave={(event) => {
+					// A mouse that leaves the chart gives the readout back to the duty; a touch stays where
+					// it was lifted (its leave comes with the lift), with Back to the duty.
+					if (event.pointerType === 'mouse') cursor = null;
+				}}
+			>
+				<canvas bind:this={canvas} aria-hidden="true"></canvas>
+			</div>
+			{#if drawn && panelsLaid}
+				{@const plot = panelsLaid.plot}
+				<div class="pointer-events-none absolute inset-0" data-chart-controls>
+					{#each panelsLaid.panels as panel (panel.key)}
+						{#if panel.key !== 'head' && panel.folded}
+							<!-- A folded panel's strip, the whole band a button: its name and the chevron that
+								opens it at its left, over the strip's faint curves. -->
+							<button
+								type="button"
+								class="group pointer-events-auto absolute flex items-center rounded-sm text-left outline-offset-1 hover:bg-blue-50/60"
+								style:left="0px"
+								style:top="{panel.top}px"
+								style:width="{plot.right}px"
+								style:height="{panel.bottom - panel.top}px"
+								aria-expanded="false"
+								aria-label="Open the {PANEL_LABELS[panel.key].toLowerCase()} panel"
+								data-panel-control={panel.key}
+								onclick={(event) => void toggleFold(panel.key as FoldKey, event)}
+							>
+								<span
+									class="absolute inline-flex items-center gap-1 rounded-sm bg-white/85 px-1.5 text-xs font-medium text-slate-600 group-hover:text-blue-800"
+									style:left="{plot.left + 6}px"
+									><Icon name="down" class="size-3.5" />{PANEL_LABELS[panel.key]}</span
+								>
+							</button>
+						{:else if panel.key !== 'head'}
+							<!-- An open panel's axis, the whole of it a button that folds the panel, its chevron
+								at its top. -->
+							<button
+								type="button"
+								class="group pointer-events-auto absolute rounded-sm outline-offset-1 hover:bg-slate-100/70"
+								style:left="0px"
+								style:top="{panel.top}px"
+								style:width="{Math.max(0, plot.left - 2)}px"
+								style:height="{panel.bottom - panel.top}px"
+								aria-expanded="true"
+								aria-label="Fold the {PANEL_LABELS[panel.key].toLowerCase()} panel"
+								data-panel-control={panel.key}
+								onclick={(event) => void toggleFold(panel.key as FoldKey, event)}
+							>
+								<Icon
+									name="up"
+									class="absolute top-0.5 left-0.5 size-3.5 text-slate-400 group-hover:text-slate-700"
+								/>
+							</button>
+						{/if}
+					{/each}
+					{#each legendButtons as entry (entry.k)}
+						<!-- A legend entry: hides or shows what it names (its datasets, every one of a
+									collapsed entry's); a wrapped entry's later rows repeat its first's button for the
+									pointer only. -->
+						<button
+							type="button"
+							class="pointer-events-auto absolute rounded-sm outline-offset-1 hover:bg-slate-100/60"
+							style:left="{entry.box.left}px"
+							style:top="{entry.box.top}px"
+							style:width="{entry.box.right - entry.box.left}px"
+							style:height="{entry.box.bottom - entry.box.top}px"
+							aria-pressed={!entry.hidden}
+							aria-label={entry.name}
+							aria-hidden={entry.swatch ? undefined : true}
+							tabindex={entry.swatch ? undefined : -1}
+							data-legend-control
+							onclick={() => toggleLegend(entry.datasets)}
+						></button>
+					{/each}
+					{#if data.operating && xMax > 0}
+						{@const head = panelsLaid.panels.find((p) => p.key === 'head')}
+						{#if head}
 							<button
 								type="button"
 								class={[
-									'btn btn-tight gap-1.5 px-2.5',
-									on && 'border-blue-700 bg-blue-50 text-blue-900 hover:bg-blue-100'
+									'btn btn-quiet btn-tight pointer-events-auto absolute px-2 text-xs text-blue-800',
+									cursor === null && 'invisible'
 								]}
-								aria-pressed={on}
-								onclick={(event) => void pressChip(event.currentTarget, chip)}
-								><Icon
-									name={on ? 'box-check' : 'box'}
-									class={['size-4 shrink-0', on ? 'text-blue-700' : 'text-slate-500']}
-								/>{CHIP_LABELS[chip]}</button
+								style:left={panelsLaid.gutter ? `${plot.right + 8}px` : undefined}
+								style:right={panelsLaid.gutter ? undefined : `calc(100% - ${plot.right - 4}px)`}
+								style:top={panelsLaid.gutter
+									? `${head.bottom - 34}px`
+									: `${head.top + headCardPx + 8}px`}
+								aria-hidden={cursor === null}
+								tabindex={cursor === null ? -1 : undefined}
+								onclick={backToDuty}>Back to the duty</button
 							>
-						{/each}
-					</div>
-				{/if}
-				{#if data.operating && xMax > 0}
-					<button
-						type="button"
-						class={[
-							'btn btn-quiet btn-tight ml-auto px-2 text-blue-800',
-							cursor === null && 'invisible'
-						]}
-						aria-hidden={cursor === null}
-						tabindex={cursor === null ? -1 : undefined}
-						onclick={backToDuty}>Back to the duty</button
-					>
-				{/if}
-			</div>
-		{/if}
-		<div
-			bind:this={canvasArea}
-			class="relative w-full touch-pan-y"
-			style:height={canvasHeight}
-			role="img"
-			aria-label={summary}
-			aria-busy={loading}
-			onpointermove={pointerRead}
-			onpointerdown={pointerRead}
-			onpointerleave={(event) => {
-				// A mouse that leaves the chart gives the readout back to the duty; a touch stays where
-				// it was lifted (its leave comes with the lift), with Back to the duty.
-				if (event.pointerType === 'mouse') cursor = null;
-			}}
-		>
-			<canvas bind:this={canvas} aria-hidden="true"></canvas>
+						{/if}
+					{/if}
+				</div>
+			{/if}
 		</div>
 		{#if xMax > 0}
 			<!-- The reading for screen readers (owner, 2026-12-20: the rows under the chart removed,

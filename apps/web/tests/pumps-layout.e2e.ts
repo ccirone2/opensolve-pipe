@@ -8297,119 +8297,121 @@ test('S8 second check: “Also show the other cases’ system curves” stays un
 // ---- The owner's nits of 2026-11-12 (docs/proposals/pumps-nits.md) ------------------------------
 
 /**
- * The pump chart's Show row as read for a press (pumps-nits.md item 1): each chip's box, the row's
- * height, the slider's top under it, and the chip at the point pressed.
+ * The pump chart's panel controls as read for a press (pumps-nits.md item 1; owner, 2026-12-20:
+ * the panels opened and folded inside the chart): the canvas's top, each panel's control (an open
+ * panel's axis, a folded one's strip) with its top and whether its panel is open, and the panel
+ * whose control is at the point pressed.
  */
-function readChips(group: Element, point: { x: number; y: number }) {
-	const slider = group.closest('figure')!.querySelector('input[type="range"]');
+function readPanelControls(figure: Element, point: { x: number; y: number }) {
 	return {
-		row: group.getBoundingClientRect().height,
-		chips: [...group.querySelectorAll('button')].map((b) => {
-			const r = b.getBoundingClientRect();
-			return { name: b.textContent!.trim(), top: r.top, left: r.left, width: r.width };
-		}),
-		slider: slider ? slider.getBoundingClientRect().top : null,
-		hit: document.elementFromPoint(point.x, point.y)?.closest('button')?.textContent?.trim() ?? null
+		canvas: figure.querySelector('[role="img"]')!.getBoundingClientRect().top,
+		controls: [...figure.querySelectorAll('[data-panel-control]')].map((b) => ({
+			key: b.getAttribute('data-panel-control')!,
+			top: b.getBoundingClientRect().top,
+			open: b.getAttribute('aria-expanded') === 'true'
+		})),
+		hit:
+			document
+				.elementFromPoint(point.x, point.y)
+				?.closest('[data-panel-control]')
+				?.getAttribute('data-panel-control') ?? null
 	};
 }
 
-test('Nits item 1: no press of a Show chip moves a chip, its row or the slider under it, by pointer or key, at 1280, 390 and 320 px (pumps-nits.md item 1; ui-guide, toggle chips; a press moves nothing under the pointer)', async ({
+/**
+ * Presses a panel's control, `key`'s, at a point 6 px inside its top-left corner (inside both an
+ * open panel's axis and a folded panel's strip), by pointer or key, and checks that nothing at or
+ * above that panel moved and its control, the other one now, is still at the point pressed.
+ */
+async function pressPanelControl(
+	page: Page,
+	figure: Locator,
+	key: string,
+	what: string,
+	{ by = 'pointer', isMobile = false }: { by?: 'pointer' | 'key'; isMobile?: boolean } = {}
+) {
+	const soft = expect.configure({ soft: true });
+	const control = figure.locator(`[data-panel-control="${key}"]`);
+	const open = (await control.getAttribute('aria-expanded')) === 'true';
+	const r = (await control.boundingBox())!;
+	const point = { x: r.x + 6, y: r.y + 6 };
+	const before = await figure.evaluate(readPanelControls, point);
+	const where = `${key} ${open ? 'folded' : 'opened'} by ${by} ${what} at ${sizeOf(page)}`;
+	expect(before.hit, `the control at the point pressed, ${where}`).toBe(key);
+	if (by === 'key') {
+		await control.focus();
+		await page.keyboard.press('Space');
+	} else if (isMobile) await page.touchscreen.tap(point.x, point.y);
+	else await page.mouse.click(point.x, point.y);
+	await expect(control).toHaveAttribute('aria-expanded', open ? 'false' : 'true');
+	await page.waitForTimeout(300);
+	const after = await figure.evaluate(readPanelControls, point);
+	console.log(
+		`${where}: the canvas ${before.canvas} -> ${after.canvas}; controls ${JSON.stringify(before.controls)} -> ${JSON.stringify(after.controls)}`
+	);
+	soft(Math.abs(after.canvas - before.canvas), `the canvas's top, ${where}`).toBeLessThanOrEqual(
+		0.5
+	);
+	const at = before.controls.find((c) => c.key === key)!.top;
+	for (const b of before.controls.filter((c) => c.top <= at + 0.5)) {
+		const a = after.controls.find((c) => c.key === b.key)!;
+		soft(Math.abs(a.top - b.top), `${b.key}'s control's top, ${where}`).toBeLessThanOrEqual(0.5);
+	}
+	soft(after.hit, `the control still at the point pressed, ${where}`).toBe(key);
+	if (by === 'key') {
+		soft(
+			await control.evaluate((el) => el === document.activeElement),
+			`the focus on its control, ${where}`
+		).toBe(true);
+	}
+}
+
+test('Nits item 1: no panel folded to its strip or opened again moves the canvas, the panels above it or its own top, by pointer or key, at 1280, 390 and 320 px (pumps-nits.md item 1; owner, 2026-12-20; ui-guide, a press moves nothing under the pointer)', async ({
 	page,
 	isMobile
 }) => {
 	test.setTimeout(300_000);
-	const soft = expect.configure({ soft: true });
 	await oneOff(page);
 	const figure = await pumpFigure(page);
-	const group = figure.getByRole('group', { name: 'Panels' });
-	const chips = group.getByRole('button');
-	// Three panel chips, whose presses make the canvas above a panel taller or shorter (96 px on a
-	// phone, 112 on a desktop: chartHeightRem), and Design checks, the fourth: on 673d266 a chip
-	// pressed off lost its check and 24 px of width, so the row's wrap changed (§15 item 42: 3 rows
-	// at 320×640, 2 at 390×844 and 1280×800).
-	await expect(chips).toHaveText(['Efficiency', 'Shaft power', 'NPSH', 'Design checks']);
+	// Each panel below the head, open, folded from its axis: the one-off's design checks on, so
+	// the legend keeps the check's entries of a folded panel (no rows rewrap, the head keeps its
+	// height).
+	await expect(figure.locator('[data-panel-control]')).toHaveCount(3);
 	const viewport = page.viewportSize()!;
 	const sizes = isMobile ? [viewport, { width: 320, height: 640 }] : [viewport];
-	const pressAt = async (i: number, where: string, by: 'pointer' | 'key' = 'pointer') => {
-		const chip = chips.nth(i);
-		const was = await chip.getAttribute('aria-pressed');
-		const r = (await chip.boundingBox())!;
-		const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-		const before = await group.evaluate(readChips, point);
-		const what = `${before.chips[i]!.name} pressed ${was === 'true' ? 'off' : 'on'} by ${by} ${where} at ${sizeOf(page)}`;
-		expect(before.hit, `the chip at the point pressed, ${what}`).toBe(before.chips[i]!.name);
-		if (by === 'key') {
-			await chip.focus();
-			await page.keyboard.press('Space');
-		} else if (isMobile) await page.touchscreen.tap(point.x, point.y);
-		else await page.mouse.click(point.x, point.y);
-		await expect(chip).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
-		await page.waitForTimeout(300);
-		const after = await group.evaluate(readChips, point);
-		console.log(
-			`${what}: row ${before.row} -> ${after.row}; tops ${before.chips.map((c) => c.top).join(' ')} -> ${after.chips.map((c) => c.top).join(' ')}; lefts ${before.chips.map((c) => c.left).join(' ')} -> ${after.chips.map((c) => c.left).join(' ')}; widths ${before.chips.map((c) => c.width).join(' ')} -> ${after.chips.map((c) => c.width).join(' ')}`
-		);
-		soft(after.row, `the row's height, ${what}`).toBe(before.row);
-		for (const [k, c] of after.chips.entries()) {
-			const b = before.chips[k]!;
-			soft(Math.abs(c.top - b.top), `${c.name}'s top, ${what}`).toBeLessThanOrEqual(0.5);
-			soft(Math.abs(c.left - b.left), `${c.name}'s left, ${what}`).toBeLessThanOrEqual(0.5);
-			soft(Math.abs(c.width - b.width), `${c.name}'s width, ${what}`).toBeLessThanOrEqual(0.5);
-		}
-		soft(Math.abs(after.slider! - before.slider!), `the slider's top, ${what}`).toBeLessThanOrEqual(
-			0.5
-		);
-		soft(after.hit, `the chip still under the point pressed, ${what}`).toBe(before.chips[i]!.name);
-	};
 	for (const size of sizes) {
 		await page.setViewportSize(size);
 		await settle(page, 1000);
-		// Each chip off in turn, then on in turn, the row in the middle of the pane as a user
-		// reading the chart reaches it; then a panel's chip off and on from the keyboard.
+		// Each panel folded in turn, then opened in turn, the chart in the middle of the pane as a
+		// user reading it reaches it; then a panel folded and opened from the keyboard.
 		const centred = async () => {
-			await group.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+			await figure.getByRole('img').evaluate((el) => el.scrollIntoView({ block: 'center' }));
 			await page.waitForTimeout(200);
 		};
-		for (const i of [0, 1, 2, 3, 0, 1, 2, 3]) {
+		for (const key of ['efficiency', 'power', 'npsh', 'efficiency', 'power', 'npsh']) {
 			await centred();
-			await pressAt(i, '(the row centred)');
+			await pressPanelControl(page, figure, key, '(the chart centred)', { isMobile });
 		}
 		for (const turn of [1, 2]) {
 			await centred();
-			await pressAt(1, `(the row centred, turn ${turn})`, 'key');
-		}
-		// The canvas as near the pane's top as keeps the first chip in view: its row at the pane's
-		// foot, the canvas above it nearly whole (at the project's size): where the browser's own
-		// scroll anchoring holds the canvas, not the row. Since the reading block (owner,
-		// 2026-12-20), the first chip sits under the flow read and the head's row, 72 px below the
-		// canvas, so the canvas at the pane's very top leaves it below the pane at 1280×800 and
-		// 390×844 (its centre 786 px down at 1280×800, the pane ending at 800).
-		if (size !== viewport) continue;
-		for (const turn of [1, 2]) {
-			await chips.nth(0).evaluate((el) => el.scrollIntoView({ block: 'end' }));
-			await page.waitForTimeout(200);
-			await pressAt(0, `(the first chip at the pane’s foot, the canvas above it, turn ${turn})`);
+			await pressPanelControl(page, figure, 'power', `(the chart centred, turn ${turn})`, {
+				by: 'key'
+			});
 		}
 	}
 	await page.setViewportSize(viewport);
 });
 
-test('Nits item 1, the pane at its end: no press of a Show chip moves a chip, its row or the slider under it, though a panel’s note below the row goes with its panel, at 1280×800 and 1280×1000 (pumps-nits.md item 1; review PUMPS-NITS-B1)', async ({
+test('Nits item 1, the pane at its end: no panel folded or opened again moves the canvas or the panels above it, the room the pane lost held at the figure’s foot, at 1280×800 and 1280×1000 (pumps-nits.md item 1; review PUMPS-NITS-B1)', async ({
 	page,
 	isMobile
 }) => {
-	test.skip(
-		isMobile,
-		'On a phone the Show row is not in view at the end of the pane (review PUMPS-NITS-B1: 390×844, 360×740 and 320×640, four projects)'
-	);
+	test.skip(isMobile, 'Desktop only: the review found it at the pane’s end on a desktop');
 	test.setTimeout(300_000);
 	const soft = expect.configure({ soft: true });
-	// The examples where the review found it, each with its Show row in view at the pane's end:
-	// pressed off, a panel's chip takes its panel from the canvas above the row and its note from
-	// below it, so the pane's range shrinks by both and the browser pulls the pane back to its new
-	// end. On 9016510 that left the row lower by the note: Shaft power 36 px and NPSH 20 px on the
-	// transfer example, 52 and 56 px on the condenser's, the first and the last with the canvas
-	// then under the point pressed.
+	// Folded, a panel takes its height less its strip's from the canvas, so the pane's range
+	// shrinks and the browser pulls the pane back to its new end: what it pulled is held as room
+	// at the figure's foot.
 	for (const { example, project, size } of [
 		{
 			example: 'the transfer example',
@@ -8428,90 +8430,54 @@ test('Nits item 1, the pane at its end: no press of a Show chip moves a chip, it
 		await solveConverged(page);
 		const figure = await pumpFigure(page);
 		await settle(page, 1000);
-		const group = figure.getByRole('group', { name: 'Panels' });
-		const chips = group.getByRole('button');
-		await expect(chips).toHaveText(['Efficiency', 'Shaft power', 'NPSH']);
-		/**
-		 * Below the Show row (leftover L8): the figure's words and lines under the row, px, less the
-		 * room held at its foot, and that room.
-		 */
-		const below = () =>
-			figure.evaluate((el, row) => {
-				const room = parseFloat(getComputedStyle(el).paddingBottom);
-				const r = el.querySelector(`[role="group"][aria-label="${row}"]`)!;
-				return {
-					content: el.getBoundingClientRect().bottom - room - r.getBoundingClientRect().bottom,
-					room
-				};
-			}, 'Panels');
-		const pressAt = async (
-			i: number,
-			where: string,
-			by: 'pointer' | 'key' = 'pointer',
-			againOn = false
-		) => {
+		await expect(figure.locator('[data-panel-control]')).toHaveCount(3);
+		const room = () => figure.evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+		const atEnd = async () => {
 			await scrollPane(page, { to: 1e7 });
 			await page.waitForTimeout(100);
-			const chip = chips.nth(i);
-			const was = await chip.getAttribute('aria-pressed');
-			const r = (await chip.boundingBox())!;
-			const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-			const before = await group.evaluate(readChips, point);
-			const what = `${before.chips[i]!.name} pressed ${was === 'true' ? 'off' : 'on'} by ${by} ${where}, ${example} at ${sizeOf(page)}`;
-			expect(before.hit, `the chip at the point pressed, ${what}`).toBe(before.chips[i]!.name);
-			const underBefore = await below();
-			if (by === 'key') {
-				await chip.focus();
-				await page.keyboard.press('Space');
-			} else await page.mouse.click(point.x, point.y);
-			await expect(chip).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
-			await page.waitForTimeout(300);
-			const after = await group.evaluate(readChips, point);
-			// The room held at the figure's foot, the blank band a press can leave at the pane's end
-			// (leftover L8, left: pumps-nits.md §11.4): a press resets it, so the row keeps still
-			// only with room for all that left the pane's range below it, its notes and readout lines
-			// and the room held before. Never more than that; none after a chip pressed back on
-			// straight after its own off press.
-			const underAfter = await below();
-			const left = underBefore.content - underAfter.content + underBefore.room;
-			console.log(
-				`${what}: tops ${before.chips.map((c) => c.top).join(' ')} -> ${after.chips.map((c) => c.top).join(' ')}; at the point ${after.hit}; below the row ${underBefore.content} -> ${underAfter.content} px, the room held ${underBefore.room} -> ${underAfter.room} px`
-			);
-			soft(
-				underAfter.room,
-				`the room held, no more than what left below the row, ${what}`
-			).toBeLessThanOrEqual(Math.max(0, Math.ceil(left)));
-			if (againOn) soft(underAfter.room, `no room held, pressed back on, ${what}`).toBe(0);
-			soft(after.row, `the row's height, ${what}`).toBe(before.row);
-			for (const [k, c] of after.chips.entries()) {
-				const b = before.chips[k]!;
-				soft(Math.abs(c.top - b.top), `${c.name}'s top, ${what}`).toBeLessThanOrEqual(0.5);
-				soft(Math.abs(c.left - b.left), `${c.name}'s left, ${what}`).toBeLessThanOrEqual(0.5);
-			}
-			soft(
-				Math.abs(after.slider! - before.slider!),
-				`the slider's top, ${what}`
-			).toBeLessThanOrEqual(0.5);
-			soft(after.hit, `the chip still under the point pressed, ${what}`).toBe(
-				before.chips[i]!.name
-			);
 		};
-		// Each chip off in turn, then on in turn, the pane at its end before each press; then Shaft
-		// power off and on from the keyboard.
-		for (const i of [0, 1, 2, 0, 1, 2]) await pressAt(i, '(the pane at its end)');
+		// Each panel folded in turn, then opened in turn, the pane at its end before each press,
+		// where its control is in view; then Shaft power folded and opened from the keyboard.
+		for (const key of ['efficiency', 'power', 'npsh', 'efficiency', 'power', 'npsh']) {
+			await atEnd();
+			const r = await figure.locator(`[data-panel-control="${key}"]`).boundingBox();
+			if (!r || r.y < 0) continue;
+			await pressPanelControl(page, figure, key, `(the pane at its end), ${example}`);
+		}
 		for (const turn of [1, 2]) {
-			await pressAt(1, `(the pane at its end, turn ${turn})`, 'key', turn === 2);
+			await atEnd();
+			await pressPanelControl(
+				page,
+				figure,
+				'power',
+				`(the pane at its end, turn ${turn}), ${example}`,
+				{
+					by: 'key'
+				}
+			);
 		}
 		// What a press held below the chart's notes goes once it is scrolled out of sight below the
 		// pane, so no blank band is left at the chart's foot.
-		await pressAt(1, '(the pane at its end, then scrolled to its top)');
+		await atEnd();
+		await pressPanelControl(
+			page,
+			figure,
+			'power',
+			`(the pane at its end, then scrolled), ${example}`
+		);
 		await scrollPane(page, { to: 0 });
 		await page.waitForTimeout(150);
-		soft(
-			await figure.evaluate((el) => getComputedStyle(el).paddingBottom),
-			`the room held below the chart's notes once out of sight, ${example}`
-		).toBe('0px');
-		await pressAt(1, '(the pane at its end, after it was scrolled to its top)', 'pointer', true);
+		soft(await room(), `the room held below the chart's notes once out of sight, ${example}`).toBe(
+			0
+		);
+		await atEnd();
+		await pressPanelControl(
+			page,
+			figure,
+			'power',
+			`(the pane at its end, opened again), ${example}`
+		);
+		soft(await room(), `no room held, a panel opened, ${example}`).toBe(0);
 	}
 });
 
@@ -8526,97 +8492,6 @@ async function paneScrollTop(page: Page): Promise<number | null> {
 		return null;
 	});
 }
-
-test('Nits item 1, the pane at its top on a tall window: no press of a Show chip moves a chip, its row or the slider under it, the canvas holding what the pane cannot scroll by, at 1280×1560 (pumps-nits.md §11.4, leftover L9)', async ({
-	page,
-	isMobile
-}) => {
-	test.skip(
-		isMobile,
-		'Desktop only, as the pane-at-its-end test (review PUMPS-NITS-B1): a phone’s window is never taller than the pane needs to scroll by a panel'
-	);
-	test.setTimeout(300_000);
-	const soft = expect.configure({ soft: true });
-	// The transfer example on a tall window, where the pane at its top cannot scroll up by a panel:
-	// on 21230f0 Efficiency off lifted the Show row 112 px at the pane's top and 52 px at a scroll
-	// of 60 (design B's measure; the tall-window limit of pumps-nits.md §4.5).
-	// 1,560 px high, not 1,400 as first written: since the reading block (owner, 2026-12-20) the
-	// chips stand one under another, the third's centre 1,486 px down with the pane at its top
-	// (CI, 1280×1400), so at 1,400 only the first was in view to press.
-	await page.setViewportSize({ width: 1280, height: 1560 });
-	await page.goto('/');
-	await open(page, pumpTransferExample());
-	await solveConverged(page);
-	const figure = await pumpFigure(page);
-	await settle(page, 1000);
-	const group = figure.getByRole('group', { name: 'Panels' });
-	const chips = group.getByRole('button');
-	await expect(chips).toHaveText(['Efficiency', 'Shaft power', 'NPSH']);
-	const canvas = figure.locator('[role="img"]');
-	const readCanvas = () =>
-		canvas.evaluate((el) => ({
-			height: el.getBoundingClientRect().height,
-			style: (el as HTMLElement).style.height
-		}));
-	// Every panel shown: the canvas's natural height (chartHeightRem), in rem.
-	const natural = await readCanvas();
-	expect(natural.style).toMatch(/rem$/);
-	const pressAt = async (i: number, where: string, by: 'pointer' | 'key' = 'pointer') => {
-		const chip = chips.nth(i);
-		const was = await chip.getAttribute('aria-pressed');
-		const r = (await chip.boundingBox())!;
-		const point = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-		const before = await group.evaluate(readChips, point);
-		const what = `${before.chips[i]!.name} pressed ${was === 'true' ? 'off' : 'on'} by ${by} ${where}`;
-		expect(before.hit, `the chip at the point pressed, ${what}`).toBe(before.chips[i]!.name);
-		if (by === 'key') {
-			await chip.focus();
-			await page.keyboard.press('Space');
-		} else await page.mouse.click(point.x, point.y);
-		await expect(chip).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
-		await page.waitForTimeout(300);
-		const after = await group.evaluate(readChips, point);
-		console.log(
-			`${what}: tops ${before.chips.map((c) => c.top).join(' ')} -> ${after.chips.map((c) => c.top).join(' ')}; the pane at ${await paneScrollTop(page)}; the canvas ${JSON.stringify(await readCanvas())}`
-		);
-		soft(after.row, `the row's height, ${what}`).toBe(before.row);
-		for (const [k, c] of after.chips.entries()) {
-			const b = before.chips[k]!;
-			soft(Math.abs(c.top - b.top), `${c.name}'s top, ${what}`).toBeLessThanOrEqual(0.5);
-			soft(Math.abs(c.left - b.left), `${c.name}'s left, ${what}`).toBeLessThanOrEqual(0.5);
-			soft(Math.abs(c.width - b.width), `${c.name}'s width, ${what}`).toBeLessThanOrEqual(0.5);
-		}
-		soft(Math.abs(after.slider! - before.slider!), `the slider's top, ${what}`).toBeLessThanOrEqual(
-			0.5
-		);
-		soft(after.hit, `the chip still under the point pressed, ${what}`).toBe(before.chips[i]!.name);
-	};
-	/** Pressed back on: the canvas at its natural height again, the pane at its scroll again. */
-	const restored = async (start: number, where: string) => {
-		const now = await readCanvas();
-		soft(
-			Math.abs(now.height - natural.height),
-			`the canvas's height, ${where}`
-		).toBeLessThanOrEqual(0.5);
-		soft(now.style, `the canvas's height its natural one, in rem, ${where}`).toBe(natural.style);
-		soft(await paneScrollTop(page), `the pane's scroll, ${where}`).toBe(start);
-	};
-	for (const start of [0, 60]) {
-		// Each panel's chip off and on, the pane at `start` before each off press; then Shaft power
-		// off and on from the keyboard.
-		for (const i of [0, 1, 2]) {
-			await scrollPane(page, { to: start });
-			expect(await paneScrollTop(page), 'the pane scrolled to the start').toBe(start);
-			await pressAt(i, `(the pane at ${start})`);
-			await pressAt(i, `(the pane at ${start}, pressed back on)`);
-			await restored(start, `chip ${i} back on, the pane at ${start}`);
-		}
-		await scrollPane(page, { to: start });
-		await pressAt(1, `(the pane at ${start})`, 'key');
-		await pressAt(1, `(the pane at ${start}, pressed back on)`, 'key');
-		await restored(start, `Shaft power back on by key, the pane at ${start}`);
-	}
-});
 
 /**
  * A chart's Show data table as read for a press (pumps-nits.md item 1): its box, Download image's

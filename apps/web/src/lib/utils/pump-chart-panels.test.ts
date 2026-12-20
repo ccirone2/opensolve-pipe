@@ -207,7 +207,11 @@ describe('pump chart panels', () => {
 		expect(plotHeight(head)).toBe(CHART_HEIGHT);
 		expect(plotHeight(all)).toBe(CHART_HEIGHT + 3 * PANEL_HEIGHT);
 		expect(chartHeightRem(['head'], false)).toBe(18);
-		expect(chartHeightRem(data.panels, true)).toBe(16 + 3 * 6);
+		expect(chartHeightRem(data.panels, true)).toBe(16 + 2.5 + 3 * 5);
+		// A folded panel's strip (owner, 2026-12-20): 1.75 rem in place of its panel.
+		expect(chartHeightRem(['head', 'power'], false, ['efficiency', 'npsh'])).toBe(
+			18 + 3 + 5.5 + 2 * 1.75
+		);
 	});
 
 	it('keeps NPSHa gaps where a system-curve point has no NPSHa', () => {

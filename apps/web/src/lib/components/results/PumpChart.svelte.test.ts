@@ -72,8 +72,39 @@ const readoutRowsText = () =>
 	(screen.getByRole('figure').querySelector('[data-pump-readout]')?.textContent ?? '')
 		.replace(/\s+/g, ' ')
 		.trim();
-/** The Panels group: each panel's row (its toggle chip, its values), then the other chips. */
-const readoutGroup = () => screen.getByRole('group', { name: 'Panels' });
+/**
+ * Lays out chart `n`'s panels as a drawing on screen would (its panelsReport plugin, which tells
+ * the page where each panel went): the head 200 px tall, each open panel below it 88 px, each
+ * folded panel's strip 28 px, in the plot from x 50 to 700 of a 900 px canvas; the panels' controls
+ * then stand over them.
+ */
+async function layOut(n = charts.length - 1) {
+	const config = charts[n]!.config as PumpChartConfig & {
+		options: { scales: Record<string, { ticks?: { display?: boolean } }> };
+	};
+	const order = ['y', 'yEfficiency', 'yPower', 'yNpsh'].filter((id) => config.options.scales[id]);
+	let top = 10;
+	const scales: Record<string, unknown> = { x: { id: 'x', isHorizontal: () => true, options: {} } };
+	for (const id of order) {
+		const strip = config.options.scales[id]!.ticks?.display === false;
+		const height = id === 'y' ? 200 : strip ? 28 : 88;
+		scales[id] = {
+			id,
+			top,
+			bottom: top + height,
+			isHorizontal: () => false,
+			options: config.options.scales[id]
+		};
+		top += height;
+	}
+	const plugin = config.plugins!.find((p) => p.id === 'panelsReport')!;
+	(plugin.afterLayout as unknown as (chart: unknown) => void)({
+		chartArea: { left: 50, top: 10, right: 700, bottom: top },
+		width: 900,
+		scales
+	});
+	await tick();
+}
 
 const charts = vi.hoisted(() => [] as { config: unknown; destroyed: boolean; draws?: number }[]);
 /**
@@ -256,78 +287,50 @@ describe('pump chart', () => {
 		).toBeInTheDocument();
 	});
 
-	// docs/proposals/pumps-nits.md §11.4, leftover L9 (critique CR-ENG-6): a chip pressed off with
-	// its pane at the top, which cannot scroll up by the panel, holds the canvas at the height that
-	// keeps the row where it was pressed; the hold is held against the natural height it was made
-	// at, so a new solve that adds panels drops it and the canvas is never below its natural height.
-	it('holds the canvas’s height where a chip pressed off at the pane’s top would lift its row, and drops the hold when the panels change (pumps-nits.md §11.4, leftover L9; critique CR-ENG-6)', async () => {
+	// The owner, 2026-12-20: the panels opened and folded inside the chart. Each open panel below
+	// the head and each strip has its own height (panelFloors' `fixed`), the head the rest, so the
+	// canvas grows or shrinks by the panel opened or folded alone and nothing above it moves.
+	it('gives each open panel and each strip its own height, the canvas growing or shrinking by the panel opened or folded alone', async () => {
 		withCanvas();
-		// The pane that scrolls, at its top: it cannot scroll above it.
-		const pane = document.createElement('div');
-		pane.style.overflowY = 'auto';
-		document.body.append(pane);
-		sizeBox(pane, { clientHeight: 600, scrollHeight: 4000 });
-		let scrolled = 0;
-		Object.defineProperty(pane, 'scrollTop', {
-			configurable: true,
-			get: () => scrolled,
-			set: (v: number) => (scrolled = Math.max(0, v))
+		const result = pumpResult({
+			efficiencyCurve: [
+				{ flow: 0.004, efficiency: 0.4 },
+				{ flow: 0.012, efficiency: 0.7 },
+				{ flow: 0.02, efficiency: 0.6 }
+			],
+			powerCurve: [
+				{ flow: 0.004, shaftPower: 2000 },
+				{ flow: 0.02, shaftPower: 5000 }
+			]
 		});
-		const efficiencyCurve = [
-			{ flow: 0.004, efficiency: 0.4 },
-			{ flow: 0.012, efficiency: 0.7 },
-			{ flow: 0.02, efficiency: 0.6 }
-		];
-		const props = { name: 'P', prefs: SI_UNITS, system: READY };
-		const view = render(PumpChart, {
-			target: pane,
-			props: { ...props, result: pumpResult({ efficiencyCurve }) }
-		});
-		await vi.waitFor(() => expect(charts.length).toBeGreaterThan(0));
-		const figure = screen.getByRole('figure');
-		const area = figure.querySelector<HTMLElement>('[role="img"]')!;
-		// The canvas as a browser lays it out: its height in px (16 px a rem).
-		const px = () => {
-			const h = area.style.height;
-			return h.endsWith('rem') ? parseFloat(h) * 16 : parseFloat(h);
-		};
-		area.getBoundingClientRect = () => ({ height: px() }) as DOMRect;
-		const chip = within(figure).getByRole('button', { name: 'Efficiency' });
-		// The Show row under the canvas, 100 px down the pane: lower by the canvas's height, higher
-		// by the pane's scroll.
-		chip.getBoundingClientRect = () => ({ top: 100 + px() - scrolled }) as DOMRect;
-		expect(area.style.height).toBe(`${chartHeightRem(['head', 'efficiency'], false)}rem`);
-		const pressed = chip.getBoundingClientRect().top;
-		await fireEvent.click(chip);
-		await vi.waitFor(() => expect(chip).toHaveAttribute('aria-pressed', 'false'));
-		// The panel gone, the pane at its top: the canvas held at its height before the press, the
-		// row where it was pressed.
-		await vi.waitFor(() =>
-			expect(chip.getBoundingClientRect().top, 'the row where it was pressed').toBe(pressed)
+		render(PumpChart, { result, name: 'P', prefs: SI_UNITS, system: READY });
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		const area = screen.getByRole('img');
+		expect(area.style.height).toBe(`${chartHeightRem(['head', 'efficiency', 'power'], false)}rem`);
+		const fixedOf = (n: number) =>
+			(charts[n]!.config as { options: { plugins: { panelFloors: { fixed: object } } } }).options
+				.plugins.panelFloors.fixed;
+		// 5.5 rem each open panel at 16 px a rem; the head not held.
+		expect(fixedOf(0)).toEqual({ yEfficiency: 88, yPower: 88 });
+		await layOut();
+		await fireEvent.click(screen.getByRole('button', { name: 'Fold the efficiency panel' }));
+		await vi.waitFor(() => expect(charts).toHaveLength(2));
+		expect(area.style.height).toBe(
+			`${chartHeightRem(['head', 'power'], false, ['efficiency'])}rem`
 		);
-		expect(scrolled).toBe(0);
-		expect(area.style.height).toBe(`${chartHeightRem(['head', 'efficiency'], false) * 16}px`);
-		// A new solve gives the pump shaft power and NPSHr curves: two more panels, a taller natural
-		// height than the height held. The hold is dropped: the canvas its natural height, in rem.
-		await view.rerender({
-			...props,
-			result: pumpResult({
-				efficiencyCurve,
-				powerCurve: [
-					{ flow: 0.004, shaftPower: 2000 },
-					{ flow: 0.02, shaftPower: 5000 }
-				],
-				npshrCurve: [
-					{ flow: 0, npshr: 1 },
-					{ flow: 0.015, npshr: 2 },
-					{ flow: 0.03, npshr: 4 }
-				]
-			})
-		});
-		expect(area.style.height).toBe(`${chartHeightRem(['head', 'power', 'npsh'], false)}rem`);
-		expect(px()).toBeGreaterThan(chartHeightRem(['head', 'efficiency'], false) * 16);
-		view.unmount();
-		pane.remove();
+		// The strip 1.75 rem, in the efficiency panel's place, over the power panel.
+		expect(fixedOf(1)).toEqual({ yEfficiency: 28, yPower: 88 });
+		const config = charts[1]!.config as PumpChartConfig & {
+			options: { scales: Record<string, { ticks?: { display?: boolean } }> };
+		};
+		expect(Object.keys(config.options.scales)).toEqual(['x', 'yPower', 'yEfficiency', 'y']);
+		expect(config.options.scales.yEfficiency!.ticks!.display).toBe(false);
+		// Its curve drawn faint in the strip, without a duty dot, and never in the legend.
+		const faint = config.data.datasets.filter((d) => (d as { strip?: boolean }).strip);
+		expect(faint.map((d) => [d.label, d.yAxisID, d.borderWidth])).toEqual([
+			['Efficiency', 'yEfficiency', 1.25]
+		]);
+		expect(config.data.datasets.map((d) => d.label)).not.toContain('Efficiency at the duty');
 	});
 
 	it('shows the data table on request', async () => {
@@ -1095,30 +1098,41 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 	const axes = (n: number) =>
 		Object.keys((charts[n]!.config as { options: { scales: object } }).options.scales);
 
-	it('shows a chip per panel with data, hides one on press, and remembers it', async () => {
+	it('folds a panel from its axis to a strip, opens it from the strip, and remembers it', async () => {
 		withCanvas();
 		const view = render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		expect(axes(0)).toEqual(['x', 'yNpsh', 'yPower', 'yEfficiency', 'y']);
-		const panels = readoutGroup();
-		const power = within(panels).getByRole('button', { name: 'Shaft power' });
-		expect(
-			within(panels)
-				.getAllByRole('button')
-				.map((b) => b.textContent)
-		).toEqual(['Efficiency', 'Shaft power', 'NPSH']);
-		expect(power).toHaveAttribute('aria-pressed', 'true');
-		await fireEvent.click(power);
-		expect(power).toHaveAttribute('aria-pressed', 'false');
+		await layOut();
+		const controls = () =>
+			[...document.querySelectorAll('[data-panel-control]')].map((b) => [
+				b.getAttribute('aria-label'),
+				b.getAttribute('aria-expanded')
+			]);
+		expect(controls()).toEqual([
+			['Fold the efficiency panel', 'true'],
+			['Fold the shaft power panel', 'true'],
+			['Fold the npsh panel', 'true']
+		]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Fold the shaft power panel' }));
 		await vi.waitFor(() => expect(charts).toHaveLength(2));
-		expect(axes(1)).toEqual(['x', 'yNpsh', 'yEfficiency', 'y']);
+		// Folded, its axis stays in the stack as its strip, in its place.
+		expect(axes(1)).toEqual(['x', 'yNpsh', 'yPower', 'yEfficiency', 'y']);
 		expect(screen.getByRole('img').getAttribute('aria-label')).toContain(
 			'below, on the same flow axis: efficiency, npsh'
 		);
+		await layOut();
+		expect(controls()).toEqual([
+			['Fold the efficiency panel', 'true'],
+			['Open the shaft power panel', 'false'],
+			['Fold the npsh panel', 'true']
+		]);
 		view.unmount();
 		render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
-		expect(screen.getByRole('button', { name: 'Shaft power' })).toHaveAttribute(
-			'aria-pressed',
+		await vi.waitFor(() => expect(charts).toHaveLength(3));
+		await layOut();
+		expect(screen.getByRole('button', { name: 'Open the shaft power panel' })).toHaveAttribute(
+			'aria-expanded',
 			'false'
 		);
 	});
@@ -1142,23 +1156,20 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 			render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 			expect(get).toHaveBeenCalledWith(HIDDEN_PANELS_KEY);
 			await vi.waitFor(() => expect(charts).toHaveLength(1));
-			const power = within(readoutGroup()).getByRole('button', {
-				name: 'Shaft power'
-			});
-			expect(power).toHaveAttribute('aria-pressed', 'true');
-			await fireEvent.click(power);
+			await layOut();
+			await fireEvent.click(screen.getByRole('button', { name: 'Fold the shaft power panel' }));
 			expect(set).toHaveBeenCalledWith(HIDDEN_PANELS_KEY, '["power"]');
-			expect(power).toHaveAttribute('aria-pressed', 'false');
 			await vi.waitFor(() => expect(charts).toHaveLength(2));
-			expect(axes(1)).toEqual(['x', 'yNpsh', 'yEfficiency', 'y']);
 			expect(screen.getByRole('img').getAttribute('aria-label')).toContain(
 				'below, on the same flow axis: efficiency, npsh'
 			);
-			await fireEvent.click(power);
+			await layOut();
+			await fireEvent.click(screen.getByRole('button', { name: 'Open the shaft power panel' }));
 			expect(remove).toHaveBeenCalledWith(HIDDEN_PANELS_KEY);
-			expect(power).toHaveAttribute('aria-pressed', 'true');
 			await vi.waitFor(() => expect(charts).toHaveLength(3));
-			expect(axes(2)).toEqual(['x', 'yNpsh', 'yPower', 'yEfficiency', 'y']);
+			expect(screen.getByRole('img').getAttribute('aria-label')).toContain(
+				'below, on the same flow axis: efficiency, shaft power, npsh'
+			);
 			await new Promise((resolve) => setTimeout(resolve, 0)); // a rejection's report
 			expect(thrown).toEqual([]);
 		} finally {
@@ -1187,11 +1198,14 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 			'10 L/s: Pump head 28 m, Efficiency 45 %'
 		);
 		expect(charts[0]!.draws).toBeGreaterThan(0);
-		// A hidden panel leaves the reading with the chart (owner, 2026-12-20: the rows under the
-		// chart removed, the values beside it, where only the shown panels are).
-		await fireEvent.click(within(readoutGroup()).getByRole('button', { name: 'Efficiency' }));
+		// A folded panel leaves the reading for screen readers with its panel (owner, 2026-12-20:
+		// the values beside the chart, where a strip shows its one value).
+		await layOut();
+		await fireEvent.click(screen.getByRole('button', { name: 'Fold the efficiency panel' }));
 		expect(readoutRowsText()).not.toContain('Efficiency');
 		expect(slider.getAttribute('aria-valuetext')).not.toContain('Efficiency');
+		await vi.waitFor(() => expect(charts).toHaveLength(2));
+		await layOut();
 		await fireEvent.click(screen.getByRole('button', { name: 'Back to the duty' }));
 		expect(readAtLine()).toBe('At the duty 20 L/s');
 	});
@@ -1275,6 +1289,7 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		withCanvas();
 		render(PumpChart, { result: pumpResult(), name: 'Transfer pump', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		await layOut();
 		const slider = screen.getByRole('slider', { name: 'Read at flow' });
 		await fireEvent.input(slider, { target: { value: '10' } });
 		const back = screen.getByRole('button', { name: 'Back to the duty' });
@@ -1303,8 +1318,10 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		const slider = screen.getByRole('slider', { name: 'Read at flow' });
 		await fireEvent.input(slider, { target: { value: slider.getAttribute('max')! } });
 		expect(fields()).toHaveLength(2);
-		// The Back to the duty button keeps its place on the chart's bar while not needed: out of
-		// sight and of the accessibility tree, never gone, so nothing on the bar moves.
+		// The Back to the duty button keeps its place in the reading's column while not needed: out
+		// of sight and of the accessibility tree, never gone.
+		await vi.waitFor(() => expect(charts).toHaveLength(2));
+		await layOut();
 		const back = screen.getByRole('button', { name: 'Back to the duty' });
 		await fireEvent.click(back);
 		expect(back).toBeInTheDocument();
@@ -1392,7 +1409,7 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(strokes).toContain(LINE_SWATCHES.npshr.dash!.join(' '));
 	});
 
-	it('draws the chips as toggles: filled with a checked box when on, outlined with an empty box when off, the mark first in both, the same words', async () => {
+	it('draws a folded panel’s strip as one button with its name and an opening chevron, an open panel’s axis as one with a folding chevron at its top, and a button over each legend entry', async () => {
 		withCanvas();
 		const result = pumpResult({
 			efficiencyCurve: [
@@ -1405,54 +1422,76 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 			]
 		});
 		render(PumpChart, { result, name: 'P', prefs: SI_UNITS });
-		const chips = within(readoutGroup()).getAllByRole('button');
-		// One aria-hidden 16 px mark leads the word in both states, so a press changes no chip's width
-		// (the owner's nits of 2026-11-12, item 1, docs/proposals/pumps-nits.md): a box with its check
-		// in blue-700 when on, the box alone in slate-500 when off. Nit 1 moved `check` (one svg when
-		// on, none when off) to these: one svg in both, in the same slot, its shape and tone by state.
-		const look = () =>
-			chips.map((chip) => {
-				const mark = chip.firstElementChild;
-				const nodes = [...chip.childNodes];
-				return {
-					text: chip.textContent,
-					pressed: chip.getAttribute('aria-pressed'),
-					btn: chip.classList.contains('btn'),
-					filled: chip.classList.contains('bg-blue-50'),
-					marks: chip.querySelectorAll('svg').length,
-					slot: !!mark?.matches('svg[aria-hidden="true"].size-4.shrink-0'),
-					lead: !!mark && nodes.slice(0, nodes.indexOf(mark)).every((n) => !n.textContent?.trim()),
-					shape: [...(mark?.children ?? [])].map((n) => n.tagName.toLowerCase()).join(' '),
-					tone: [...(mark?.classList ?? [])].filter((c) => c.startsWith('text-')).join(' ')
-				};
-			});
-		const on = { marks: 1, slot: true, lead: true, shape: 'rect path', tone: 'text-blue-700' };
-		expect(look()).toEqual([
-			{ text: 'Efficiency', pressed: 'true', btn: true, filled: true, ...on },
-			{ text: 'Shaft power', pressed: 'true', btn: true, filled: true, ...on }
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		await layOut();
+		const fold = screen.getByRole('button', { name: 'Fold the shaft power panel' });
+		// Over the power panel's axis, left of the plot (x 0 to 48), from its top to its foot.
+		expect([fold.style.left, fold.style.top, fold.style.width, fold.style.height]).toEqual([
+			'0px',
+			'298px',
+			'48px',
+			'88px'
 		]);
-		await fireEvent.click(chips[1]!);
-		expect(look()[1]).toEqual({
-			text: 'Shaft power',
-			pressed: 'false',
-			btn: true,
-			filled: false,
-			marks: 1,
-			slot: true,
-			lead: true,
-			shape: 'rect',
-			tone: 'text-slate-500'
+		expect(fold.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);
+		await fireEvent.click(fold);
+		await vi.waitFor(() => expect(charts).toHaveLength(2));
+		await layOut();
+		const strip = screen.getByRole('button', { name: 'Open the shaft power panel' });
+		// The whole strip, from the canvas's left to the plot's right, its name at the plot's left
+		// after its chevron; the other panel's fold control where it was.
+		expect([strip.style.left, strip.style.top, strip.style.width, strip.style.height]).toEqual([
+			'0px',
+			'298px',
+			'700px',
+			'28px'
+		]);
+		expect(strip.textContent).toBe('Shaft power');
+		const name = strip.querySelector('span')!;
+		expect(name.style.left).toBe('56px');
+		expect(name.firstElementChild?.matches('svg[aria-hidden="true"]')).toBe(true);
+		expect(screen.getByRole('button', { name: 'Fold the efficiency panel' }).style.top).toBe(
+			'210px'
+		);
+		// A legend entry's button over its words, pressed while what it names is drawn; a wrapped
+		// entry's later row repeats it for the pointer only, its whole words its first row's name.
+		const canvas = screen.getByRole('figure').querySelector('canvas')!;
+		const onlegend = (
+			charts[1]!.config as { plugins: { id: string; afterDraw?: (c: unknown) => void }[] }
+		).plugins.find((p) => p.id === 'legendReport')!;
+		onlegend.afterDraw!({
+			width: 900,
+			height: 600,
+			data: { datasets: [{}, {}, {}] },
+			legend: {
+				left: 0,
+				top: 560,
+				right: 900,
+				bottom: 600,
+				legendItems: [
+					{ text: 'System curve', datasetIndex: 2, lineWidth: 2, hidden: false },
+					{ text: 'Pump curve at', datasetIndex: 0, lineWidth: 2, hidden: true },
+					{ text: '100 % speed', datasetIndex: 0, lineWidth: 0, hidden: true }
+				],
+				legendHitBoxes: [
+					{ left: 10, top: 562, width: 90, height: 14 },
+					{ left: 110, top: 562, width: 80, height: 14 },
+					{ left: 110, top: 578, width: 70, height: 14 }
+				]
+			}
 		});
-		// And back: the checked box again, in the same slot.
-		await fireEvent.click(chips[1]!);
-		expect(look()[1]).toEqual({
-			text: 'Shaft power',
-			pressed: 'true',
-			btn: true,
-			filled: true,
-			...on
-		});
-		expect(chips[1]).toHaveAccessibleName('Shaft power');
+		await tick();
+		expect(canvas.dataset.legend).toBeDefined();
+		const buttons = [...document.querySelectorAll('[data-legend-control]')].map((b) => [
+			b.getAttribute('aria-label'),
+			b.getAttribute('aria-pressed'),
+			b.getAttribute('aria-hidden'),
+			(b as HTMLElement).style.top
+		]);
+		expect(buttons).toEqual([
+			['System curve', 'true', null, '562px'],
+			['Pump curve at 100 % speed', 'false', null, '562px'],
+			['100 % speed', 'false', 'true', '578px']
+		]);
 	});
 
 	it('keeps the system curve’s line always there: polite, not a status, never under a busy element', async () => {
@@ -1728,13 +1767,6 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(screen.queryByRole('button', { name: 'Go to Checks' })).toBeNull();
 		await view.rerender({ ...props, onchecks: vi.fn() });
 		expect(screen.getByRole('button', { name: 'Go to Checks' })).toBeInTheDocument();
-		await fireEvent.click(
-			within(readoutGroup()).getByRole('button', {
-				name: 'Design checks'
-			})
-		);
-		expect(screen.queryByText('Design-check limits drawn')).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Go to Checks' })).toBeNull();
 	});
 });
 

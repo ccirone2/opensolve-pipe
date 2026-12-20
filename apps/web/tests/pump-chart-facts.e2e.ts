@@ -43,19 +43,17 @@ test('marks the best efficiency point and shows a flow-controlled pump’s speed
 	// In its disclosure, opened first (proposal pumps-results-layout.md §9 S7).
 	await expect(await openCurveTable(figure, 'Pump curve at 50 % speed (minimum)')).toBeVisible();
 
-	// The chip hides the speed range, its note and its tables.
-	const chip = figure
-		.getByRole('group', { name: 'Panels' })
-		.getByRole('button', { name: 'Speed range' });
-	await expect(chip).toHaveAttribute('aria-pressed', 'true');
-	await chip.click();
-	await expect(chip).toHaveAttribute('aria-pressed', 'false');
-	await expect(speedNote).toHaveCount(0);
-	// Gone, not folded away: hidden ones counted too.
-	await expect(
-		figure.getByRole('table', { name: /Pump curve at 50 % speed/, includeHidden: true })
-	).toHaveCount(0);
-	await expect(chart).not.toHaveAccessibleName(/speed range/);
+	// No switch for the speed range (owner, 2026-12-20: the chips gone from the chart): each of its
+	// lines' legend entries, a button over the canvas legend, hides that line and shows it again;
+	// its note and tables stay.
+	const entry = figure.getByRole('button', { name: 'Pump curve at 50 % speed (minimum)' });
+	await expect(entry).toHaveAttribute('aria-pressed', 'true');
+	await entry.click();
+	await expect(entry).toHaveAttribute('aria-pressed', 'false');
+	await expect(speedNote).toBeVisible();
+	await entry.click();
+	await expect(entry).toHaveAttribute('aria-pressed', 'true');
+	await expect(chart).toHaveAccessibleName(/speed range/);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
 		true
 	);

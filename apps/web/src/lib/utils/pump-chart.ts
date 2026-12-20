@@ -40,6 +40,7 @@ import type {
 	UnitPreferences
 } from '../api/types';
 import type { SystemCurveState } from '../state/project.svelte';
+import { LINE_SWATCHES, type LineSwatch } from './chart-marks';
 import { componentById } from './graph';
 import { AT_SHUTOFF_DETAIL, runsAtShutoff } from './results';
 import {
@@ -928,13 +929,17 @@ export function chartReadout(
 
 /** One field of the readout's rows: always there, its value null where no line is drawn at the flow. */
 export interface ReadoutField {
-	key: ReadoutItem['key'];
+	key: ReadoutItem['key'] | 'npshMargin';
 	label: string;
 	/** Its words within its row, where the row names the panel: "Pump", "System", "NPSHr". */
 	short: string;
 	value: number | null;
 	unit: string;
 	bound?: RayBound;
+	/** The NPSH margin's ratio NPSHa ÷ NPSHr, where NPSHr is above zero. */
+	ratio?: number;
+	/** The swatch of the line the field reads (chart-marks.ts LINE_SWATCHES); none for the margin. */
+	swatch?: Readonly<LineSwatch>;
 }
 
 /** One row of the readout: a panel's fields, with the panel it shows or hides. */
@@ -961,9 +966,18 @@ export function readoutRows(d: PumpChartData, flow: number | null): ReadoutRow[]
 		short = label
 	): ReadoutField => {
 		const item = read.find((r) => r.key === key);
+		const swatch = LINE_SWATCHES[key];
 		return item
-			? { key, label, short, value: item.value, unit, ...(item.bound ? { bound: item.bound } : {}) }
-			: { key, label, short, value: null, unit };
+			? {
+					key,
+					label,
+					short,
+					value: item.value,
+					unit,
+					swatch,
+					...(item.bound ? { bound: item.bound } : {})
+				}
+			: { key, label, short, value: null, unit, swatch };
 	};
 	const rows: ReadoutRow[] = [
 		{
@@ -978,12 +992,43 @@ export function readoutRows(d: PumpChartData, flow: number | null): ReadoutRow[]
 		rows.push({ panel: 'efficiency', fields: [field('efficiency', 'Efficiency', '%')] });
 	if (d.panels.includes('power'))
 		rows.push({ panel: 'power', fields: [field('power', 'Shaft power', d.powerUnit)] });
-	if (d.panels.includes('npsh'))
-		rows.push({
-			panel: 'npsh',
-			fields: [field('npshr', 'NPSHr', d.headUnit), field('npsha', 'NPSHa', d.headUnit)]
-		});
+	if (d.panels.includes('npsh')) {
+		const required = field('npshr', 'NPSHr', d.headUnit);
+		const available = field('npsha', 'NPSHa', d.headUnit);
+		// The NPSH margin at the flow read (the design review's item 4): NPSHa − NPSHr, and its ratio
+		// NPSHa ÷ NPSHr where NPSHr is above zero, as the pumps table gives them at the duty; there
+		// only where both lines are drawn at that flow.
+		const r = required.value;
+		const a = available.value;
+		const margin: ReadoutField =
+			r !== null && a !== null
+				? {
+						key: 'npshMargin',
+						label: 'NPSH margin',
+						short: 'Margin',
+						value: a - r,
+						unit: d.headUnit,
+						...(r > 0 ? { ratio: a / r } : {})
+					}
+				: {
+						key: 'npshMargin',
+						label: 'NPSH margin',
+						short: 'Margin',
+						value: null,
+						unit: d.headUnit
+					};
+		rows.push({ panel: 'npsh', fields: [required, available, margin] });
+	}
 	return rows;
+}
+
+/**
+ * The flow read as a percentage of the best efficiency point's flow at this speed (the design
+ * review's item 3), or null where the pump has no BEP or the flow is not known.
+ */
+export function bepPercent(d: PumpChartData, flow: number | null): number | null {
+	const at = d.facts.bep?.efficiency.x;
+	return flow === null || !at || at <= 0 ? null : (flow / at) * 100;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -39,6 +39,7 @@ import { IMPERIAL_UNITS, SI_UNITS } from '$lib/utils/units';
 import type { ChartImageRequest, ChartImageSource } from '$lib/utils/export/chart-image';
 import type { PumpChartConfig } from '$lib/utils/pump-chart-config';
 import { DISCLAIMER } from '$lib/components/links';
+import { LINE_SWATCHES } from '$lib/utils/chart-marks';
 import PumpChart from './PumpChart.svelte';
 
 /**
@@ -1308,6 +1309,43 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(back).toBeInTheDocument();
 		expect(back).toHaveClass('invisible');
 		expect(back).toHaveAttribute('aria-hidden', 'true');
+	});
+
+	it('ties each value to its line with a swatch, and reads the BEP percentage and the NPSH margin', async () => {
+		withCanvas();
+		render(PumpChart, {
+			result: full(),
+			name: 'P',
+			prefs: SI_UNITS,
+			ratedRange: [0, 0.03] as [number, number],
+			system: withNpsha()
+		});
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		const slider = screen.getByRole('slider', { name: 'Read at flow' });
+		// At 20 L/s against the BEP's 12 L/s: 20 / 12 = 166.7 %, 167 to three figures; NPSHa 4 m and NPSHr 1 + 3 × 20 / 30
+		// = 3 m there (both lines linear between their samples), so the margin is 1 m, ratio 1.333.
+		await fireEvent.input(slider, { target: { value: '20' } });
+		expect(readAtLine()).toBe('At 20 L/s · 167 % of BEP flow');
+		const text = readoutRowsText();
+		expect(text).toContain('NPSHr 3 m');
+		expect(text).toContain('NPSHa 4 m');
+		expect(text).toContain('Margin 1 m, ratio 1.333');
+		// A swatch per line's field, in its line's colour and dashes; the margin has none.
+		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
+		const swatches = [...readout.querySelectorAll('svg line')].map((l) => [
+			l.getAttribute('stroke'),
+			l.getAttribute('stroke-dasharray')
+		]);
+		expect(swatches).toEqual([
+			[LINE_SWATCHES.pump.color, null],
+			[LINE_SWATCHES.system.color, null],
+			[LINE_SWATCHES.efficiency.color, null],
+			[LINE_SWATCHES.power.color, null],
+			[LINE_SWATCHES.npshr.color, '8 3'],
+			[LINE_SWATCHES.npsha.color, null]
+		]);
+		for (const svg of readout.querySelectorAll('svg'))
+			expect(svg).toHaveAttribute('aria-hidden', 'true');
 	});
 
 	it('draws the chips as toggles: filled with a checked box when on, outlined with an empty box when off, the mark first in both, the same words', async () => {
@@ -4168,7 +4206,7 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 				system: { status: 'ready', curve: c.pumpSystemCurve! } as SystemCurveState
 			});
 			await vi.waitFor(() => expect(charts).toHaveLength(1));
-			expect(readAtLine()).toBe(`At the duty ${flow} L/s`);
+			expect(readAtLine()).toMatch(new RegExp(`^At the duty ${flow} L/s · [\\d.]+ % of BEP flow$`));
 			const text = readoutRowsText();
 			expect(text).toMatch(/^Head Pump [\d.]+ m /);
 			expect(text).toContain(`System ${range}`);
@@ -4205,7 +4243,7 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 				/^41 of 41 system-curve points have no head: at 953\.9 L\/s it is undetermined, any head holding, drawn as the curve's vertical part from the foot to the top of the head axis;/
 			)
 		).toBeInTheDocument();
-		expect(readAtLine()).toBe('At the duty 953.9 L/s');
+		expect(readAtLine()).toMatch(/^At the duty 953\.9 L\/s · [\d.]+ % of BEP flow$/);
 		const text = readoutRowsText();
 		// The system head's field is "any", with no number: never the API's openHead, 14,270 m.
 		expect(text).toMatch(/^Head Pump 33\.4 m System any Efficiency /);

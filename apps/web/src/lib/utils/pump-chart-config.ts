@@ -1051,7 +1051,8 @@ function lowerDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 		borderWidth: 2,
 		pointRadius: 0,
 		pointHitRadius: 6,
-		spanGaps: false
+		spanGaps: false,
+		panelLine: true
 	});
 	const dot = (label: string, point: ChartPoint, yAxisID: string, hollow = false) => ({
 		label,
@@ -1539,8 +1540,15 @@ export function pumpChartConfig(
 						: `NPSH (${d.headUnit})`
 			)
 		]);
-	/** A dataset the legend lists: not a lower panel's duty dot, which repeats the operating point's. */
-	const listed = (i: number) => !(drawnSets[i] as { duty?: boolean } | undefined)?.duty;
+	/**
+	 * A dataset the legend lists: not a lower panel's duty dot, which repeats the operating point's;
+	 * on screen not a lower panel's line either, which the reading rows name with its swatch (owner,
+	 * 2026-12-20, the design review's item 2); the image, which has no rows, lists them.
+	 */
+	const listed = (i: number) => {
+		const set = drawnSets[i] as { duty?: boolean; panelLine?: boolean } | undefined;
+		return !set?.duty && (forImage || !set?.panelLine);
+	};
 	return {
 		type: 'line',
 		// panelFloors moves the panels after the layout, before anything is drawn on them.

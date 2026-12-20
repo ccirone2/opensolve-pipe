@@ -1196,18 +1196,26 @@ describe('the pump chart’s legend draws each line in its dataset’s dashes (l
 				'Minimum flow (dash-dot)',
 				'Pump curve, extrapolated (dashed)',
 				'NPSHa required by the check (dotted)',
-				'NPSHr',
 				'System curve, case 2',
 				'Pump curve at 100 % speed',
 				'System curve'
 			];
 			expect(legend.items.map((i) => i.text)).toEqual(expect.arrayContaining(named));
+			// The lower panels' lines are listed in the image only: on screen the reading rows name
+			// them, each with its swatch (owner, 2026-12-20, the design review's item 2).
+			// (This system curve carries no NPSHa, so there is no NPSHa line.)
+			const panelLines = ['Efficiency', 'Shaft power', 'NPSHr'];
+			for (const text of panelLines)
+				expect(
+					legend.items.some((i) => i.text === text),
+					`${text}, forImage ${forImage}`
+				).toBe(forImage);
 			const dash = (text: string) => legend.items.find((i) => i.text === text)!.lineDash;
 			expect(dash('Motor rated power (dashed)'), `forImage ${forImage}`).toEqual([6, 3]);
 			expect(dash('Minimum flow (dash-dot)')).toEqual([8, 3, 2, 3]);
 			expect(dash('Pump curve, extrapolated (dashed)')).toEqual([6, 4]);
 			expect(dash('NPSHa required by the check (dotted)')).toEqual([2, 2]);
-			expect(dash('NPSHr')).toEqual([8, 3]);
+			if (forImage) expect(dash('NPSHr')).toEqual([8, 3]);
 			expect(dash('System curve, case 2')).toEqual([2, 3]);
 			// A solid curve stays solid.
 			expect(dash('Pump curve at 100 % speed')).toEqual([]);

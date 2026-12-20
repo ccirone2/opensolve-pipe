@@ -9,8 +9,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { lineupView } from '../testing/curve-family';
-import { pumpResult } from '../testing/results';
-import { CHART_MARKS, memberMark, SURFACE } from './chart-marks';
+import { pumpResult, systemCurveResponse } from '../testing/results';
+import { CHART_MARKS, LINE_SWATCHES, memberMark, SURFACE } from './chart-marks';
 import { otherCasesData, pumpChartData } from './pump-chart';
 import { CHART_COLORS, pumpChartConfig, pumpGroupConfig } from './pump-chart-config';
 import { GROUP_AQUA, GROUP_BLUE } from './pump-group-chart';
@@ -133,5 +133,53 @@ describe('the mark spec (rule 8)', () => {
 		const source = sources['./pump-chart-config.ts']!;
 		expect(source.length).toBeGreaterThan(1000);
 		expect(source.match(/['"]#(?:fff|ffffff)['"]/gi) ?? []).toEqual([]);
+	});
+});
+
+// The reading rows' swatches (owner, 2026-12-20, the design review's item 1): each line's swatch is
+// the colour and the dashes the canvas draws that line with.
+describe('the line swatches', () => {
+	it('match the pump chart’s curves, the NPSHr line dashed as drawn', () => {
+		const result = pumpResult({
+			efficiencyCurve: [
+				{ flow: 0.005, efficiency: 0.4 },
+				{ flow: 0.03, efficiency: 0.65 }
+			],
+			powerCurve: [
+				{ flow: 0.005, shaftPower: 3500 },
+				{ flow: 0.03, shaftPower: 5500 }
+			],
+			npshrCurve: [
+				{ flow: 0.005, npshr: 1 },
+				{ flow: 0.03, npshr: 6 }
+			]
+		});
+		const curve = systemCurveResponse();
+		curve.points.forEach((p) => (p.npshAvailable = 10));
+		const data = pumpChartData(result, SI_UNITS, [0, 0.03], curve);
+		const config = pumpChartConfig(data, [], {
+			...options,
+			speedText: '100 % speed',
+			panels: ['head', 'efficiency', 'power', 'npsh']
+		});
+		const sets = config.data.datasets as unknown as (Dataset & {
+			borderColor?: string;
+			borderDash?: number[];
+		})[];
+		const drawn = (label: string) => {
+			const set = sets.find((s) => s.label === label)!;
+			return {
+				color: set.borderColor,
+				...(set.borderDash?.length ? { dash: set.borderDash } : {})
+			};
+		};
+		expect(drawn('Pump curve at 100 % speed')).toEqual(LINE_SWATCHES.pump);
+		expect(drawn('System curve')).toEqual(LINE_SWATCHES.system);
+		expect(drawn('Efficiency')).toEqual(LINE_SWATCHES.efficiency);
+		expect(drawn('Shaft power')).toEqual(LINE_SWATCHES.power);
+		expect(drawn('NPSHr')).toEqual(LINE_SWATCHES.npshr);
+		expect(drawn('NPSHa')).toEqual(LINE_SWATCHES.npsha);
+		expect(LINE_SWATCHES.pump.color).toBe(CHART_COLORS.pump);
+		expect(LINE_SWATCHES.system.color).toBe(CHART_COLORS.system);
 	});
 });

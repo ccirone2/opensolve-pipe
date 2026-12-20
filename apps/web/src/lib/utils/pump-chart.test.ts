@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { designators } from '../testing/helpers';
 import { pumpResult, systemCurvePoint, systemCurveResponse } from '../testing/results';
 import { casesNote, imageNoteLines } from './export/chart-image';
+import { LINE_SWATCHES } from './chart-marks';
 import { pumpTransferExample } from './examples';
 import {
 	caseNamed,
@@ -24,6 +25,7 @@ import {
 	pumpChartData,
 	ratedCurveRange,
 	readoutRows,
+	bepPercent,
 	tickCase,
 	untickCase,
 	untickedAfter,
@@ -1431,9 +1433,20 @@ describe('readoutRows', () => {
 		// No system curve yet, so no system head and no NPSHa: their fields stay, empty.
 		expect(head.fields[1]!.value).toBeNull();
 		const npsh = rows.find((r) => r.panel === 'npsh')!;
-		expect(npsh.fields.map((f) => f.key)).toEqual(['npshr', 'npsha']);
+		expect(npsh.fields.map((f) => f.key)).toEqual(['npshr', 'npsha', 'npshMargin']);
 		expect(npsh.fields[0]!.value).not.toBeNull();
+		// No NPSHa, so no margin either: both fields stay, empty.
 		expect(npsh.fields[1]!.value).toBeNull();
+		expect(npsh.fields[2]!.value).toBeNull();
+		// Each line's field carries its swatch, the margin none.
+		expect(rows.flatMap((r) => r.fields).map((f) => [f.key, f.swatch])).toEqual([
+			['pump', LINE_SWATCHES.pump],
+			['system', LINE_SWATCHES.system],
+			['efficiency', LINE_SWATCHES.efficiency],
+			['npshr', LINE_SWATCHES.npshr],
+			['npsha', LINE_SWATCHES.npsha],
+			['npshMargin', undefined]
+		]);
 		// Nothing to read at, or a flow past every line: the same fields, each empty.
 		for (const at of [null, 1e6]) {
 			const none = readoutRows(data, at);
@@ -1453,9 +1466,60 @@ describe('readoutRows', () => {
 			}));
 			const fields = readoutRows(data, at)
 				.flatMap((r) => r.fields)
-				.filter((f) => f.value !== null)
+				.filter((f) => f.value !== null && f.key !== 'npshMargin')
 				.map(({ key, label, value, unit }) => ({ key, label, value, unit }));
 			expect(fields).toEqual(read);
 		}
+	});
+});
+
+// The design review's items 3 and 4 (owner, 2026-12-20): the flow read as a percentage of the BEP's
+// flow, and the NPSH margin and its ratio at that flow, as the pumps table gives them at the duty.
+describe('the reading rows’ BEP percentage and NPSH margin', () => {
+	/** NPSHa falling 10, 8, 4, 1 m at 0 to 30 L/s against NPSHr 1 to 6 m (made-up inputs). */
+	const withNpsha = () => {
+		const curve = systemCurveResponse();
+		[10, 8, 4, 1].forEach((npsha, i) => (curve.points[i]!.npshAvailable = npsha));
+		return curve;
+	};
+	const result = () =>
+		pumpResult({
+			efficiencyCurve: [
+				{ flow: 0.005, efficiency: 0.4 },
+				{ flow: 0.015, efficiency: 0.7 },
+				{ flow: 0.03, efficiency: 0.5 }
+			],
+			bestEfficiencyPoint: { flow: 0.015, efficiency: 0.7, head: 26, headExtrapolated: false },
+			npshrCurve: [
+				{ flow: 0.005, npshr: 1 },
+				{ flow: 0.03, npshr: 6 }
+			]
+		});
+
+	it('gives the flow read as a percentage of the BEP’s flow, and none without a BEP or a flow', () => {
+		const data = pumpChartData(result(), SI_UNITS, [0, 0.03]);
+		// The BEP at 15 L/s: 20 L/s is 20 / 15 = 133.3… %, 15 L/s 100 %.
+		expect(bepPercent(data, 20)).toBeCloseTo((20 / 15) * 100, 10);
+		expect(bepPercent(data, 15)).toBeCloseTo(100, 10);
+		expect(bepPercent(data, null)).toBeNull();
+		expect(bepPercent(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), 20)).toBeNull();
+	});
+
+	it('reads the NPSH margin NPSHa − NPSHr and its ratio NPSHa ÷ NPSHr from the two fields', () => {
+		const data = pumpChartData(result(), SI_UNITS, [0, 0.03], withNpsha());
+		for (const at of [10, 20]) {
+			const fields = readoutRows(data, at).find((r) => r.panel === 'npsh')!.fields;
+			const [r, a, margin] = fields.map((f) => f.value);
+			expect(r).not.toBeNull();
+			expect(a).not.toBeNull();
+			expect(fields[2]).toMatchObject({ key: 'npshMargin', short: 'Margin', unit: 'm' });
+			expect(margin).toBeCloseTo(a! - r!, 12);
+			expect(fields[2]!.ratio).toBeCloseTo(a! / r!, 12);
+		}
+		// Past the NPSHr curve's last point no NPSHr is drawn, so no margin.
+		const past = readoutRows(data, 35).find((r) => r.panel === 'npsh')!.fields;
+		expect(past[0]!.value).toBeNull();
+		expect(past[2]!.value).toBeNull();
+		expect(past[2]).not.toHaveProperty('ratio');
 	});
 });

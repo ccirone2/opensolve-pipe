@@ -50,6 +50,7 @@
 		chartNotes,
 		chartReadout,
 		readoutRows,
+		bepPercent,
 		checksDrawn,
 		loadHiddenPanels,
 		loadTableShown,
@@ -491,6 +492,8 @@
 	let cursor = $state<number | null>(null);
 	const readAt = $derived(cursor ?? data.operating?.x ?? null);
 	const readout = $derived(readAt === null ? [] : chartReadout(data, shown, readAt));
+	/** The flow read as a percentage of the BEP's flow (the design review's item 3), if known. */
+	const bepAt = $derived(bepPercent(data, readAt));
 	/** The readout's rows: every field always there, its value where a line is drawn (readoutRows). */
 	const rows = $derived(readoutRows(data, readAt));
 	/** The chips that are not a panel's (their rows hold those): the speed range, the checks. */
@@ -505,12 +508,19 @@
 	);
 	// At a vertical part the system head is a range, never a bare head (open-defects-2.md C1), and
 	// where any head holds "any", never the API's openHead (solver-limits.md §6.2).
-	const readValue = (item: { bound?: RayBound; value: number | null; unit: string }) =>
+	const readValue = (item: {
+		bound?: RayBound;
+		value: number | null;
+		unit: string;
+		ratio?: number;
+	}) =>
 		item.value === null
 			? ''
 			: item.bound === 'both'
 				? 'any'
-				: `${item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : ''}${fmt(item.value)} ${item.unit}`;
+				: `${item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : ''}${fmt(item.value)} ${item.unit}${
+						item.ratio === undefined ? '' : `, ratio ${fmt(item.ratio)}`
+					}`;
 	const readoutText = $derived(
 		readout
 			.map((r) =>
@@ -1028,7 +1038,13 @@
 			<div class="@container space-y-1" data-pump-reading>
 				{#if xMax > 0}
 					<div class="flex min-h-9 flex-wrap items-center gap-x-3">
-						<p id="{id}-read-at" class="text-sm font-medium tabular-nums">{readAtWords}</p>
+						<p id="{id}-read-at" class="text-sm font-medium tabular-nums">
+							{readAtWords}{#if bepAt !== null}<span
+									data-bep-percent
+									class="font-normal text-slate-600"
+									>{` · ${formatNumber(bepAt, 3)} % of BEP flow`}</span
+								>{/if}
+						</p>
 						{#if data.operating}
 							<!-- Kept in place while not needed (invisible, out of the accessibility tree), so
 								the row never moves as it comes and goes. -->
@@ -1080,7 +1096,21 @@
 								]}
 							>
 								{#each row.fields as field (field.key)}
-									<span class="whitespace-nowrap">
+									<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+										{#if field.swatch}<svg
+												class={['h-2 w-5 shrink-0', !on && 'opacity-50']}
+												viewBox="0 0 20 8"
+												aria-hidden="true"
+												><line
+													x1="0"
+													y1="4"
+													x2="20"
+													y2="4"
+													stroke={field.swatch.color}
+													stroke-width="2"
+													stroke-dasharray={field.swatch.dash?.join(' ')}
+												/></svg
+											>{:else}<span class="w-5 shrink-0" aria-hidden="true"></span>{/if}
 										{#if row.fields.length > 1}<span class="text-slate-600">{field.short}</span
 											>{/if}
 										{#if field.value === null}<span aria-hidden="true">—</span><span class="sr-only"

@@ -290,6 +290,48 @@
 			@apply bg-slate-200 font-medium text-slate-800;
 		}
 
+		/*
+		 * D6 (?fields=joined-system): D5 in the app's own colours, each with a job.
+		 * - Grey is text the app wrote, white is where the user types: the prompt box and the unit
+		 *   box share one fill (slate-100), so the value is the one white part of the row (the unit
+		 *   box's own utility class is overridden, hence `!`).
+		 * - The row band goes (the joined box already ties prompt to control); hover deepens the
+		 *   prompt box one step (slate-200).
+		 * - In use: the prompt box takes the focus blue (blue-50, blue-800 words, blue-600 edge,
+		 *   the focus ring's colour).
+		 * - Changed in this scenario: teal, as the control's own 2 px edge already is.
+		 * - Refused: red, as the control's own edge and fill already are.
+		 */
+		[data-fields='joined-system'] .field,
+		[data-fields='joined-system'] .field:hover,
+		[data-fields='joined-system'] .field:focus-within {
+			@apply bg-transparent shadow-none;
+		}
+
+		[data-fields='joined-system'] .field > .label {
+			@apply bg-slate-100 font-medium text-slate-800 transition-colors motion-reduce:transition-none;
+		}
+
+		[data-fields='joined-system'] .field [data-unit] {
+			@apply bg-slate-100! text-slate-700!;
+		}
+
+		[data-fields='joined-system'] .field:hover > .label {
+			@apply bg-slate-200;
+		}
+
+		[data-fields='joined-system'] .field:focus-within > .label {
+			@apply border-blue-600 bg-blue-50 text-blue-800;
+		}
+
+		[data-fields='joined-system'] .field:has(.border-teal-600) > .label {
+			@apply border-teal-600 bg-teal-50 text-teal-900;
+		}
+
+		[data-fields='joined-system'] .field:has([aria-invalid='true']) > .label {
+			@apply border-red-600 bg-red-50 text-red-800;
+		}
+
 		/* E: the prompt above its control, as on a phone, at every width. */
 		[data-fields='stacked'] .field {
 			grid-template-columns: minmax(0, 1fr);

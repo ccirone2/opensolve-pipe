@@ -1875,13 +1875,13 @@ export function pumpChartConfig(
 	});
 	/**
 	 * A folded panel's strip (owner, 2026-12-20): in the stack at its place, with no ticks, grid,
-	 * border or title, its height set by panelFloors' `fixed`; its curves fill it, a little clear
-	 * of its edges.
+	 * border or title, its height set by panelFloors' `fixed`; its curves fill it from their least
+	 * to their greatest value (not from zero, so their shape shows), a little clear of its edges.
 	 */
 	const stripScale = () => ({
 		type: 'linear' as const,
-		beginAtZero: true,
-		grace: '12%',
+		beginAtZero: false,
+		grace: '25%',
 		title: { display: false },
 		grid: { display: false },
 		border: { display: false },

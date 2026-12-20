@@ -1177,7 +1177,7 @@
 							>
 								<Icon
 									name="up"
-									class="absolute top-0.5 left-0.5 size-3.5 text-slate-400 group-hover:text-slate-700"
+									class="absolute top-0.5 left-0.5 size-3.5 text-slate-500 group-hover:text-blue-800"
 								/>
 							</button>
 						{/if}

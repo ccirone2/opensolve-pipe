@@ -472,6 +472,77 @@ test('a value beside a unit box is right-aligned, and every placeholder fits its
 	}
 });
 
+test('a dotted leader runs from each prompt beside its control to the control, and a pair of fields shares a top', async ({
+	page
+}, info) => {
+	// layout.css, the owner's request of 2026-12-20: "maybe try '.....' connector between prompt
+	// and field". A phone stacks its fields (label above), with no leader.
+	await open(page, everyKind());
+	await showPane(page, 'Build');
+	await jumpTo(page, 'Reservoir R1');
+	const rows = await page.evaluate(() => {
+		const pane = document.querySelector('section[aria-label="Build"]')!;
+		return [...pane.querySelectorAll<HTMLLabelElement>('.field > label.label')]
+			.filter(
+				(l) =>
+					l.checkVisibility() &&
+					l.getBoundingClientRect().width > 0 &&
+					!!l.control?.checkVisibility()
+			)
+			.map((label) => {
+				const control = label.control!;
+				const leader = getComputedStyle(label, '::after');
+				const l = label.getBoundingClientRect();
+				const c = control.getBoundingClientRect();
+				return {
+					text: label.textContent!.trim(),
+					beside:
+						c.left > l.left + 8 &&
+						Math.abs(c.top + c.height / 2 - (l.top + l.height / 2)) < c.height,
+					style: leader.backgroundImage.startsWith('radial-gradient') ? 'dots' : 'none',
+					width: parseFloat(leader.width),
+					gap: c.left - l.right
+				};
+			});
+	});
+	expect(rows.length, 'prompts in the reservoir’s form').toBeGreaterThan(2);
+	for (const row of rows) {
+		if (!row.beside) {
+			expect.soft(row.style, `${row.text}: stacked, no leader`).toBe('none');
+			continue;
+		}
+		expect.soft(row.style, `${row.text}: dotted leader`).toBe('dots');
+		expect.soft(row.width, `${row.text}: leader width`).toBeGreaterThanOrEqual(12);
+		// The dots run to 4 px from the control (the column gap beside a prompt).
+		expect.soft(row.gap, `${row.text}: gap to the control`).toBeLessThanOrEqual(5);
+	}
+	if (info.project.name === 'desktop')
+		expect(
+			rows.some((r) => r.beside),
+			'a laptop puts prompts beside their controls'
+		).toBe(true);
+
+	// Two fields side by side start at one top, even when one has a note under it: a port's size
+	// (with its note) and its elevation.
+	await page.evaluate(() =>
+		document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+			(d as HTMLDetailsElement).open = true;
+		})
+	);
+	const size = await buildPane(page)
+		.getByLabel(/^Port size/)
+		.first()
+		.boundingBox();
+	const elevation = await buildPane(page)
+		.getByLabel(/^Port elevation/)
+		.first()
+		.boundingBox();
+	if (size && elevation && size.x + size.width < elevation.x + 1)
+		expect(Math.abs(size.y - elevation.y), 'a port’s size and elevation share a top').toBeLessThan(
+			1
+		);
+});
+
 test('axe finds no violation in Build, with its disclosures open', async ({ page }) => {
 	const project = everyKind();
 	await open(page, project);

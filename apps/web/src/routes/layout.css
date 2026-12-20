@@ -118,8 +118,13 @@
 	 * than 21 rem (reflow at 320 px); two columns of rows from 44 rem. The container is the Build
 	 * pane's scrolling area, or a dialog's body (`@container` there).
 	 */
+	/*
+	 * Rows of a pair start at one top (`items-start`), so two inputs side by side line up even when
+	 * one field has a note under it (a port's size beside its elevation), where centring dropped
+	 * the shorter field half a note lower (the design critique of 2026-12-20).
+	 */
 	.fields {
-		@apply grid gap-x-6 gap-y-2;
+		@apply grid items-start gap-x-6 gap-y-2;
 	}
 
 	.field {
@@ -158,6 +163,58 @@
 
 		.field > :not(.label) {
 			grid-column: 2;
+		}
+
+		/*
+		 * A prompt beside its control is tied to it (the owner's requests of 2026-12-20: "maybe try
+		 * '.....' connector between prompt and field", then a design critique of the first try):
+		 * - a leader of round dots, 1 px every 4 px (a radial gradient: a browser's dotted border
+		 *   draws square, uneven dashes), from where the prompt's words end across the column, to
+		 *   4 px from the control: the column gap is 4 px beside a prompt, so the dots meet the
+		 *   control instead of stopping short of it. They sit at the row's vertical middle, where
+		 *   the control's middle is (the prompt is centred on its control), not on the text's
+		 *   baseline, which is lower than the control's middle (the owner's request of 2026-12-20);
+		 * - the row it belongs to, prompt to unit box, shaded while hovered or in use (a 4 px band
+		 *   past its edges, drawn by a shadow, so nothing moves), and in use the prompt and its
+		 *   dots blue, so the row reads as one unit, as a table row does.
+		 * A word longer than the column (a name with no spaces) breaks anywhere, as it wrapped
+		 * before the label was a flex row. A stacked field (label above) has neither.
+		 */
+		.field {
+			@apply gap-x-1 rounded transition-[background-color,box-shadow] motion-reduce:transition-none;
+		}
+
+		.field:hover {
+			@apply bg-slate-50 shadow-[0_0_0_0.25rem_var(--color-slate-50)];
+		}
+
+		.field:focus-within {
+			@apply bg-blue-50/60 shadow-[0_0_0_0.25rem_--alpha(var(--color-blue-50)/60%)];
+		}
+
+		.field > .label {
+			@apply flex items-center gap-1.5 wrap-anywhere;
+		}
+
+		.field > .label::after {
+			content: '';
+			@apply h-0.5 min-w-3 flex-1 text-slate-300 transition-colors motion-reduce:transition-none;
+			background-image: radial-gradient(circle, currentColor 0.75px, transparent 1px);
+			background-size: 4px 2px;
+			background-repeat: repeat-x;
+			background-position: left center;
+		}
+
+		.field:hover > .label::after {
+			@apply text-slate-400;
+		}
+
+		.field:focus-within > .label {
+			@apply text-blue-800;
+		}
+
+		.field:focus-within > .label::after {
+			@apply text-blue-400;
 		}
 	}
 

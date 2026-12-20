@@ -103,6 +103,39 @@ describe('PipeSegmentForm with the project library', () => {
 		expect(ws.libraryFocus).toEqual({ list: 'pipe', edit: 'PS1' });
 	});
 
+	it("in a scenario that changes the spec, shows the case's bore, says so, and offers the change", async () => {
+		const project = libraryProject();
+		project.scenarios = [
+			{
+				id: 'S1',
+				name: 'Winter',
+				overrides: [{ kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter', value: 0.12 }]
+			}
+		];
+		const { ws } = setupLibrary(project);
+		ws.setCase('S1');
+		await tick();
+		const pipe1 = within(screen.getByRole('region', { name: 'Pipe 1 of 2' }));
+		expect(pipe1.getByText('120 mm')).toBeInTheDocument();
+		expect(
+			pipe1.getByText('Changed by this scenario, in the project library.')
+		).toBeInTheDocument();
+		await fireEvent.click(
+			pipe1.getByRole('button', { name: 'Change NPS 4 measured in the library' })
+		);
+		const dialog = within(await screen.findByRole('dialog', { name: 'Project library' }));
+		expect(
+			dialog.getByRole('region', { name: 'Edit pipe spec PS1 in Winter' })
+		).toBeInTheDocument();
+		// The base case's pipe: the base's bore, no note.
+		ws.closeLibrary();
+		ws.setCase(null);
+		await tick();
+		const base = within(screen.getByRole('region', { name: 'Pipe 1 of 2' }));
+		expect(base.getByText('100 mm')).toBeInTheDocument();
+		expect(base.queryByText('Changed by this scenario, in the project library.')).toBeNull();
+	});
+
 	it('a spec from the Material list keeps the length; a library material starts at the nearest size', async () => {
 		const { ws, pipes } = setupLibrary();
 		const pipe2 = within(screen.getByRole('region', { name: 'Pipe 2 of 2' }));

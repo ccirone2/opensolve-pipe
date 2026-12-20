@@ -32,6 +32,7 @@ import type {
 	OverrideState,
 	PipeConnection,
 	PipeDefinition,
+	PipeSpec,
 	Project,
 	ResistanceSpec,
 	Scenario,
@@ -663,7 +664,21 @@ function entryPaths(entries: Readonly<Record<string, OverrideField>>): string[][
  */
 export function partsOf(entries: Readonly<Record<string, OverrideField>>, field: string): string[] {
 	const whole = entries[field];
-	if (!whole || whole.keys.length || !whole.path.length) return [];
+	if (!whole) return [];
+	// A group of keys (a resistance entry's coefficient: kind, value, referenceDiameter) holds the
+	// entries that are one of its keys (the entry's value).
+	if (whole.keys.length) {
+		return Object.entries(entries)
+			.filter(
+				([name, e]) =>
+					name !== field &&
+					!e.keys.length &&
+					e.path.length === 1 &&
+					whole.keys.includes(e.path[0] as string)
+			)
+			.map(([name]) => name);
+	}
+	if (!whole.path.length) return [];
 	return Object.entries(entries)
 		.filter(
 			([name, e]) =>
@@ -720,6 +735,43 @@ function diffComponents(before: Component, after: Component, diff: CaseDiff): vo
 	}
 }
 
+/**
+ * A project library list's edit in a scenario (proposal library-scenarios.md §4): the same entries
+ * in the same order, each changed only in its allow-listed values (a spec's inner diameter and
+ * roughness, a resistance entry's coefficient), which become entry changes; anything else (a
+ * name, a source, a new or deleted entry) refuses the edit, as the library is base data.
+ */
+function diffLibrary(
+	kind: 'pipeSpec' | 'resistanceEntry',
+	before: readonly (PipeSpec | ResistanceSpec)[],
+	after: readonly (PipeSpec | ResistanceSpec)[],
+	diff: CaseDiff
+): void {
+	if (before.length !== after.length || before.some((e, i) => e.id !== after[i]?.id)) {
+		diff.refused = true;
+		return;
+	}
+	const entries = libraryOverrideFields(kind);
+	const parts = new Set(Object.keys(entries).flatMap((field) => partsOf(entries, field)));
+	before.forEach((entry, i) => {
+		const next = after[i] as PipeSpec | ResistanceSpec;
+		if (locked(entry, entryPaths(entries)) !== locked(next, entryPaths(entries))) {
+			diff.refused = true;
+			return;
+		}
+		const target: ChangeTarget =
+			kind === 'pipeSpec'
+				? { kind: 'pipeSpec', specId: entry.id }
+				: { kind: 'resistanceEntry', resistanceId: entry.id };
+		for (const [field, spec] of Object.entries(entries)) {
+			if (parts.has(field)) continue;
+			const b = read(entry as unknown as JsonObject, spec);
+			const a = read(next as unknown as JsonObject, spec);
+			if (!sameValue(a, b)) diff.changes.push({ target, field, value: a });
+		}
+	});
+}
+
 function diffConnections(before: PipeConnection, after: PipeConnection, diff: CaseDiff): void {
 	const outline = (c: PipeConnection) =>
 		canonicalJson({ ...c, piping: { fittings: c.piping.fittings, pipes: c.piping.pipes.length } });
@@ -758,9 +810,24 @@ function diffCase(before: Project, after: Project): CaseDiff {
 	before.connections.forEach((c, i) =>
 		diffConnections(c, after.connections[i] as PipeConnection, diff)
 	);
+	diffLibrary('pipeSpec', before.pipeLibrary ?? [], after.pipeLibrary ?? [], diff);
+	diffLibrary(
+		'resistanceEntry',
+		before.resistanceLibrary ?? [],
+		after.resistanceLibrary ?? [],
+		diff
+	);
 	const outline = (p: Project) =>
 		canonicalJson({
-			...without(p, ['components', 'connections', 'fluid', 'metadata', 'settings']),
+			...without(p, [
+				'components',
+				'connections',
+				'fluid',
+				'metadata',
+				'settings',
+				'pipeLibrary',
+				'resistanceLibrary'
+			]),
 			metadata: without(p.metadata, ['name', 'description', 'modified']),
 			settings: without(p.settings, ['units'])
 		});

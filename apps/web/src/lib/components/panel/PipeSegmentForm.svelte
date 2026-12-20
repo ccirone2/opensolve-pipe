@@ -2,7 +2,9 @@
 	One pipe segment of a connection: a library pipe (material, schedule, nominal size; inner
 	diameter and roughness resolved from the cited library, with optional overrides), a custom
 	pipe (inner diameter and roughness entered by the user), or a pipe spec of the project library
-	(CLAUDE.md D22: its values shown read-only, with its source and "Edit in the library", since an
+	(CLAUDE.md D22: its values shown read-only, as the case has them, with its source and "Edit in
+	the library", in a scenario "Change in the library" and a note where the scenario changes the
+	spec (proposal library-scenarios.md §4), since an
 	edit there changes every pipe that uses it), and its length. The Material list holds the
 	project's specs under "Project specs", and "New pipe spec…" (in the base case: the library is
 	the same in every case) opens the library's new spec form, whose spec this pipe then uses (when
@@ -362,14 +364,20 @@
 					{/if}
 				</dl>
 				<p class="mt-1 text-xs break-words text-slate-600">Source: {libSpec.source}</p>
+				{#if ws.libraryChanged('pipe', libSpec.id)}
+					<p class="mt-1 flex items-start gap-1 text-xs text-teal-800">
+						<Icon name="layers" class="mt-0.5 size-3.5 shrink-0" />
+						<span>Changed by this scenario, in the project library.</span>
+					</p>
+				{/if}
 				{#if velocityHint}<p class="mt-1 text-xs text-slate-600">{velocityHint}</p>{/if}
 				<button
 					type="button"
 					class="btn btn-quiet -ml-3 px-3 text-blue-800"
-					aria-label="{ws.inScenario ? 'Show' : 'Edit'} {libSpec.name} in the library"
+					aria-label="{ws.inScenario ? 'Change' : 'Edit'} {libSpec.name} in the library"
 					onclick={() => ws.openLibrary({ list: 'pipe', edit: libSpec.id })}
 				>
-					{ws.inScenario ? 'Show in the library' : 'Edit in the library'}
+					{ws.inScenario ? 'Change in the library' : 'Edit in the library'}
 				</button>
 			{:else}
 				<p class="flex items-start gap-1 text-amber-800">

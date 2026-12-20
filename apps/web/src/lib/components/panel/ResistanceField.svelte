@@ -6,8 +6,9 @@
 	the solver converts them to K at the connected inner diameter, and moves an entry's K to that
 	bore (K₀ (D/d₀)⁴). Changing the kind clears the value.
 
-	An entry is shown read-only, with "Edit in the library" (in a scenario "Show in the library":
-	the library is base data, the same in every case). "New entry…" opens the library's new entry
+	An entry is shown read-only, as the case has it, with "Edit in the library" (in a scenario
+	"Change in the library", where its coefficient is the scenario's to change, and a note when the
+	scenario changes it: `entryChanged`; proposal library-scenarios.md §4). "New entry…" opens the library's new entry
 	form, whose entry is then used here (not offered in a scenario; offered disabled, saying so,
 	when the library holds as many entries as a project may: `libraryFull`). A reference to an
 	entry the project does not have is kept and said, for the user to choose another (the solve
@@ -43,10 +44,15 @@
 		 * is then used here. Without it the field offers no way to the library.
 		 */
 		onlibrary?: (entryId: string | null) => void;
-		/** The library can be edited (the base case): offers "New entry…" and "Edit in the library". */
+		/**
+		 * The library can be edited (the base case): offers "New entry…" and "Edit in the library";
+		 * otherwise (a scenario) "Change in the library", for the entry's scenario values.
+		 */
 		editLibrary?: boolean;
 		/** The library holds as many entries as a project may: "New entry…" is offered disabled. */
 		libraryFull?: boolean;
+		/** The scenario shown changes the entry referred to (it says so). */
+		entryChanged?: boolean;
 	}
 
 	let {
@@ -58,7 +64,8 @@
 		entries = [],
 		onlibrary,
 		editLibrary = true,
-		libraryFull = false
+		libraryFull = false,
+		entryChanged = false
 	}: Props = $props();
 	const noteId = $props.id();
 	/** The group's note, which describes the kind and the number (they show none of their own). */
@@ -192,6 +199,12 @@
 						: "Converted to K at this valve's inlet bore when solving (ISA-75.01.01)."}
 				</p>
 				<p class="mt-1 text-xs break-words text-slate-600">Source: {entry.source}</p>
+				{#if entryChanged}
+					<p class="mt-1 flex items-start gap-1 text-xs text-teal-800">
+						<Icon name="layers" class="mt-0.5 size-3.5 shrink-0" />
+						<span>Changed by this scenario, in the project library.</span>
+					</p>
+				{/if}
 			{:else}
 				<p class="flex items-start gap-1 text-amber-800">
 					<Icon name="alert" class="mt-0.5 size-4 shrink-0" />
@@ -205,10 +218,10 @@
 				<button
 					type="button"
 					class="btn btn-quiet -ml-3 px-3 text-blue-800"
-					aria-label="{editLibrary ? 'Edit' : 'Show'} {entry.name} in the library"
+					aria-label="{editLibrary ? 'Edit' : 'Change'} {entry.name} in the library"
 					onclick={() => onlibrary(entry.id)}
 				>
-					{editLibrary ? 'Edit in the library' : 'Show in the library'}
+					{editLibrary ? 'Edit in the library' : 'Change in the library'}
 				</button>
 			{/if}
 		</div>

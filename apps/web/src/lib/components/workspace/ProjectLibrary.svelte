@@ -17,8 +17,14 @@
 	it is saved or cancelled, so the focus goes back where the user was; one opened here returns
 	the focus to its button, or to the entry saved.
 
-	The library is base data, the same in every case: in a scenario it is shown read-only, saying
-	so (a pipe's spec and a valve's resistance stay scenario values, chosen in their forms).
+	In a scenario (proposal library-scenarios.md §4) the lists show the case's values and an entry's
+	allow-listed values are the scenario's to change: a pipe spec's inner diameter and roughness, a
+	resistance entry's coefficient (its kind, value and a K's bore). Its form edits those (Changed,
+	the base value and Reset at each, against the base entry) and locks the rest, and Save stores
+	them as the scenario's entry changes, which reach every element that uses the entry in that case.
+	New and Delete are the base's (an entry's name, source, material and other values are base data,
+	the same in every case); a card the scenario changes says so, with its base values. In the base
+	case an entry's form says which scenarios set their own value.
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
@@ -43,6 +49,9 @@
 	import { formatValue } from '$lib/utils/units';
 	import { pipeSpecProblems, resistanceSpecProblems } from '$lib/utils/validate';
 	import { useWorkspace, type LibraryFocus } from '$lib/state/workspace.svelte';
+	import type { FieldChange } from '$lib/components/ui/field-mode';
+	import { overridesOf, type ChangeTarget } from '$lib/utils/scenarios';
+	import { entryChangeFields, entryDraftChange, specDraftChange } from './library/changes';
 	import {
 		pipeSpecMissing,
 		pipeSpecOf,
@@ -74,10 +83,27 @@
 		| (FormBase & { list: 'pipe'; draft: PipeSpecDraft })
 		| (FormBase & { list: 'resistance'; draft: ResistanceDraft });
 
-	/** The library is base data: read-only in a scenario. */
-	const readOnly = $derived(ws.inScenario);
-	const specs = $derived(pipeSpecs(store.project));
-	const entries = $derived(resistanceEntries(store.project));
+	/** A scenario is shown: its entry values are edited, New and Delete are the base's. */
+	const inScenario = $derived(ws.inScenario);
+	const scenarioName = $derived(ws.activeScenario?.name ?? '');
+	/** The entries as the case shown has them (the scenario's values in a scenario). */
+	const specs = $derived(pipeSpecs(ws.project));
+	const entries = $derived(resistanceEntries(ws.project));
+	const baseSpec = (specId: string) => pipeSpecs(store.project).find((s) => s.id === specId);
+	const baseEntry = (entryId: string) =>
+		resistanceEntries(store.project).find((e) => e.id === entryId);
+	/** The entries the scenario shown changes ("pipe:PS1", "resistance:RS1"). */
+	const changedKeys = $derived(
+		new Set(
+			overridesOf(ws.activeScenario).flatMap((o) =>
+				o.kind === 'pipeSpec'
+					? [`pipe:${o.specId}`]
+					: o.kind === 'resistanceEntry'
+						? [`resistance:${o.resistanceId}`]
+						: []
+			)
+		)
+	);
 	const LISTS: readonly { value: List; label: string }[] = [
 		{ value: 'pipe', label: 'Pipe specs' },
 		{ value: 'resistance', label: 'Resistances' }
@@ -106,8 +132,10 @@
 	}
 
 	function initialForm(focus: LibraryFocus | null): Form | null {
-		if (!focus || ws.inScenario) return null;
+		if (!focus) return null;
 		if (focus.create) {
+			// A new entry is the base's.
+			if (ws.inScenario) return null;
 			// A full list: shown, saying why, rather than a form that cannot be saved.
 			if (libraryFull(store.project, focus.list)) return null;
 			return focus.list === 'pipe'
@@ -130,11 +158,12 @@
 	}
 
 	function editForm(which: List, entryId: string, fromFocus: boolean): Form | null {
+		// The case's values: in a scenario, its own.
 		if (which === 'pipe') {
-			const spec = pipeSpecs(store.project).find((s) => s.id === entryId);
+			const spec = pipeSpecs(ws.project).find((s) => s.id === entryId);
 			return spec ? { list: 'pipe', draft: { ...spec }, isNew: false, fromFocus } : null;
 		}
-		const entry = resistanceEntries(store.project).find((e) => e.id === entryId);
+		const entry = resistanceEntries(ws.project).find((e) => e.id === entryId);
 		return entry ? { list: 'resistance', draft: { ...entry }, isNew: false, fromFocus } : null;
 	}
 
@@ -198,7 +227,7 @@
 
 	function save() {
 		const current = form;
-		if (!current || readOnly) return;
+		if (!current || (inScenario && current.isNew)) return;
 		if (current.isNew && libraryFull(store.project, current.list)) {
 			problems = [libraryLimitText(current.list)];
 			return;
@@ -218,6 +247,27 @@
 			return;
 		}
 		const what = current.list === 'pipe' ? 'pipe spec' : 'resistance entry';
+		const scenario = ws.activeScenario;
+		if (scenario) {
+			// The scenario's entry changes, as every scenario edit (its sorting refuses anything but
+			// the allow-listed values): one undo step, "change pipe spec … in Winter".
+			const edited = ws.editScenario(
+				scenario.id,
+				(p) =>
+					current.list === 'pipe'
+						? setPipeSpec(p, entry as PipeSpec)
+						: setResistanceSpec(p, entry as ResistanceSpec),
+				`change ${what} ${entry.name}`,
+				{ quiet: true }
+			);
+			if (!edited.ok) {
+				problems = [edited.message];
+				return;
+			}
+			if (edited.renamed) ws.notify('info', edited.renamed);
+			void closeForm(entry.id);
+			return;
+		}
 		const use = current.use;
 		const label = !current.isNew
 			? `edit ${what} ${entry.name}`
@@ -313,6 +363,48 @@
 		return "the material's at this bore (Farshad & Rieke 2006), computed when solving";
 	}
 
+	/** The entry's scenario value `field` as the form shows it (library/changes.ts). */
+	function changeOf(field: string): FieldChange | null {
+		const current = form;
+		if (!current || current.isNew) return null;
+		const target: ChangeTarget =
+			current.list === 'pipe'
+				? { kind: 'pipeSpec', specId: current.draft.id }
+				: { kind: 'resistanceEntry', resistanceId: current.draft.id };
+		if (!inScenario) {
+			// The base case: which scenarios set their own value.
+			const fields = current.list === 'pipe' ? [field] : entryChangeFields(field);
+			return ws.fieldChange(target, fields);
+		}
+		const update = (draft: Form['draft']) => {
+			form = { ...current, draft } as Form;
+			errors = {};
+			problems = [];
+		};
+		if (current.list === 'pipe') {
+			const base = baseSpec(current.draft.id);
+			if (!base) return null;
+			const baseText = ws.fieldChange(target, field).baseText;
+			return specDraftChange(current.draft, base, field, baseText, update);
+		}
+		const base = baseEntry(current.draft.id);
+		if (!base) return null;
+		return entryDraftChange(current.draft, base, field, ws.units, update);
+	}
+
+	/** A changed card's base values: "Base: 100.0 mm bore, roughness 0.04500 mm." */
+	function baseSummary(which: List, entryId: string): string {
+		if (which === 'pipe') {
+			const base = baseSpec(entryId);
+			if (!base) return '';
+			const roughness =
+				base.roughness != null ? `roughness ${fmt(base.roughness)}` : "the material's roughness";
+			return `Base: ${fmt(base.innerDiameter)} bore, ${roughness}.`;
+		}
+		const base = baseEntry(entryId);
+		return base ? `Base: ${entryValueText(base, ws.units)}.` : '';
+	}
+
 	const formTitle = $derived(
 		!form
 			? ''
@@ -320,7 +412,7 @@
 				? form.list === 'pipe'
 					? 'New pipe spec'
 					: 'New resistance entry'
-				: `Edit ${form.list === 'pipe' ? 'pipe spec' : 'resistance entry'} ${form.draft.id}`
+				: `Edit ${form.list === 'pipe' ? 'pipe spec' : 'resistance entry'} ${form.draft.id}${inScenario ? ` in ${scenarioName}` : ''}`
 	);
 	const saveLabel = $derived(
 		form?.use ? `Save and use for ${form.use.label}` : form?.isNew ? 'Add' : 'Save'
@@ -351,8 +443,45 @@
 	{/if}
 {/snippet}
 
+{#snippet scenarioNote()}
+	<p class="flex items-start gap-2 rounded-md border border-teal-300 bg-teal-50 p-3 text-slate-800">
+		<Icon name="layers" class="mt-0.5 size-4 shrink-0 text-teal-700" />
+		<span>
+			Changes here apply in {scenarioName} only, to every element that uses the entry. An entry's bore,
+			roughness and coefficient are scenario values; its name, source and other values are the same in
+			every case.
+		</span>
+	</p>
+{/snippet}
+
+{#snippet changedNote(which: List, entryId: string)}
+	{#if inScenario && changedKeys.has(`${which}:${entryId}`)}
+		<p class="flex flex-wrap items-center gap-x-2 text-sm">
+			<span class="rounded bg-teal-700 px-1.5 py-0.5 text-xs font-semibold text-white"
+				>Changed in this scenario</span
+			>
+			<span class="min-w-0 break-words text-slate-700">{baseSummary(which, entryId)}</span>
+		</p>
+	{/if}
+{/snippet}
+
 {#snippet actions(which: List, entry: PipeSpec | ResistanceSpec)}
-	{#if !readOnly}
+	{#if inScenario}
+		<div class="flex flex-wrap gap-2">
+			<button
+				type="button"
+				class="btn"
+				data-entry-edit={entry.id}
+				aria-label="Change {entry.name} in {scenarioName}"
+				onclick={() => {
+					const next = editForm(which, entry.id, false);
+					if (next) openForm(next);
+				}}
+			>
+				Change in scenario
+			</button>
+		</div>
+	{:else}
 		<div class="flex flex-wrap gap-2">
 			<button
 				type="button"
@@ -393,18 +522,21 @@
 	{#if form}
 		<section id="{id}-form" class="space-y-4 text-sm" aria-labelledby="{id}-form-title">
 			<h3 id="{id}-form-title" class="font-semibold">{formTitle}</h3>
+			{#if inScenario}{@render scenarioNote()}{/if}
 			{#if !form.isNew}
 				{@const count = usersOf(form.list, form.draft.id).length}
 				{#if count}
 					<p class="text-slate-700">
-						Used by {count}: saving changes every one of them.
+						Used by {count}: saving changes every one of them{inScenario
+							? ` in ${scenarioName}`
+							: ''}.
 					</p>
 				{/if}
 			{/if}
 			{#if form.list === 'pipe'}
-				<PipeSpecFields bind:draft={form.draft} bind:errors units={ws.units} />
+				<PipeSpecFields bind:draft={form.draft} bind:errors units={ws.units} {changeOf} />
 			{:else}
-				<ResistanceEntryFields bind:draft={form.draft} bind:errors units={ws.units} />
+				<ResistanceEntryFields bind:draft={form.draft} bind:errors units={ws.units} {changeOf} />
 			{/if}
 			{#if problems.length}
 				<div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-red-900">
@@ -425,17 +557,7 @@
 				pipe, valve or fitting. Editing an entry changes every element that uses it, and every
 				result that uses it cites its source.
 			</p>
-			{#if readOnly}
-				<p
-					class="flex items-start gap-2 rounded-md border border-slate-300 bg-slate-50 p-3 text-slate-800"
-				>
-					<Icon name="lock" class="mt-0.5 size-4 shrink-0" />
-					<span>
-						The library is the same in every case: switch to the base case to change it. In this
-						scenario a pipe's spec and a valve's resistance are still chosen in their forms.
-					</span>
-				</p>
-			{/if}
+			{#if inScenario}{@render scenarioNote()}{/if}
 			<div
 				role="tablist"
 				aria-label="Library lists"
@@ -467,7 +589,7 @@
 				<h3 id="{id}-{list}-heading" tabindex="-1" class="sr-only">
 					{list === 'pipe' ? 'Pipe specs' : 'Resistances'}
 				</h3>
-				{#if full && !readOnly}
+				{#if full && !inScenario}
 					<p id="{id}-limit" class="text-slate-700">
 						{libraryLimitText(list)} Delete one that nothing uses to add another.
 					</p>
@@ -508,6 +630,7 @@
 								{/if}
 							</dl>
 							<p class="text-xs break-words text-slate-700">Source: {spec.source}</p>
+							{@render changedNote('pipe', spec.id)}
 							{@render users('pipe', spec.id)}
 							{@render actions('pipe', spec)}
 						</section>
@@ -533,6 +656,7 @@
 							</h4>
 							<p class="text-slate-700">{entryValueText(entry, ws.units)}</p>
 							<p class="text-xs break-words text-slate-700">Source: {entry.source}</p>
+							{@render changedNote('resistance', entry.id)}
 							{@render users('resistance', entry.id)}
 							{@render actions('resistance', entry)}
 						</section>
@@ -553,7 +677,7 @@
 				onclick={save}>{saveLabel}</button
 			>
 		{:else}
-			{#if !readOnly}
+			{#if !inScenario}
 				<button
 					type="button"
 					id="{id}-new"

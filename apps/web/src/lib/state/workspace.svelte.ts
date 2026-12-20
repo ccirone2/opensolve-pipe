@@ -781,6 +781,18 @@ export class Workspace {
 		};
 	}
 
+	/**
+	 * Whether the scenario shown changes project library entry `entryId` of `list` (its bore or
+	 * roughness, its coefficient): an element that uses it says so (proposal library-scenarios.md §4).
+	 */
+	libraryChanged(list: 'pipe' | 'resistance', entryId: string): boolean {
+		return overridesOf(this.activeScenario).some((o) =>
+			list === 'pipe'
+				? o.kind === 'pipeSpec' && o.specId === entryId
+				: o.kind === 'resistanceEntry' && o.resistanceId === entryId
+		);
+	}
+
 	/** fieldChange() of a component's value ('liquidLevel', 'status', 'control.setpoint', ...). */
 	componentChange(componentId: string, field: string): FieldChange {
 		return this.fieldChange({ kind: 'component', componentId }, field);

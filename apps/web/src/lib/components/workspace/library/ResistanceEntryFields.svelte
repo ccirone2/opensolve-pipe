@@ -7,6 +7,7 @@
 <script lang="ts">
 	import type { ResistanceSpec, UnitPreferences } from '$lib/api/types';
 	import NumberField from '$lib/components/ui/NumberField.svelte';
+	import type { FieldChange } from '$lib/components/ui/field-mode';
 	import SelectField from '$lib/components/ui/SelectField.svelte';
 	import TextField from '$lib/components/ui/TextField.svelte';
 	import { COEFFICIENT_HINTS, COEFFICIENT_LABELS } from '$lib/utils/flow-coefficient';
@@ -17,9 +18,16 @@
 		draft: ResistanceDraft;
 		errors: FieldErrors;
 		units: UnitPreferences;
+		/**
+		 * What the form shows about a scenario value of the entry ('innerDiameter', 'roughness';
+		 * 'kind', 'value', 'referenceDiameter'): in a scenario those fields are editable, with the
+		 * Changed mark, the base value and Reset, and every other field is locked (field-mode.ts);
+		 * in the base case, the scenarios that set their own value. Null: none (a new entry).
+		 */
+		changeOf?: (field: string) => FieldChange | null;
 	}
 
-	let { draft = $bindable(), errors = $bindable(), units }: Props = $props();
+	let { draft = $bindable(), errors = $bindable(), units, changeOf = () => null }: Props = $props();
 	const KINDS = ['K', 'Cv', 'Kv'] as const;
 
 	function set<K extends keyof ResistanceDraft>(key: K, value: ResistanceDraft[K] | null) {
@@ -56,6 +64,7 @@
 		value={draft.kind}
 		options={KINDS.map((k) => ({ value: k, label: COEFFICIENT_LABELS[k] }))}
 		hint="As the source gives it. Changing it clears the value."
+		change={changeOf('kind')}
 		onchange={(kind: ResistanceSpec['kind']) => {
 			draft = withKind(draft, kind);
 			drop('value', 'referenceDiameter');
@@ -69,6 +78,7 @@
 			{units}
 			optional
 			bounds={schemaBounds('ResistanceSpec', 'value')}
+			change={changeOf('value')}
 			hint={draft.kind === 'K'
 				? 'Loss coefficient, on the velocity in a pipe of the bore below.'
 				: COEFFICIENT_HINTS[draft.kind]}
@@ -86,6 +96,7 @@
 				{units}
 				optional
 				bounds={schemaBounds('ResistanceSpec', 'referenceDiameter')}
+				change={changeOf('referenceDiameter')}
 				hint="The inner diameter the K is stated at. Each valve or fitting takes K × (D / this bore)⁴ on its own bore D: the same head loss at a given flow."
 				error={errors.referenceDiameter ?? null}
 				oninput={() => drop('referenceDiameter')}

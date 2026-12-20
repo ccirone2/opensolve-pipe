@@ -11,6 +11,7 @@
 <script lang="ts">
 	import type { UnitPreferences } from '$lib/api/types';
 	import NumberField from '$lib/components/ui/NumberField.svelte';
+	import type { FieldChange } from '$lib/components/ui/field-mode';
 	import SelectField from '$lib/components/ui/SelectField.svelte';
 	import TextField from '$lib/components/ui/TextField.svelte';
 	import { CUSTOM_MATERIAL_ID } from '$lib/utils/piping';
@@ -23,9 +24,16 @@
 		draft: PipeSpecDraft;
 		errors: FieldErrors;
 		units: UnitPreferences;
+		/**
+		 * What the form shows about a scenario value of the entry ('innerDiameter', 'roughness';
+		 * 'kind', 'value', 'referenceDiameter'): in a scenario those fields are editable, with the
+		 * Changed mark, the base value and Reset, and every other field is locked (field-mode.ts);
+		 * in the base case, the scenarios that set their own value. Null: none (a new entry).
+		 */
+		changeOf?: (field: string) => FieldChange | null;
 	}
 
-	let { draft = $bindable(), errors = $bindable(), units }: Props = $props();
+	let { draft = $bindable(), errors = $bindable(), units, changeOf = () => null }: Props = $props();
 	const ws = useWorkspace();
 	const lib = ws.library;
 
@@ -120,6 +128,7 @@
 			{units}
 			optional
 			bounds={schemaBounds('PipeSpec', 'innerDiameter')}
+			change={changeOf('innerDiameter')}
 			hint="The bore of every pipe that uses the spec."
 			error={errors.innerDiameter ?? null}
 			oninput={() => drop('innerDiameter')}
@@ -135,6 +144,7 @@
 			optional
 			placeholder={custom ? '' : "Material's at this bore"}
 			bounds={schemaBounds('PipeSpec', 'roughness')}
+			change={changeOf('roughness')}
 			hint={roughnessHint}
 			error={errors.roughness ?? null}
 			oninput={() => drop('roughness')}

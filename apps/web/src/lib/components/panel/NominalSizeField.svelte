@@ -16,6 +16,8 @@
 		sizes: readonly { nominalSize: number; nps: string }[];
 		units: UnitPreferences;
 		hint?: string;
+		/** Static explanation: shown while the field has focus (and with the pane's help on). */
+		help?: string;
 		onchange: (nominalSize: number) => boolean | void;
 		/** Part of a scenario value (a pipe's size and material): editable in a scenario. */
 		change?: FieldChange | null;
@@ -23,7 +25,17 @@
 		describedby?: string;
 	}
 
-	let { label, value, sizes, units, hint, onchange, change = null, describedby }: Props = $props();
+	let {
+		label,
+		value,
+		sizes,
+		units,
+		hint,
+		help,
+		onchange,
+		change = null,
+		describedby
+	}: Props = $props();
 
 	const current = $derived(
 		value == null ? undefined : sizes.find((s) => sameSize(s.nominalSize, value))
@@ -45,6 +57,7 @@
 		value={selected}
 		{options}
 		{hint}
+		{help}
 		{change}
 		changeNote={false}
 		{describedby}
@@ -62,6 +75,7 @@
 		ownUnitOnly
 		bounds={schemaBounds('PipeDefinition', 'nominalSize')}
 		hint={hint ?? 'Nominal pipe size designation in inches (the size list needs the pipe library).'}
+		{help}
 		{change}
 		changeNote={false}
 		{describedby}

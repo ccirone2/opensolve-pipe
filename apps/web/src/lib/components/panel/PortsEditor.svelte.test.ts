@@ -23,11 +23,15 @@ describe('PortsEditor', () => {
 		const ports = within(await screen.findByRole('region', { name: 'Ports' }));
 		const outlet = ports.getAllByRole('listitem')[1]!;
 		const size = await within(outlet).findByRole('combobox', { name: 'Port size' });
+		// Help, shown while the field has focus, not a note under every port.
+		expect(size).toHaveAccessibleDescription(
+			'Default size for new piping here. The solver uses the connected pipe: NPS 3.'
+		);
 		expect(
 			within(outlet).getByText(
 				'Default size for new piping here. The solver uses the connected pipe: NPS 3.'
 			)
-		).toBeInTheDocument();
+		).toHaveClass('help');
 		expect(within(outlet).queryByText(/changes no result/)).toBeNull();
 
 		await fireEvent.change(size, { target: { value: String(6 * INCH) } });
@@ -57,7 +61,7 @@ describe('PortsEditor and a pipe of a project library spec', () => {
 			within(port).getByText(
 				'Default size for new piping here. The solver uses the connected pipe: pipe spec “NPS 4 measured” (NPS 4, inner diameter 100 mm).'
 			)
-		).toBeInTheDocument();
+		).toHaveClass('help');
 		expect(within(port).queryByText(/changes no result/)).toBeNull();
 
 		const size = await within(port).findByRole('combobox', { name: 'Port size' });

@@ -195,7 +195,7 @@
 					absolute
 					units={settings.units}
 					optional
-					placeholder="From the site elevation"
+					defaultNote="Default: the standard atmosphere at the site elevation."
 					bounds={schemaBounds('ProjectSettings', 'atmosphericPressure')}
 					help="Blank uses the standard atmosphere at the site elevation."
 					onchange={(v) =>

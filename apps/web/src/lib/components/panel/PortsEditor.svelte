@@ -190,7 +190,7 @@
 						category="length"
 						units={ws.units}
 						optional
-						placeholder="Same as the component"
+						defaultNote="Default: the component's elevation."
 						bounds={schemaBounds('Port', 'elevation')}
 						help="Above the project datum; blank uses the component's elevation."
 						onchange={(v) =>

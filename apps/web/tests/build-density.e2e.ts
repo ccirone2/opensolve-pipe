@@ -419,6 +419,59 @@ test('the unit boxes in a column of fields line up on both edges, across section
 	}
 });
 
+test('a value beside a unit box is right-aligned, and every placeholder fits its input, a default explained on hover', async ({
+	page
+}) => {
+	// ui-guide, Spend vertical space on content: the owner's request of 2026-12-20, "right align
+	// the inputs values in fields with units" and "resolve the cut-off placeholder text".
+	await open(page, everyKind());
+	await showPane(page, 'Build');
+	for (const name of ['Reservoir R1', 'Pump P1']) {
+		await jumpTo(page, name);
+		await page.evaluate(() =>
+			document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+				(d as HTMLDetailsElement).open = true;
+			})
+		);
+		const inputs = await page.evaluate(() => {
+			const pane = document.querySelector('section[aria-label="Build"]')!;
+			const canvas = document.createElement('canvas').getContext('2d')!;
+			return [...pane.querySelectorAll<HTMLInputElement>('input[type="text"]')]
+				.filter((i) => i.checkVisibility() && i.getBoundingClientRect().width > 0)
+				.map((i) => {
+					const style = getComputedStyle(i);
+					const room =
+						i.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+					canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+					return {
+						label: i.getAttribute('aria-label') ?? i.id,
+						boxed: !!i.parentElement?.parentElement?.querySelector(':scope > [data-unit]'),
+						align: style.textAlign,
+						placeholder: i.placeholder,
+						title: i.title,
+						fits: !i.placeholder || canvas.measureText(i.placeholder).width <= room
+					};
+				});
+		});
+		expect(inputs.filter((i) => i.boxed).length, `${name}: fields with a unit box`).toBeGreaterThan(
+			1
+		);
+		for (const input of inputs) {
+			const at = `${name}, ${input.label}`;
+			if (input.boxed) expect.soft(input.align, `${at}: aligned`).toBe('right');
+			expect.soft(input.fits, `${at}: “${input.placeholder}” fits`).toBe(true);
+			if (input.placeholder === 'Default')
+				expect.soft(input.title, `${at}: says what its default is`).toMatch(/^Default: /);
+		}
+		// A port's elevation: blank is the component's.
+		const elevation = buildPane(page)
+			.getByRole('textbox', { name: /^Port elevation/ })
+			.first();
+		await expect(elevation).toHaveAttribute('placeholder', 'Default');
+		await expect(elevation).toHaveAttribute('title', "Default: the component's elevation.");
+	}
+});
+
 test('axe finds no violation in Build, with its disclosures open', async ({ page }) => {
 	const project = everyKind();
 	await open(page, project);

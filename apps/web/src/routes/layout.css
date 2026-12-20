@@ -169,9 +169,11 @@
 		 * A prompt beside its control is tied to it (the owner's requests of 2026-12-20: "maybe try
 		 * '.....' connector between prompt and field", then a design critique of the first try):
 		 * - a leader of round dots, 1 px every 4 px (a radial gradient: a browser's dotted border
-		 *   draws square, uneven dashes), from where the prompt's words end (its last line, `last
-		 *   baseline`) across the column, to 4 px from the control: the column gap is 4 px beside
-		 *   a prompt, so the dots meet the control instead of stopping short of it;
+		 *   draws square, uneven dashes), from where the prompt's words end across the column, to
+		 *   4 px from the control: the column gap is 4 px beside a prompt, so the dots meet the
+		 *   control instead of stopping short of it. They sit at the row's vertical middle, where
+		 *   the control's middle is (the prompt is centred on its control), not on the text's
+		 *   baseline, which is lower than the control's middle (the owner's request of 2026-12-20);
 		 * - the row it belongs to, prompt to unit box, shaded while hovered or in use (a 4 px band
 		 *   past its edges, drawn by a shadow, so nothing moves), and in use the prompt and its
 		 *   dots blue, so the row reads as one unit, as a table row does.
@@ -191,8 +193,7 @@
 		}
 
 		.field > .label {
-			@apply flex items-baseline gap-1.5 wrap-anywhere;
-			align-items: last baseline;
+			@apply flex items-center gap-1.5 wrap-anywhere;
 		}
 
 		.field > .label::after {

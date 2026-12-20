@@ -256,10 +256,16 @@
 			@apply gap-x-0;
 		}
 
+		/*
+		 * The prompt box fills its row, the control's height: the fields' labels carry `mb-1` (for
+		 * a stacked field), which would leave it 4 px short, so it is cleared here.
+		 */
 		[data-fields^='joined'] .field > .label {
-			@apply self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
+			@apply mb-0! min-h-ctl self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
 		}
 
+		/* The control's left corners square, a select's too (it is the field's own child). */
+		[data-fields^='joined'] .field > :nth-child(2):is(.input, select),
 		[data-fields^='joined'] .field > :nth-child(2) :is(.input, select) {
 			@apply rounded-l-none;
 		}
@@ -281,7 +287,7 @@
 
 		/* D5: a deeper grey with medium-weight words, like a data sheet's label column. */
 		[data-fields='joined-strong'] .field > .label {
-			@apply bg-slate-200/70 font-medium text-slate-700;
+			@apply bg-slate-200 font-medium text-slate-800;
 		}
 
 		/* E: the prompt above its control, as on a phone, at every width. */

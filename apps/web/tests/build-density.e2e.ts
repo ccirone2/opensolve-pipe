@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Project } from '../src/lib/api/types';
 import { gzip } from 'pako';
 import { exampleProject } from '../src/lib/utils/examples';
+import { IMPERIAL_UNITS, SI_UNITS } from '../src/lib/utils/units';
 import {
 	COMPONENT_KINDS,
 	createComponent,
@@ -344,6 +345,77 @@ test('a reservoir named with no spaces: its entrance and exit buttons wrap insid
 		expect.soft(m.sentence, `${at}: the sentence inside the box`).toBe(true);
 		expect.soft(m.sideways, `${at}: no scroller of the Build pane scrolls sideways`).toEqual([]);
 		expect.soft(m.page, `${at}: the page does not scroll sideways`).toBe(0);
+	}
+});
+
+/**
+ * Every unit box shown in the Build pane: its field's left edge (the column it sits in) and its
+ * own edges, and whether its words fit inside it.
+ */
+async function unitBoxes(page: Page) {
+	return page.evaluate(() => {
+		const pane = document.querySelector('section[aria-label="Build"]')!;
+		return [...pane.querySelectorAll<HTMLElement>('[data-unit]')]
+			.filter((u) => u.checkVisibility() && u.getBoundingClientRect().width > 0)
+			.map((u) => {
+				const field = u.closest('.field')!.getBoundingClientRect();
+				const r = u.getBoundingClientRect();
+				return {
+					text: u.textContent!.trim(),
+					column: Math.round(field.left),
+					fieldRight: Math.round(field.right),
+					left: r.left,
+					right: r.right,
+					fits: u.scrollWidth <= u.clientWidth
+				};
+			});
+	});
+}
+
+test('the unit boxes in a column of fields line up on both edges, across sections, in US and SI units', async ({
+	page
+}) => {
+	// ui-guide, Declare, don't lay out: one width for every unit box (--spacing-unit), the owner's
+	// request of 2026-12-20. MPa and L/min stand in for the widest labels a Build form shows.
+	for (const units of [
+		IMPERIAL_UNITS,
+		SI_UNITS,
+		{ ...SI_UNITS, pressure: 'MPa', flow: 'L/min' } as const
+	]) {
+		const project = everyKind();
+		project.settings.units = { ...units };
+		await open(page, project);
+		await showPane(page, 'Build');
+		for (const name of ['Reservoir R1', 'Pump P1', 'Relief valve RV1', 'Orifice O1']) {
+			await jumpTo(page, name);
+			await page.evaluate(() =>
+				document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+					(d as HTMLDetailsElement).open = true;
+				})
+			);
+			const boxes = await unitBoxes(page);
+			const at = `${name}, pressure in ${units.pressure}`;
+			expect(boxes.length, `${at}: unit boxes shown`).toBeGreaterThan(1);
+			for (const box of boxes)
+				expect.soft(box.fits, `${at}: “${box.text}” fits its box`).toBe(true);
+			// Fields of one width (one column, the same right edge) put their unit boxes at one place.
+			const byColumn = new Map<string, typeof boxes>();
+			for (const b of boxes) {
+				const key = `${b.column}/${b.fieldRight}`;
+				byColumn.set(key, [...(byColumn.get(key) ?? []), b]);
+			}
+			for (const [column, inColumn] of byColumn) {
+				const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+				const lefts = inColumn.map((b) => b.left);
+				const rights = inColumn.map((b) => b.right);
+				expect
+					.soft(spread(lefts), `${at}: left edges in column ${column}: ${lefts}`)
+					.toBeLessThan(1);
+				expect
+					.soft(spread(rights), `${at}: right edges in column ${column}: ${rights}`)
+					.toBeLessThan(1);
+			}
+		}
 	}
 });
 

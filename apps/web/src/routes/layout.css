@@ -253,7 +253,7 @@
 		}
 
 		[data-fields='joined'] .field > .label {
-			@apply min-h-ctl self-start rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
+			@apply self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
 		}
 
 		[data-fields='joined'] .field > :nth-child(2) :is(.input, select) {

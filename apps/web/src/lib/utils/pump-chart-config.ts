@@ -64,6 +64,14 @@ export const CHART_COLORS = {
 	allowableFill: 'rgba(71, 85, 105, 0.08)'
 } as const;
 
+/** What the readout reads at the cursor, for the canvas (PumpChartOptions.cursorReading). */
+export interface CursorReading {
+	/** The flow read, in words with its unit ("12.5 L/s"). */
+	flow: string;
+	/** Each line's value: its panel's y axis, the value on it, its words and its line's colour. */
+	points: readonly { axis: string; y: number; text: string; color: string }[];
+}
+
 /** The legend entry of a pump held at zero flow. */
 export const HELD_LABEL = 'Held at zero flow';
 
@@ -96,6 +104,12 @@ export interface PumpChartConfigOptions {
 	panels?: readonly PanelKey[];
 	/** The flow the readout reads (display unit), drawn as a vertical line; null: none. */
 	cursor?: () => number | null;
+	/**
+	 * What the readout reads at the cursor, drawn on the canvas beside its line (owner, 2026-12-20:
+	 * the chart and its values must be in sight together): the flow at the line's foot, and each
+	 * line's value as a dot on the line and a label beside it, in its panel; null: none.
+	 */
+	cursorReading?: () => CursorReading | null;
 	/** A speed-controlled pump's speed range (limit curves, iso-efficiency lines) is shown. */
 	speedRange?: boolean;
 	/** The design checks' limits (D19) are shown. */
@@ -1102,6 +1116,7 @@ export function pumpChartConfig(
 		forImage = false,
 		panels = ['head'],
 		cursor,
+		cursorReading,
 		speedRange = false,
 		checks = false,
 		compactLabels = false,
@@ -1435,7 +1450,72 @@ export function pumpChartConfig(
 			};
 			if (d.operating && panels.length > 1) draw(d.operating.x, INK, [2, 3]);
 			const at = cursor?.();
-			if (at !== null && at !== undefined) draw(at, SLATE, [4, 3]);
+			if (at === null || at === undefined) return;
+			draw(at, SLATE, [4, 3]);
+			const reading = cursorReading?.();
+			const px = scale.getPixelForValue(at);
+			if (!reading || px < chartArea.left || px > chartArea.right) return;
+			// The values beside the line (owner, 2026-12-20): a dot on each line where the cursor
+			// crosses it and a label in a white box beside it, to its right, or to its left near the
+			// plot's right edge; within a panel the labels are stacked so none covers another.
+			const size = 12;
+			const padX = 4;
+			const h = size + 6;
+			ctx.save();
+			ctx.font = `${size}px system-ui, sans-serif`;
+			ctx.textBaseline = 'middle';
+			const box = (x: number, y: number, w: number, color: string, text: string) => {
+				ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+				ctx.strokeStyle = color;
+				ctx.lineWidth = 1;
+				ctx.setLineDash([]);
+				ctx.beginPath();
+				ctx.roundRect(x, y, w, h, 3);
+				ctx.fill();
+				ctx.stroke();
+				ctx.fillStyle = CHART_COLORS.ink;
+				ctx.fillText(text, x + padX, y + h / 2);
+			};
+			const byAxis = new Map<string, { y: number; text: string; color: string; w: number }[]>();
+			for (const point of reading.points) {
+				const axis = scales[point.axis];
+				if (!axis) continue;
+				const py = axis.getPixelForValue(point.y);
+				if (!Number.isFinite(py) || py < axis.top - 1 || py > axis.bottom + 1) continue;
+				ctx.beginPath();
+				ctx.arc(px, py, 4, 0, 2 * Math.PI);
+				ctx.fillStyle = point.color;
+				ctx.fill();
+				ctx.strokeStyle = SURFACE;
+				ctx.lineWidth = 1.5;
+				ctx.stroke();
+				const w = ctx.measureText(point.text).width + 2 * padX;
+				const list = byAxis.get(point.axis) ?? [];
+				list.push({ y: py, text: point.text, color: point.color, w });
+				byAxis.set(point.axis, list);
+			}
+			for (const [id, list] of byAxis) {
+				const axis = scales[id]!;
+				list.sort((a, b) => a.y - b.y);
+				// Each box centred on its dot, pushed down past the one above it, then the stack pulled
+				// up as one where it would pass the panel's foot.
+				const tops: number[] = [];
+				for (const [k, item] of list.entries()) {
+					const want = item.y - h / 2;
+					tops.push(k ? Math.max(want, tops[k - 1]! + h + 2) : want);
+				}
+				const over = tops.length ? tops[tops.length - 1]! + h - axis.bottom : 0;
+				for (const [k, item] of list.entries()) {
+					const top = Math.max(axis.top, tops[k]! - Math.max(0, over));
+					const right = px + 8 + item.w <= chartArea.right;
+					box(right ? px + 8 : px - 8 - item.w, top, item.w, item.color, item.text);
+				}
+			}
+			// The flow at the line's foot, on the flow axis.
+			const fw = ctx.measureText(reading.flow).width + 2 * padX;
+			const fx = Math.min(Math.max(px - fw / 2, chartArea.left), chartArea.right - fw);
+			box(fx, chartArea.bottom - h - 2, fw, SLATE, reading.flow);
+			ctx.restore();
 		}
 	};
 	// The design checks' regions under the curves on the head panel, and the minimum flow

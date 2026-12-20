@@ -44,7 +44,7 @@
 	import { STALE_CHUNK_MESSAGE } from '$lib/utils/export/load';
 	import type { Chart as ChartInstance } from 'chart.js';
 	import { notLabelledNote, type NotLabelledPoint } from '$lib/utils/point-labels';
-	import type { PointLabelsDrawn } from '$lib/utils/pump-chart-config';
+	import type { CursorReading, PointLabelsDrawn } from '$lib/utils/pump-chart-config';
 	import {
 		chartHeightRem,
 		chartNotes,
@@ -533,8 +533,46 @@
 	/** The chart drawn on screen (not reactive): the cursor redraws it, the pointer reads it. */
 	let drawnChart: ChartInstance<'line'> | null = null;
 	let cursorNow: number | null = null;
+	/**
+	 * The readout drawn on the canvas at the cursor (owner, 2026-12-20: "you cant see the pump curve
+	 * and the data at the same time"): the flow and each shown line's value beside its line, while
+	 * a flow other than the duty is read; never in the image.
+	 */
+	let readingNow: CursorReading | null = null;
+	const READING_AXES: Readonly<Record<string, string>> = {
+		pump: 'y',
+		system: 'y',
+		efficiency: 'yEfficiency',
+		power: 'yPower',
+		npshr: 'yNpsh',
+		npsha: 'yNpsh'
+	};
 	$effect(() => {
 		cursorNow = cursor;
+		readingNow =
+			cursor === null
+				? null
+				: {
+						flow: `${fmt(cursor)} ${data.flowUnit}`,
+						points: rows
+							.filter((row) => row.panel === 'head' || shown.includes(row.panel))
+							.flatMap((row) => row.fields)
+							.flatMap((field) =>
+								field.value !== null &&
+								field.swatch &&
+								field.bound !== 'both' &&
+								READING_AXES[field.key]
+									? [
+											{
+												axis: READING_AXES[field.key]!,
+												y: field.value,
+												text: readValue(field),
+												color: field.swatch.color
+											}
+										]
+									: []
+							)
+					};
 		drawnChart?.draw();
 	});
 	function pointerRead(event: PointerEvent) {
@@ -857,6 +895,7 @@
 						checks: checkLimits,
 						compactLabels: compact,
 						cursor: () => cursorNow,
+						cursorReading: () => readingNow,
 						onlabels: (placed) => ringsDrawn(element, d, drawnCases, placed),
 						// The canvas legend as laid out, for measuring the layout (leftovers L16 to L18).
 						onlegend: (laid) => (element.dataset.legend = JSON.stringify(laid)),

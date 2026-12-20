@@ -22,7 +22,8 @@ import {
 	GROUP_SYSTEM_CURVE_LABEL,
 	GROUP_SYSTEM_TAG,
 	type CurveLabelsDrawn,
-	type SystemRayDrawn
+	type SystemRayDrawn,
+	type CursorReading
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
 import {
@@ -2152,5 +2153,104 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 		} finally {
 			chart.destroy();
 		}
+	});
+});
+
+// The values beside the cursor (owner, 2026-12-20: "you cant see the pump curve and the data at the
+// same time"): the readout drawn on the canvas, a dot on each line, a label beside it, stacked in
+// its panel, and the flow at the line's foot. The values are made-up test inputs.
+describe('the cursor reading on the pump chart', () => {
+	function recording() {
+		const texts: { text: string; x: number; y: number }[] = [];
+		const dots: { x: number; y: number; color: unknown }[] = [];
+		const boxes: { x: number; y: number; w: number; h: number; color: unknown }[] = [];
+		let pending: { x: number; y: number } | null = null;
+		const ctx = {
+			strokeStyle: '' as unknown,
+			fillStyle: '' as unknown,
+			lineWidth: 1,
+			font: '',
+			textBaseline: '',
+			save() {},
+			restore() {},
+			setLineDash() {},
+			beginPath() {
+				pending = null;
+			},
+			moveTo() {},
+			lineTo() {},
+			stroke() {},
+			arc(x: number, y: number) {
+				pending = { x, y };
+			},
+			roundRect(x: number, y: number, w: number, h: number) {
+				boxes.push({ x, y, w, h, color: null });
+			},
+			fill() {
+				if (pending) dots.push({ ...pending, color: ctx.fillStyle });
+			},
+			fillText(text: string, x: number, y: number) {
+				texts.push({ text, x, y });
+			},
+			measureText: (text: string) => ({ width: text.length * 6 })
+		};
+		return { ctx, texts, dots, boxes };
+	}
+	const draw = (reading: CursorReading | null, at: number | null, right = 1000) => {
+		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+			speedText: '100 % speed',
+			legendLabels: () => [],
+			format: (v: number) => formatNumber(v, 4),
+			cursor: () => at,
+			cursorReading: () => reading
+		});
+		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		const rec = recording();
+		const chart = {
+			ctx: rec.ctx,
+			chartArea: { left: 0, right, top: 0, bottom: 600 },
+			scales: {
+				x: { getPixelForValue: (v: number) => v * 20 },
+				// The head panel 0 to 400 px for 0 to 40 m; a lower panel 420 to 600 px for 0 to 100 %.
+				y: { top: 0, bottom: 400, getPixelForValue: (v: number) => 400 - v * 10 },
+				yEfficiency: { top: 420, bottom: 600, getPixelForValue: (v: number) => 600 - v * 1.8 }
+			}
+		};
+		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)(chart);
+		return rec;
+	};
+	const reading: CursorReading = {
+		flow: '10 L/s',
+		points: [
+			{ axis: 'y', y: 28, text: '28 m', color: '#2a78d6' },
+			{ axis: 'y', y: 27.5, text: '27.5 m', color: '#eb6834' },
+			{ axis: 'yEfficiency', y: 50, text: '50 %', color: '#2a78d6' },
+			{ axis: 'yNpsh', y: 3, text: '3 m', color: '#2a78d6' }
+		]
+	};
+
+	it('draws a dot on each line at the cursor, its label beside it, and the flow at the foot', () => {
+		const { texts, dots } = draw(reading, 10);
+		// At 10 L/s: x 200 px; 28 m at 120 px, 27.5 m at 125 px, 50 % at 510 px. No NPSH panel here,
+		// so its value is not drawn.
+		expect(dots).toEqual([
+			{ x: 200, y: 120, color: '#2a78d6' },
+			{ x: 200, y: 125, color: '#eb6834' },
+			{ x: 200, y: 510, color: '#2a78d6' }
+		]);
+		expect(texts.map((t) => t.text)).toEqual(['28 m', '27.5 m', '50 %', '10 L/s']);
+		// To the right of the line, 8 px off, each label its own box: the head's two stacked, the
+		// lower one 18 + 2 px below the upper (the box 12 + 6 px high).
+		expect(texts[0]!.x).toBe(200 + 8 + 4);
+		expect(texts[1]!.y - texts[0]!.y).toBe(20);
+		// The flow centred on the line, at the plot's foot.
+		expect(texts[3]!.y).toBe(600 - 18 - 2 + 9);
+	});
+
+	it('puts the labels left of the line near the plot’s right edge, and draws nothing at the duty', () => {
+		const { texts } = draw(reading, 10, 230);
+		expect(texts[0]!.x).toBeLessThan(200);
+		expect(draw(null, 10).texts).toEqual([]);
+		expect(draw(reading, null).texts).toEqual([]);
 	});
 });

@@ -1293,7 +1293,7 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(readout).not.toHaveAttribute('aria-live');
 		// No system curve yet: its field is there, with a dash (and "none" for a screen reader).
 		expect(readoutRowsText()).toBe('Head Pump 22 m System — none');
-		const fields = () => [...readout.querySelectorAll('.whitespace-nowrap')];
+		const fields = () => [...readout.querySelectorAll('[data-readout-field]')];
 		expect(fields()).toHaveLength(2);
 		await view.rerender({ result: pumpResult(), name: 'P', prefs: SI_UNITS, system: READY });
 		expect(readoutRowsText()).toBe('Head Pump 22 m System 22 m');
@@ -1323,13 +1323,14 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		const slider = screen.getByRole('slider', { name: 'Read at flow' });
 		// At 20 L/s against the BEP's 12 L/s: 20 / 12 = 166.7 %, 167 to three figures; NPSHa 4 m and NPSHr 1 + 3 × 20 / 30
-		// = 3 m there (both lines linear between their samples), so the margin is 1 m, ratio 1.333.
+		// = 3 m there (both lines linear between their samples), so the margin is 1 m, its ratio 1.333.
 		await fireEvent.input(slider, { target: { value: '20' } });
 		expect(readAtLine()).toBe('At 20 L/s · 167 % of BEP flow');
 		const text = readoutRowsText();
 		expect(text).toContain('NPSHr 3 m');
 		expect(text).toContain('NPSHa 4 m');
-		expect(text).toContain('Margin 1 m, ratio 1.333');
+		expect(text).toContain('Margin 1 m');
+		expect(text).toContain('Ratio 1.333');
 		// A swatch per line's field, in its line's colour and dashes; the margin has none.
 		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
 		const swatches = [...readout.querySelectorAll('svg line')].map((l) => [

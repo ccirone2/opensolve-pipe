@@ -508,18 +508,14 @@
 	);
 	// At a vertical part the system head is a range, never a bare head (open-defects-2.md C1), and
 	// where any head holds "any", never the API's openHead (solver-limits.md §6.2).
-	const readValue = (item: {
-		bound?: RayBound;
-		value: number | null;
-		unit: string;
-		ratio?: number;
-	}) =>
+	// A field without a unit (the NPSH margin ratio) reads its number alone.
+	const readValue = (item: { bound?: RayBound; value: number | null; unit: string }) =>
 		item.value === null
 			? ''
 			: item.bound === 'both'
 				? 'any'
-				: `${item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : ''}${fmt(item.value)} ${item.unit}${
-						item.ratio === undefined ? '' : `, ratio ${fmt(item.ratio)}`
+				: `${item.bound === 'lower' ? '≥ ' : item.bound === 'upper' ? '≤ ' : ''}${fmt(item.value)}${
+						item.unit ? ` ${item.unit}` : ''
 					}`;
 	const readoutText = $derived(
 		readout
@@ -1135,7 +1131,12 @@
 								]}
 							>
 								{#each row.fields as field (field.key)}
-									<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+									<!-- Its parts each unbroken, wrapping as wholes on a pane too narrow for them, never
+										wider than the pane (pumps-layout's nothing sideways at 320 px). -->
+									<span
+										data-readout-field
+										class="inline-flex flex-wrap items-center gap-x-1.5 *:whitespace-nowrap"
+									>
 										{#if field.swatch}<svg
 												class={['h-2 w-5 shrink-0', !on && 'opacity-50']}
 												viewBox="0 0 20 8"

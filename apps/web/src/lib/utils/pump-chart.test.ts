@@ -1433,19 +1433,21 @@ describe('readoutRows', () => {
 		// No system curve yet, so no system head and no NPSHa: their fields stay, empty.
 		expect(head.fields[1]!.value).toBeNull();
 		const npsh = rows.find((r) => r.panel === 'npsh')!;
-		expect(npsh.fields.map((f) => f.key)).toEqual(['npshr', 'npsha', 'npshMargin']);
+		expect(npsh.fields.map((f) => f.key)).toEqual(['npshr', 'npsha', 'npshMargin', 'npshRatio']);
 		expect(npsh.fields[0]!.value).not.toBeNull();
-		// No NPSHa, so no margin either: both fields stay, empty.
+		// No NPSHa, so no margin or ratio either: the fields stay, empty.
 		expect(npsh.fields[1]!.value).toBeNull();
 		expect(npsh.fields[2]!.value).toBeNull();
-		// Each line's field carries its swatch, the margin none.
+		expect(npsh.fields[3]!.value).toBeNull();
+		// Each line's field carries its swatch, the margin and its ratio none.
 		expect(rows.flatMap((r) => r.fields).map((f) => [f.key, f.swatch])).toEqual([
 			['pump', LINE_SWATCHES.pump],
 			['system', LINE_SWATCHES.system],
 			['efficiency', LINE_SWATCHES.efficiency],
 			['npshr', LINE_SWATCHES.npshr],
 			['npsha', LINE_SWATCHES.npsha],
-			['npshMargin', undefined]
+			['npshMargin', undefined],
+			['npshRatio', undefined]
 		]);
 		// Nothing to read at, or a flow past every line: the same fields, each empty.
 		for (const at of [null, 1e6]) {
@@ -1466,7 +1468,7 @@ describe('readoutRows', () => {
 			}));
 			const fields = readoutRows(data, at)
 				.flatMap((r) => r.fields)
-				.filter((f) => f.value !== null && f.key !== 'npshMargin')
+				.filter((f) => f.value !== null && f.key !== 'npshMargin' && f.key !== 'npshRatio')
 				.map(({ key, label, value, unit }) => ({ key, label, value, unit }));
 			expect(fields).toEqual(read);
 		}
@@ -1509,17 +1511,18 @@ describe('the reading rows’ BEP percentage and NPSH margin', () => {
 		const data = pumpChartData(result(), SI_UNITS, [0, 0.03], withNpsha());
 		for (const at of [10, 20]) {
 			const fields = readoutRows(data, at).find((r) => r.panel === 'npsh')!.fields;
-			const [r, a, margin] = fields.map((f) => f.value);
+			const [r, a, margin, ratio] = fields.map((f) => f.value);
 			expect(r).not.toBeNull();
 			expect(a).not.toBeNull();
 			expect(fields[2]).toMatchObject({ key: 'npshMargin', short: 'Margin', unit: 'm' });
+			expect(fields[3]).toMatchObject({ key: 'npshRatio', short: 'Ratio', unit: '' });
 			expect(margin).toBeCloseTo(a! - r!, 12);
-			expect(fields[2]!.ratio).toBeCloseTo(a! / r!, 12);
+			expect(ratio).toBeCloseTo(a! / r!, 12);
 		}
-		// Past the NPSHr curve's last point no NPSHr is drawn, so no margin.
+		// Past the NPSHr curve's last point no NPSHr is drawn, so no margin and no ratio.
 		const past = readoutRows(data, 35).find((r) => r.panel === 'npsh')!.fields;
 		expect(past[0]!.value).toBeNull();
 		expect(past[2]!.value).toBeNull();
-		expect(past[2]).not.toHaveProperty('ratio');
+		expect(past[3]!.value).toBeNull();
 	});
 });

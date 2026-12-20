@@ -929,16 +929,17 @@ export function chartReadout(
 
 /** One field of the readout's rows: always there, its value null where no line is drawn at the flow. */
 export interface ReadoutField {
-	key: ReadoutItem['key'] | 'npshMargin';
+	key: ReadoutItem['key'] | 'npshMargin' | 'npshRatio';
 	label: string;
 	/** Its words within its row, where the row names the panel: "Pump", "System", "NPSHr". */
 	short: string;
 	value: number | null;
 	unit: string;
 	bound?: RayBound;
-	/** The NPSH margin's ratio NPSHa ÷ NPSHr, where NPSHr is above zero. */
-	ratio?: number;
-	/** The swatch of the line the field reads (chart-marks.ts LINE_SWATCHES); none for the margin. */
+	/**
+	 * The swatch of the line the field reads (chart-marks.ts LINE_SWATCHES); none for the margin
+	 * and its ratio.
+	 */
 	swatch?: Readonly<LineSwatch>;
 }
 
@@ -997,27 +998,26 @@ export function readoutRows(d: PumpChartData, flow: number | null): ReadoutRow[]
 		const available = field('npsha', 'NPSHa', d.headUnit);
 		// The NPSH margin at the flow read (the design review's item 4): NPSHa − NPSHr, and its ratio
 		// NPSHa ÷ NPSHr where NPSHr is above zero, as the pumps table gives them at the duty; there
-		// only where both lines are drawn at that flow.
+		// only where both lines are drawn at that flow. Two fields, not one ("Margin 9.701 m, ratio
+		// 4.192" was wider than a 320 px phone's pane), so on a narrow pane they stack.
 		const r = required.value;
 		const a = available.value;
-		const margin: ReadoutField =
-			r !== null && a !== null
-				? {
-						key: 'npshMargin',
-						label: 'NPSH margin',
-						short: 'Margin',
-						value: a - r,
-						unit: d.headUnit,
-						...(r > 0 ? { ratio: a / r } : {})
-					}
-				: {
-						key: 'npshMargin',
-						label: 'NPSH margin',
-						short: 'Margin',
-						value: null,
-						unit: d.headUnit
-					};
-		rows.push({ panel: 'npsh', fields: [required, available, margin] });
+		const both = r !== null && a !== null;
+		const margin: ReadoutField = {
+			key: 'npshMargin',
+			label: 'NPSH margin',
+			short: 'Margin',
+			value: both ? a - r : null,
+			unit: d.headUnit
+		};
+		const ratio: ReadoutField = {
+			key: 'npshRatio',
+			label: 'NPSH margin ratio',
+			short: 'Ratio',
+			value: both && r > 0 ? a / r : null,
+			unit: ''
+		};
+		rows.push({ panel: 'npsh', fields: [required, available, margin, ratio] });
 	}
 	return rows;
 }

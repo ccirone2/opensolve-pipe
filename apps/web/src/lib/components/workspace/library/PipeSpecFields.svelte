@@ -142,7 +142,7 @@
 			category="diameter"
 			{units}
 			optional
-			placeholder={custom ? '' : "Material's at this bore"}
+			defaultNote={custom ? undefined : "Default: the material's cited roughness at this bore."}
 			bounds={schemaBounds('PipeSpec', 'roughness')}
 			change={changeOf('roughness')}
 			hint={roughnessHint}

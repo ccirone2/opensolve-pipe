@@ -35,6 +35,48 @@ describe('NumberField', () => {
 		expect(onchange.mock.calls[0]?.[0]).toBeCloseTo(3.81, 12);
 	});
 
+	it('right-aligns a value beside its unit box; an empty field with a default reads "Default" and says what it is', async () => {
+		render(NumberField, {
+			label: 'Port elevation',
+			value: null,
+			category: 'length',
+			units: IMPERIAL_UNITS,
+			optional: true,
+			defaultNote: "Default: the component's elevation.",
+			onchange: vi.fn()
+		});
+		const input = screen.getByRole('textbox', { name: 'Port elevation (ft)' });
+		expect(input).toHaveClass('text-right');
+		expect(input).toHaveAttribute('placeholder', 'Default');
+		expect(input).toHaveAttribute('title', "Default: the component's elevation.");
+		expect(input).toHaveAccessibleDescription("Default: the component's elevation.");
+	});
+
+	it('keeps a hint as the only description of a default it already explains, and a compact field unaligned', async () => {
+		render(NumberField, {
+			label: 'Roughness',
+			value: null,
+			category: 'diameter',
+			units: SI_UNITS,
+			optional: true,
+			hint: "Blank: the material's cited roughness at this bore.",
+			defaultNote: "Default: the material's cited roughness at this bore.",
+			onchange: vi.fn()
+		});
+		expect(screen.getByRole('textbox', { name: 'Roughness (mm)' })).toHaveAccessibleDescription(
+			"Blank: the material's cited roughness at this bore."
+		);
+		render(NumberField, {
+			label: 'Flow',
+			value: 0.01,
+			category: 'flow',
+			units: SI_UNITS,
+			compact: true,
+			onchange: vi.fn()
+		});
+		expect(screen.getByRole('textbox', { name: /^Flow/ })).not.toHaveClass('text-right');
+	});
+
 	it('labels gauge pressures and converts psig to Pa', async () => {
 		const onchange = vi.fn();
 		render(NumberField, {

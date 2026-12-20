@@ -365,7 +365,7 @@
 					category="density"
 					units={ws.units}
 					optional
-					placeholder="Calculated"
+					defaultNote="Default: the value calculated for the fluid."
 					bounds={schemaBounds('FluidOverrides', 'density')}
 					onchange={(v) => setOverride('density', v)}
 				/>
@@ -378,7 +378,7 @@
 					category="viscosity"
 					units={ws.units}
 					optional
-					placeholder="Calculated"
+					defaultNote="Default: the value calculated for the fluid."
 					bounds={schemaBounds('FluidOverrides', 'dynamicViscosity')}
 					onchange={(v) => setOverride('dynamicViscosity', v)}
 				/>
@@ -392,7 +392,7 @@
 					absolute
 					units={ws.units}
 					optional
-					placeholder="Calculated"
+					defaultNote="Default: the value calculated for the fluid."
 					bounds={schemaBounds('FluidOverrides', 'vaporPressure')}
 					onchange={(v) => setOverride('vaporPressure', v)}
 				/>

@@ -3,8 +3,9 @@
  * entry asks for what has no default at its field, and is added as one undo step; an edit
  * reaches every element that refers to the entry (references, not copies); delete is refused
  * while anything uses the entry, naming the first user, its reason scrolled into view; a list
- * holds at most 100 entries, and a full list offers no new one, saying why; in a scenario the
- * library is read-only. Test inputs (made up): the entries of testing/helpers.ts libraryProject,
+ * holds at most 100 entries, and a full list offers no new one, saying why; in a scenario an
+ * entry's bore, roughness and coefficient are the scenario's to change (proposal
+ * library-scenarios.md §4) and the rest is locked. Test inputs (made up): the entries of testing/helpers.ts libraryProject,
  * lists of numbered entries, and a 78 mm bore.
  */
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
@@ -403,7 +404,7 @@ describe('ProjectLibrary', () => {
 		expect(ws.store.undoLabel).toBe('fill the pipe specs');
 	});
 
-	it('is read-only in a scenario, and says so', async () => {
+	it("in a scenario changes an entry's values for that case only, and locks the rest", async () => {
 		const project = libraryProject();
 		project.scenarios = [{ id: 'S1', name: 'Winter', overrides: [] }];
 		const ws = setup(project);
@@ -411,28 +412,90 @@ describe('ProjectLibrary', () => {
 		await tick();
 		const dialog = await openLibrary();
 		expect(
-			dialog.getByText(/^The library is the same in every case: switch to the base case/)
-		).toBeInTheDocument();
-		expect(dialog.queryByRole('button', { name: /^Edit / })).toBeNull();
+			dialog.getAllByText(
+				/^Changes here apply in Winter only, to every element that uses the entry\./
+			)
+		).toHaveLength(1);
 		expect(dialog.queryByRole('button', { name: /^Delete / })).toBeNull();
 		expect(dialog.queryByRole('button', { name: 'New pipe spec' })).toBeNull();
-		expect(dialog.getByText('Source: test input: a bore measured on site')).toBeInTheDocument();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Change NPS 4 measured in Winter' }));
+		const form = within(dialog.getByRole('region', { name: 'Edit pipe spec PS1 in Winter' }));
+		// Base data stays the base's: locked, still readable.
+		expect(form.getByRole('textbox', { name: 'Name' })).toHaveAttribute('readonly');
+		expect(form.getByRole('textbox', { name: 'Outer diameter (mm)' })).toHaveAttribute('readonly');
+		const bore = form.getByRole('textbox', { name: 'Inner diameter (mm)' });
+		expect(bore).not.toHaveAttribute('readonly');
+		await type(bore, '120');
+		expect(form.getByText('Base: 100 mm')).toBeInTheDocument();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+		expect(ws.store.project.scenarios![0]!.overrides).toEqual([
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter', value: 0.12 }
+		]);
+		expect(ws.store.project.pipeLibrary![0]!.innerDiameter).toBe(0.1);
+		expect(ws.project.pipeLibrary![0]!.innerDiameter).toBe(0.12);
+		expect(ws.store.undoLabel).toBe('change pipe spec NPS 4 measured in Winter');
+		// The card shows the case's value, says the scenario changes it, and gives the base's.
+		const card = within(dialog.getByRole('region', { name: /^NPS 4 measured/ }));
+		expect(card.getByText('Changed in this scenario')).toBeInTheDocument();
+		expect(card.getByText("Base: 100 mm bore, the material's roughness.")).toBeInTheDocument();
+		expect(card.getByText('120 mm')).toBeInTheDocument();
 	});
 
-	it('in a scenario an entry asked for is shown in its list, never in a form', async () => {
+	it("in a scenario a resistance entry's value is its change, and Reset puts the base's back", async () => {
+		const project = libraryProject();
+		project.scenarios = [
+			{
+				id: 'S1',
+				name: 'Winter',
+				overrides: [{ kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value', value: 750 }]
+			}
+		];
+		const ws = setup(project);
+		ws.setCase('S1');
+		ws.openLibrary({ list: 'resistance', edit: 'RS1' });
+		const dialog = within(await screen.findByRole('dialog', { name: 'Project library' }));
+		const form = within(
+			dialog.getByRole('region', { name: 'Edit resistance entry RS1 in Winter' })
+		);
+		expect(form.getByRole('textbox', { name: 'Cv' })).toHaveValue('750');
+		expect(form.getByText('Base: Cv 900')).toBeInTheDocument();
+		await fireEvent.click(
+			form.getByRole('button', { name: 'Reset Value to the base value, Cv 900' })
+		);
+		expect(form.getByRole('textbox', { name: 'Cv' })).toHaveValue('900');
+		await fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+		expect(ws.store.project.scenarios![0]!.overrides).toEqual([]);
+		expect(ws.store.undoLabel).toBe('change resistance entry Gate, open in Winter');
+	});
+
+	it('in the base case a form names the scenarios that set their own value', async () => {
+		const project = libraryProject();
+		project.scenarios = [
+			{
+				id: 'S1',
+				name: 'Winter',
+				overrides: [{ kind: 'pipeSpec', specId: 'PS1', field: 'roughness', value: 3e-5 }]
+			}
+		];
+		setup(project);
+		const dialog = await openLibrary();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Edit NPS 4 measured' }));
+		const form = within(dialog.getByRole('region', { name: 'Edit pipe spec PS1' }));
+		expect(form.getAllByText('Winter sets its own value.')).toHaveLength(1);
+	});
+
+	it("in a scenario a new entry asked for is the base's: the list is shown, never a form", async () => {
 		const project = libraryProject();
 		project.scenarios = [{ id: 'S1', name: 'Winter', overrides: [] }];
 		const ws = setup(project);
 		ws.setCase('S1');
-		ws.openLibrary({ list: 'resistance', edit: 'RS2' });
+		ws.openLibrary({ list: 'resistance', create: true });
 		const dialog = within(await screen.findByRole('dialog', { name: 'Project library' }));
-		expect(dialog.queryByRole('region', { name: /^Edit / })).toBeNull();
+		expect(dialog.queryByRole('region', { name: /^New / })).toBeNull();
 		expect(dialog.getByRole('tab', { name: 'Resistances (2)' })).toHaveAttribute(
 			'aria-selected',
 			'true'
 		);
-		await tick();
-		expect(dialog.getByRole('heading', { name: /^Elbow \(K\)/ })).toHaveFocus();
 	});
 
 	it("a blank roughness is the material's at the bore, shown where the pipe library has that bore", async () => {

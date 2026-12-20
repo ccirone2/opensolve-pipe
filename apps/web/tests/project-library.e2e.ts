@@ -409,3 +409,59 @@ test('a refused Delete in the library says why in view on a phone, the focus on 
 		await expect(library).toBeHidden();
 	}
 });
+
+test("in a scenario a spec's bore is the scenario's change, which the solve carries", async ({
+	page
+}) => {
+	// Proposal library-scenarios.md §4: the condenser example's NPS 60 spec (25 pipes), a made-up
+	// bore of 1450 mm in the winter case only.
+	const spec = 'NPS 60 carbon steel, 0.375 in wall (illustrative)';
+	const winter = 'Winter: tower bypassed';
+	await openCondenser(page);
+	await chooseCase(page, `${winter} (19 changes)`);
+	const library = await openLibrary(page);
+	await expect(
+		library.getByText(new RegExp(`^\\s*Changes here apply in ${winter} only`))
+	).toBeVisible();
+	await expect(library.getByRole('button', { name: /^Delete / })).toHaveCount(0);
+	await expect(library.getByRole('button', { name: 'New pipe spec' })).toHaveCount(0);
+	await library.getByRole('button', { name: `Change ${spec} in ${winter}` }).click();
+	const form = library.getByRole('region', { name: `Edit pipe spec PS1 in ${winter}` });
+	// The name and the source are the base's: locked.
+	await expect(form.getByRole('textbox', { name: 'Name', exact: true })).toHaveAttribute(
+		'readonly',
+		''
+	);
+	await setNumber(form, 'Inner diameter (mm)', '1450');
+	await expect(form.getByText('Changed', { exact: true })).toBeVisible();
+	await library.getByRole('button', { name: 'Save', exact: true }).click();
+	const card = library.getByRole('region', {
+		name: new RegExp(`^${spec.replace(/[().,]/g, '\\$&')}`)
+	});
+	await expect(card.getByText('Changed in this scenario')).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Undo/ })).toHaveAccessibleName(
+		`Undo change pipe spec ${spec} in ${winter}`
+	);
+	await library.getByRole('button', { name: 'Done' }).click();
+	await expect(library).toBeHidden();
+
+	// The solve sends the base's spec and the scenario's change of it.
+	const answer = page.waitForResponse(
+		(r) => r.url().endsWith('/api/v1/solve') && r.request().method() === 'POST'
+	);
+	await page
+		.getByRole('banner')
+		.getByRole('button', { name: /^Solve(?! all)/ })
+		.click();
+	const response = await answer;
+	expect(response.status()).toBe(200);
+	const request = response.request().postDataJSON() as SolveRequest;
+	expect(request.scenarioId).toBe('S1');
+	expect(request.project.pipeLibrary?.[0]?.innerDiameter).toBeCloseTo(59.25 * 0.0254, 12);
+	expect(request.project.scenarios?.[0]?.overrides).toContainEqual({
+		kind: 'pipeSpec',
+		specId: 'PS1',
+		field: 'innerDiameter',
+		value: 1.45
+	});
+});

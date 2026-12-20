@@ -1,14 +1,20 @@
 /**
  * Scenarios with the project library (CLAUDE.md D22, proposal project-library.md §5.1, §6.3): a
  * pipe's spec change may switch it to or from a pipe spec, a valve's resistance change may point it
- * at an entry, and the library itself is base data, never edited in a scenario. The shared
+ * at an entry, and an entry's allow-listed values (a spec's bore and roughness, an entry's coefficient)
+ * become entry changes when edited in a scenario (proposal library-scenarios.md §4). The shared
  * fixture's library cases (scenario-cases.json, by the API's real apply_scenario) are checked in
  * scenarios.test.ts with every other case. Made-up test inputs.
  */
 import { describe, expect, it } from 'vitest';
 import type { Override, Project } from '../api/types';
 import { deepFreeze, libraryProject } from '../testing/helpers';
-import { applyPipeSpec, setPipeSpec, setValveResistance } from './project-library';
+import {
+	applyPipeSpec,
+	setPipeSpec,
+	setResistanceSpec,
+	setValveResistance
+} from './project-library';
 import { applyScenario, changeValueText, scenarioEdit, valueOf, withScenarios } from './scenarios';
 import { scenarioProblems } from './scenario-problems';
 import { SI_UNITS } from './units';
@@ -148,21 +154,120 @@ describe('editing in a scenario', () => {
 		expect(valueOf(base, V1, 'resistance')).toEqual({ kind: 'library', id: 'RS1' });
 	});
 
-	it('refuses an edit of the library: entries are base data, shared by every case', () => {
+	it('refuses a fitting pointed at an entry: fittings are not on the allow-list', () => {
 		const base = withScenario();
-		const edit = scenarioEdit(base, 'S1', (draft) =>
-			setPipeSpec(draft, { ...draft.pipeLibrary![0]!, innerDiameter: 0.2 })
-		);
-		expect(edit).toMatchObject({ ok: false, reason: 'refused' });
 		const fitting = scenarioEdit(base, 'S1', (draft) => {
 			draft.connections[0]!.piping.fittings[0]!.resistanceId = 'RS1';
 		});
-		// A fitting's entry is not a scenario value (fittings are not on the allow-list).
 		expect(fitting).toMatchObject({ ok: false, reason: 'refused' });
 		expect(valueOf(base, L2, 'spec')).toEqual({
 			materialId: 'carbon_steel',
 			schedule: '40',
 			nominalSize: 0.1016
+		});
+	});
+});
+
+describe("editing the library's values in a scenario (proposal library-scenarios.md §4)", () => {
+	const PS1 = { kind: 'pipeSpec', specId: 'PS1' } as const;
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+	const RS2 = { kind: 'resistanceEntry', resistanceId: 'RS2' } as const;
+	const spec = (project: Project, id: string) => project.pipeLibrary!.find((e) => e.id === id)!;
+	const entry = (project: Project, id: string) =>
+		project.resistanceLibrary!.find((e) => e.id === id)!;
+
+	it("records a spec's bore and roughness as entry changes, and a value back at the base removes it", () => {
+		const base = withScenario();
+		const changed = editIn(base, (draft) =>
+			setPipeSpec(draft, { ...spec(draft, 'PS1'), innerDiameter: 0.12, roughness: 3e-5 })
+		);
+		expect(changed.scenarios![0]!.overrides).toEqual([
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter', value: 0.12 },
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'roughness', value: 3e-5 }
+		]);
+		// The base is untouched: the library is the base's, the change the scenario's.
+		expect(spec(changed, 'PS1').innerDiameter).toBe(0.1);
+		expect(valueOf(applyScenario(changed, 'S1').project, PS1, 'innerDiameter')).toBe(0.12);
+		const back = editIn(deepFreeze(changed), (draft) =>
+			setPipeSpec(draft, { ...spec(draft, 'PS1'), innerDiameter: 0.1 })
+		);
+		expect(back.scenarios![0]!.overrides).toEqual([
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'roughness', value: 3e-5 }
+		]);
+	});
+
+	it("records a blank roughness as a change to null (the material's cited one)", () => {
+		const project = libraryProject();
+		project.pipeLibrary![0]!.roughness = 4e-5;
+		const base = deepFreeze(withScenarios(project, [{ id: 'S1', name: 'Winter', overrides: [] }]));
+		const changed = editIn(base, (draft) => {
+			const { roughness: _drop, ...rest } = spec(draft, 'PS1');
+			void _drop;
+			return setPipeSpec(draft, rest);
+		});
+		expect(changed.scenarios![0]!.overrides).toEqual([
+			{ kind: 'pipeSpec', specId: 'PS1', field: 'roughness', value: null }
+		]);
+	});
+
+	it("records an entry's value of its kind as a value change, and a new kind as its coefficient", () => {
+		const base = withScenario();
+		const value = editIn(base, (draft) =>
+			setResistanceSpec(draft, { ...entry(draft, 'RS1'), value: 750 })
+		);
+		expect(value.scenarios![0]!.overrides).toEqual([
+			{ kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value', value: 750 }
+		]);
+		// A new kind is the whole coefficient, which takes the place of the value change.
+		const kind = editIn(deepFreeze(value), (draft) =>
+			setResistanceSpec(draft, { ...entry(draft, 'RS1'), kind: 'Kv', value: 650 })
+		);
+		expect(kind.scenarios![0]!.overrides).toEqual([
+			{
+				kind: 'resistanceEntry',
+				resistanceId: 'RS1',
+				field: 'coefficient',
+				value: { kind: 'Kv', value: 650 }
+			}
+		]);
+		// A K's bore is part of its coefficient too.
+		const bore = editIn(base, (draft) =>
+			setResistanceSpec(draft, { ...entry(draft, 'RS2'), referenceDiameter: 0.1 })
+		);
+		expect(bore.scenarios![0]!.overrides).toEqual([
+			{
+				kind: 'resistanceEntry',
+				resistanceId: 'RS2',
+				field: 'coefficient',
+				value: { kind: 'K', value: 0.3, referenceDiameter: 0.1 }
+			}
+		]);
+		expect(valueOf(applyScenario(bore, 'S1').project, RS2, 'coefficient')).toEqual({
+			kind: 'K',
+			value: 0.3,
+			referenceDiameter: 0.1
+		});
+		// Back at the base's coefficient: no change at all.
+		const back = editIn(deepFreeze(kind), (draft) =>
+			setResistanceSpec(draft, { ...entry(draft, 'RS1'), kind: 'Cv', value: 900 })
+		);
+		expect(back.scenarios![0]!.overrides).toEqual([]);
+		expect(valueOf(base, RS1, 'value')).toBe(900);
+	});
+
+	it("refuses an entry's name, source or other values, a new entry and a deleted one", () => {
+		const base = withScenario();
+		const refused = (change: (draft: Project) => Project | void) =>
+			expect(scenarioEdit(base, 'S1', change)).toMatchObject({ ok: false, reason: 'refused' });
+		refused((draft) => setPipeSpec(draft, { ...spec(draft, 'PS1'), name: 'Other' }));
+		refused((draft) => setPipeSpec(draft, { ...spec(draft, 'PS2'), outerDiameter: 0.095 }));
+		refused((draft) => setPipeSpec(draft, { ...spec(draft, 'PS2'), materialId: 'carbon_steel' }));
+		refused((draft) => setResistanceSpec(draft, { ...entry(draft, 'RS1'), source: 'other' }));
+		refused((draft) =>
+			setResistanceSpec(draft, { id: 'RS3', name: 'New', source: 's', kind: 'Cv', value: 1 })
+		);
+		refused((draft) => {
+			draft.resistanceLibrary = draft.resistanceLibrary!.slice(1);
 		});
 	});
 });

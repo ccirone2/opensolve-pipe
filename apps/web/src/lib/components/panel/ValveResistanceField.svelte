@@ -45,6 +45,8 @@
 	entries={resistanceEntries(ws.project)}
 	onlibrary={library}
 	editLibrary={!ws.inScenario}
+	entryChanged={component.resistance?.kind === 'library' &&
+		ws.libraryChanged('resistance', component.resistance.id)}
 	libraryFull={libraryFull(ws.project, 'resistance')}
 	change={ws.componentChange(component.id, 'resistance')}
 	onchange={(r) =>

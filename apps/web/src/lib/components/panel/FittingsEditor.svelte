@@ -426,13 +426,19 @@
 										{/if}
 									</p>
 									<p class="mt-1 text-xs break-words text-slate-600">Source: {entry.source}</p>
+									{#if ws.libraryChanged('resistance', entry.id)}
+										<p class="mt-1 flex items-start gap-1 text-xs text-teal-800">
+											<Icon name="layers" class="mt-0.5 size-3.5 shrink-0" />
+											<span>Changed by this scenario, in the project library.</span>
+										</p>
+									{/if}
 									<button
 										type="button"
 										class="btn btn-quiet -ml-3 px-3 text-blue-800"
-										aria-label="{ws.inScenario ? 'Show' : 'Edit'} {entry.name} in the library"
+										aria-label="{ws.inScenario ? 'Change' : 'Edit'} {entry.name} in the library"
 										onclick={() => ws.openLibrary({ list: 'resistance', edit: entry.id })}
 									>
-										{ws.inScenario ? 'Show in the library' : 'Edit in the library'}
+										{ws.inScenario ? 'Change in the library' : 'Edit in the library'}
 									</button>
 								{:else}
 									<p class="flex items-start gap-1 text-amber-800">

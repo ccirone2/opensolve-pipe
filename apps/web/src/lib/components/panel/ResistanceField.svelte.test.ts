@@ -225,7 +225,7 @@ describe("a valve's library resistance in a scenario", () => {
 			await screen.findByText('Changed in this scenario. Base value Default.')
 		).toBeInTheDocument();
 		expect(
-			screen.getByRole('button', { name: 'Show Gate, open in the library' })
+			screen.getByRole('button', { name: 'Change Gate, open in the library' })
 		).toBeInTheDocument();
 		await fireEvent.click(
 			screen.getByRole('button', { name: 'Reset Resistance to the base value, Default' })

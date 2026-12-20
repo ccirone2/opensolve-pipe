@@ -1155,7 +1155,8 @@ export function pumpChartConfig(
 			backgroundColor: PUMP,
 			borderWidth: 2,
 			pointRadius: 0,
-			pointHitRadius: 6
+			pointHitRadius: 6,
+			readLine: true
 		},
 		...(d.extrapolated.length
 			? [
@@ -1169,7 +1170,8 @@ export function pumpChartConfig(
 						borderDash: [6, 4],
 						pointRadius: 0,
 						pointHitRadius: 6,
-						spanGaps: false
+						spanGaps: false,
+						readLine: true
 					}
 				]
 			: []),
@@ -1188,7 +1190,8 @@ export function pumpChartConfig(
 						pointRadius: 0,
 						pointHitRadius: 6,
 						// A point without a solution is a gap, never bridged.
-						spanGaps: false
+						spanGaps: false,
+						readLine: true
 					}
 				]
 			: []),
@@ -1720,6 +1723,13 @@ export function pumpChartConfig(
 				tooltip: forImage
 					? { enabled: false }
 					: {
+							// The lines that the cursor reading labels on the canvas get no tooltip while it shows: it
+							// would cover those labels and repeat them. The marks (the duty, the BEP, the shutoff dash)
+							// and the other cases' curves keep theirs (docs/ui-guide.md, the pump chart's reading).
+							filter: (item) => {
+								const set = item.dataset as { readLine?: boolean; panelLine?: boolean };
+								return !(cursorReading?.() && (set.readLine || set.panelLine));
+							},
 							callbacks: {
 								label: (item) => {
 									const p = item.raw as ChartDatum;

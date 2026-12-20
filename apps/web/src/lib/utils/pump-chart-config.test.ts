@@ -2253,4 +2253,42 @@ describe('the cursor reading on the pump chart', () => {
 		expect(draw(null, 10).texts).toEqual([]);
 		expect(draw(reading, null).texts).toEqual([]);
 	});
+
+	it('gives the lines it labels no tooltip while it shows, and keeps the marks’ tooltips', () => {
+		const tooltipFor = (reading: CursorReading | null) => {
+			const result = pumpResult({
+				efficiencyCurve: [
+					{ flow: 0.004, efficiency: 0.4 },
+					{ flow: 0.012, efficiency: 0.7 },
+					{ flow: 0.02, efficiency: 0.6 }
+				]
+			});
+			const data = pumpChartData(result, SI_UNITS, [0, 0.03], systemCurveResponse());
+			const config = pumpChartConfig(data, [], {
+				speedText: '100 % speed',
+				legendLabels: () => [],
+				format: (v: number) => formatNumber(v, 4),
+				panels: ['head', 'efficiency'],
+				cursor: () => 10,
+				cursorReading: () => reading
+			});
+			const filter = (
+				config.options!.plugins!.tooltip as unknown as {
+					filter: (item: { dataset: object }) => boolean;
+				}
+			).filter;
+			const sets = config.data.datasets as { label?: string }[];
+			return (label: string) => filter({ dataset: sets.find((s) => s.label === label)! });
+		};
+		const showing = tooltipFor(reading);
+		expect(showing('Pump curve at 100 % speed')).toBe(false);
+		expect(showing('System curve')).toBe(false);
+		expect(showing('Efficiency')).toBe(false);
+		expect(showing('Operating point')).toBe(true);
+		expect(showing('Efficiency at the duty')).toBe(true);
+		// With no reading (the cursor at the duty), every line keeps its tooltip.
+		const atDuty = tooltipFor(null);
+		expect(atDuty('Pump curve at 100 % speed')).toBe(true);
+		expect(atDuty('Efficiency')).toBe(true);
+	});
 });

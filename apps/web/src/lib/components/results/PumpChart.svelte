@@ -530,44 +530,41 @@
 	let drawnChart: ChartInstance<'line'> | null = null;
 	let cursorNow: number | null = null;
 	/**
-	 * The readout drawn on the canvas at the cursor (owner, 2026-12-20: "you cant see the pump curve
-	 * and the data at the same time"): the flow and each shown line's value beside its line, while
-	 * a flow other than the duty is read; never in the image.
+	 * The readout drawn on the canvas (owner, 2026-12-20: "you cant see the pump curve and the data
+	 * at the same time", then "i prefer to see the dynamic values located in a fixed place"): each
+	 * shown panel's line values in a strip above it, at the duty or the flow read, and a dot on each
+	 * line at the cursor; never in the image.
 	 */
 	let readingNow: CursorReading | null = null;
-	const READING_AXES: Readonly<Record<string, string>> = {
-		pump: 'y',
-		system: 'y',
+	const READING_AXES: Readonly<Record<PanelKey, string>> = {
+		head: 'y',
 		efficiency: 'yEfficiency',
 		power: 'yPower',
-		npshr: 'yNpsh',
-		npsha: 'yNpsh'
+		npsh: 'yNpsh'
 	};
 	$effect(() => {
 		cursorNow = cursor;
 		readingNow =
-			cursor === null
+			readAt === null
 				? null
 				: {
-						flow: `${fmt(cursor)} ${data.flowUnit}`,
-						points: rows
+						flow: `${fmt(readAt)} ${data.flowUnit}`,
+						atCursor: cursor !== null,
+						panels: rows
 							.filter((row) => row.panel === 'head' || shown.includes(row.panel))
-							.flatMap((row) => row.fields)
-							.flatMap((field) =>
-								field.value !== null &&
-								field.swatch &&
-								field.bound !== 'both' &&
-								READING_AXES[field.key]
-									? [
-											{
-												axis: READING_AXES[field.key]!,
-												y: field.value,
-												text: readValue(field),
-												color: field.swatch.color
-											}
-										]
-									: []
-							)
+							.map((row) => {
+								const lines = row.fields.filter((field) => field.swatch);
+								return {
+									axis: READING_AXES[row.panel],
+									items: lines.map((field) => ({
+										label: lines.length > 1 ? field.short : '',
+										text: field.value === null ? '—' : readValue(field),
+										y: field.value !== null && field.bound !== 'both' ? field.value : null,
+										color: field.swatch!.color,
+										...(field.swatch!.dash ? { dash: field.swatch!.dash } : {})
+									}))
+								};
+							})
 					};
 		drawnChart?.draw();
 	});

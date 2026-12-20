@@ -2159,11 +2159,11 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 // The values beside the cursor (owner, 2026-12-20: "you cant see the pump curve and the data at the
 // same time"): the readout drawn on the canvas, a dot on each line, a label beside it, stacked in
 // its panel, and the flow at the line's foot. The values are made-up test inputs.
-describe('the cursor reading on the pump chart', () => {
+describe('the reading on the pump chart, in a fixed strip above each panel', () => {
 	function recording() {
 		const texts: { text: string; x: number; y: number }[] = [];
 		const dots: { x: number; y: number; color: unknown }[] = [];
-		const boxes: { x: number; y: number; w: number; h: number; color: unknown }[] = [];
+		const moves: { x: number; y: number }[] = [];
 		let pending: { x: number; y: number } | null = null;
 		const ctx = {
 			strokeStyle: '' as unknown,
@@ -2177,14 +2177,13 @@ describe('the cursor reading on the pump chart', () => {
 			beginPath() {
 				pending = null;
 			},
-			moveTo() {},
+			moveTo(x: number, y: number) {
+				moves.push({ x, y });
+			},
 			lineTo() {},
 			stroke() {},
 			arc(x: number, y: number) {
 				pending = { x, y };
-			},
-			roundRect(x: number, y: number, w: number, h: number) {
-				boxes.push({ x, y, w, h, color: null });
 			},
 			fill() {
 				if (pending) dots.push({ ...pending, color: ctx.fillStyle });
@@ -2194,64 +2193,119 @@ describe('the cursor reading on the pump chart', () => {
 			},
 			measureText: (text: string) => ({ width: text.length * 6 })
 		};
-		return { ctx, texts, dots, boxes };
+		return { ctx, texts, dots, moves };
 	}
-	const draw = (reading: CursorReading | null, at: number | null, right = 1000) => {
+	/** A y scale of the panels' stack, its pixels following its extent as panelFloors moves it. */
+	const panel = (top: number, bottom: number, max: number, weight: number, title: string) => ({
+		top,
+		bottom,
+		height: bottom - top,
+		isHorizontal: () => false,
+		configure() {},
+		options: { stack: 'panels', stackWeight: weight, title: { display: true, text: title } },
+		getPixelForValue(v: number) {
+			return this.bottom - (v / max) * (this.bottom - this.top);
+		}
+	});
+	const draw = (
+		reading: CursorReading | null,
+		at: number | null,
+		{ right = 1000, forImage = false } = {}
+	) => {
 		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
 			speedText: '100 % speed',
 			legendLabels: () => [],
 			format: (v: number) => formatNumber(v, 4),
+			panels: ['head', 'efficiency'],
+			forImage,
 			cursor: () => at,
 			cursorReading: () => reading
 		});
-		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		const plugin = (id: string) => config.plugins!.find((p) => p.id === id)!;
 		const rec = recording();
 		const chart = {
 			ctx: rec.ctx,
+			options: {},
 			chartArea: { left: 0, right, top: 0, bottom: 600 },
 			scales: {
-				x: { getPixelForValue: (v: number) => v * 20 },
-				// The head panel 0 to 400 px for 0 to 40 m; a lower panel 420 to 600 px for 0 to 100 %.
-				y: { top: 0, bottom: 400, getPixelForValue: (v: number) => 400 - v * 10 },
-				yEfficiency: { top: 420, bottom: 600, getPixelForValue: (v: number) => 600 - v * 1.8 }
+				x: {
+					isHorizontal: () => true,
+					options: {},
+					getPixelForValue: (v: number) => v * 20
+				},
+				// Before the strips: the head 0 to 400 px for 0 to 40 m, efficiency 400 to 600 px for 0 to 100 %.
+				y: { ...panel(0, 400, 40, 3, 'Head (m)'), id: 'y' },
+				yEfficiency: panel(400, 600, 100, 1, 'η (%)')
 			}
 		};
-		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)(chart);
-		return rec;
+		const options = (config.options!.plugins as Record<string, unknown>).panelFloors;
+		(plugin('panelFloors').afterLayout as unknown as (c: unknown, a: unknown, o: unknown) => void)(
+			chart,
+			{},
+			options
+		);
+		(plugin('flowLines').afterDatasetsDraw as unknown as (c: unknown) => void)(chart);
+		return { ...rec, scales: chart.scales };
 	};
-	const reading: CursorReading = {
+	const reading = (atCursor: boolean): CursorReading => ({
 		flow: '10 L/s',
-		points: [
-			{ axis: 'y', y: 28, text: '28 m', color: '#2a78d6' },
-			{ axis: 'y', y: 27.5, text: '27.5 m', color: '#eb6834' },
-			{ axis: 'yEfficiency', y: 50, text: '50 %', color: '#2a78d6' },
-			{ axis: 'yNpsh', y: 3, text: '3 m', color: '#2a78d6' }
+		atCursor,
+		panels: [
+			{
+				axis: 'y',
+				items: [
+					{ label: 'Pump', text: '28 m', y: 28, color: '#2a78d6' },
+					{ label: 'System', text: '27.5 m', y: 27.5, color: '#eb6834' }
+				]
+			},
+			{ axis: 'yEfficiency', items: [{ label: '', text: '50 %', y: 50, color: '#2a78d6' }] },
+			// No NPSH panel on this chart: its values are not drawn.
+			{ axis: 'yNpsh', items: [{ label: 'NPSHr', text: '3 m', y: 3, color: '#2a78d6' }] }
 		]
-	};
-
-	it('draws a dot on each line at the cursor, its label beside it, and the flow at the foot', () => {
-		const { texts, dots } = draw(reading, 10);
-		// At 10 L/s: x 200 px; 28 m at 120 px, 27.5 m at 125 px, 50 % at 510 px. No NPSH panel here,
-		// so its value is not drawn.
-		expect(dots).toEqual([
-			{ x: 200, y: 120, color: '#2a78d6' },
-			{ x: 200, y: 125, color: '#eb6834' },
-			{ x: 200, y: 510, color: '#2a78d6' }
-		]);
-		expect(texts.map((t) => t.text)).toEqual(['28 m', '27.5 m', '50 %', '10 L/s']);
-		// To the right of the line, 8 px off, each label its own box: the head's two stacked, the
-		// lower one 18 + 2 px below the upper (the box 12 + 6 px high).
-		expect(texts[0]!.x).toBe(200 + 8 + 4);
-		expect(texts[1]!.y - texts[0]!.y).toBe(20);
-		// The flow centred on the line, at the plot's foot.
-		expect(texts[3]!.y).toBe(600 - 18 - 2 + 9);
 	});
 
-	it('puts the labels left of the line near the plot’s right edge, and draws nothing at the duty', () => {
-		const { texts } = draw(reading, 10, 230);
-		expect(texts[0]!.x).toBeLessThan(200);
+	it('takes a strip above each panel from the plot, and none in the image', () => {
+		const { scales } = draw(reading(false), null);
+		// 600 px less two 20 px strips, shared 3 : 1: the head 420 px, efficiency 140 px.
+		expect([scales.y.top, scales.y.bottom]).toEqual([20, 440]);
+		expect([scales.yEfficiency.top, scales.yEfficiency.bottom]).toEqual([460, 600]);
+		const image = draw(reading(false), null, { forImage: true });
+		expect([image.scales.y.top, image.scales.yEfficiency.bottom]).toEqual([0, 600]);
+		expect(image.texts).toEqual([]);
+	});
+
+	it('writes each panel’s values in its strip, the flow at the head strip’s end, and no dot at the duty', () => {
+		const { texts, dots } = draw(reading(false), null);
+		expect(texts.map((t) => t.text)).toEqual(['Pump 28 m', 'System 27.5 m', '10 L/s', '50 %']);
+		// Each in the middle of its panel's strip, after a 14 px swatch and 4 px; the flow right-aligned.
+		expect(texts.map((t) => t.y)).toEqual([10, 10, 10, 450]);
+		expect(texts[0]!.x).toBe(18);
+		expect(texts[1]!.x).toBe(18 + 'Pump 28 m'.length * 6 + 12 + 18);
+		expect(texts[2]!.x).toBe(1000 - '10 L/s'.length * 6);
+		expect(dots).toEqual([]);
+	});
+
+	it('draws a dot on each line at the cursor, inside its panel', () => {
+		const { dots, scales } = draw(reading(true), 10);
+		expect(dots).toEqual([
+			{ x: 200, y: scales.y.getPixelForValue(28), color: '#2a78d6' },
+			{ x: 200, y: scales.y.getPixelForValue(27.5), color: '#eb6834' },
+			{ x: 200, y: scales.yEfficiency.getPixelForValue(50), color: '#2a78d6' }
+		]);
+	});
+
+	it('drops the names where the words would pass the plot’s width, then the flow where it does not fit', () => {
+		// "Pump 28 m" and "System 27.5 m" take 18 + 54 + 12 + 18 + 78 = 180 px: on a 150 px plot the
+		// values go without their names (18 + 24 + 12 + 18 + 36 = 108 px), and the flow (36 px) no longer fits.
+		const { texts } = draw(reading(false), null, { right: 150 });
+		expect(texts.map((t) => t.text)).toEqual(['28 m', '27.5 m', '50 %']);
+	});
+
+	it('runs the duty’s and the cursor’s lines through each panel, never through a strip', () => {
+		const { moves } = draw(reading(true), 10);
+		const vertical = moves.filter((m) => m.x === 200);
+		expect(vertical.map((m) => m.y)).toEqual([20, 460]);
 		expect(draw(null, 10).texts).toEqual([]);
-		expect(draw(reading, null).texts).toEqual([]);
 	});
 
 	it('gives the lines it labels no tooltip while it shows, and keeps the marks’ tooltips', () => {
@@ -2280,15 +2334,15 @@ describe('the cursor reading on the pump chart', () => {
 			const sets = config.data.datasets as { label?: string }[];
 			return (label: string) => filter({ dataset: sets.find((s) => s.label === label)! });
 		};
-		const showing = tooltipFor(reading);
+		const showing = tooltipFor(reading(true));
 		expect(showing('Pump curve at 100 % speed')).toBe(false);
 		expect(showing('System curve')).toBe(false);
 		expect(showing('Efficiency')).toBe(false);
 		expect(showing('Operating point')).toBe(true);
 		expect(showing('Efficiency at the duty')).toBe(true);
-		// With no reading (the cursor at the duty), every line keeps its tooltip.
-		const atDuty = tooltipFor(null);
-		expect(atDuty('Pump curve at 100 % speed')).toBe(true);
-		expect(atDuty('Efficiency')).toBe(true);
+		// With nothing to read, every line keeps its tooltip.
+		const none = tooltipFor(null);
+		expect(none('Pump curve at 100 % speed')).toBe(true);
+		expect(none('Efficiency')).toBe(true);
 	});
 });

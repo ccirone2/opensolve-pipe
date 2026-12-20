@@ -25,6 +25,10 @@
 	New and Delete are the base's (an entry's name, source, material and other values are base data,
 	the same in every case); a card the scenario changes says so, with its base values. In the base
 	case an entry's form says which scenarios set their own value.
+
+	An entry an element of the case uses offers Use in goal seek (proposal library-scenarios.md §11):
+	the dialog closes and goal seek opens its New variable form on the entry, so a trace's mention of
+	an entry, which opens the library on it, leads to a goal-seek variable on it in two presses.
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
@@ -50,7 +54,8 @@
 	import { pipeSpecProblems, resistanceSpecProblems } from '$lib/utils/validate';
 	import { useWorkspace, type LibraryFocus } from '$lib/state/workspace.svelte';
 	import type { FieldChange } from '$lib/components/ui/field-mode';
-	import { overridesOf, type ChangeTarget } from '$lib/utils/scenarios';
+	import { overridesOf, targetKey, type ChangeTarget } from '$lib/utils/scenarios';
+	import { variableChoices } from '$lib/utils/goal-seek';
 	import { entryChangeFields, entryDraftChange, specDraftChange } from './library/changes';
 	import {
 		pipeSpecMissing,
@@ -92,6 +97,17 @@
 	const baseSpec = (specId: string) => pipeSpecs(store.project).find((s) => s.id === specId);
 	const baseEntry = (entryId: string) =>
 		resistanceEntries(store.project).find((e) => e.id === entryId);
+	/**
+	 * The entries goal seek may vary in the case shown, by targetKey: those an element uses
+	 * (utils/goal-seek.ts variableChoices; the API refuses one nothing uses).
+	 */
+	const goalTargets = $derived(
+		new Set(
+			variableChoices(ws.project)
+				.filter((c) => c.group === 'library')
+				.map((c) => targetKey(c.target))
+		)
+	);
 	/** The entries the scenario shown changes ("pipe:PS1", "resistance:RS1"). */
 	const changedKeys = $derived(
 		new Set(
@@ -465,6 +481,20 @@
 	{/if}
 {/snippet}
 
+{#snippet goalSeek(which: List, entry: PipeSpec | ResistanceSpec)}
+	{@const key = which === 'pipe' ? `pipeSpec:${entry.id}` : `resistanceEntry:${entry.id}`}
+	{#if goalTargets.has(key)}
+		<button
+			type="button"
+			class="btn btn-quiet -ml-3 px-3 text-blue-800"
+			aria-label="Use {entry.name} in goal seek"
+			onclick={() => ws.varyEntryInGoalSeek(key)}
+		>
+			Use in goal seek
+		</button>
+	{/if}
+{/snippet}
+
 {#snippet actions(which: List, entry: PipeSpec | ResistanceSpec)}
 	{#if inScenario}
 		<div class="flex flex-wrap gap-2">
@@ -632,6 +662,7 @@
 							<p class="text-xs break-words text-slate-700">Source: {spec.source}</p>
 							{@render changedNote('pipe', spec.id)}
 							{@render users('pipe', spec.id)}
+							{@render goalSeek('pipe', spec)}
 							{@render actions('pipe', spec)}
 						</section>
 					{/each}
@@ -658,6 +689,7 @@
 							<p class="text-xs break-words text-slate-700">Source: {entry.source}</p>
 							{@render changedNote('resistance', entry.id)}
 							{@render users('resistance', entry.id)}
+							{@render goalSeek('resistance', entry)}
 							{@render actions('resistance', entry)}
 						</section>
 					{/each}

@@ -2,7 +2,7 @@
  * The project library in the results (CLAUDE.md D22; proposal project-library.md §4.3, §6.2,
  * §6.4): a valve's Crane default K outside its table says to enter the manufacturer's coefficient
  * and offers "Enter a datasheet value", which shows the valve's resistance in Build; a trace's
- * note naming a library entry links to it in the library. The solve results are made-up test
+ * note naming a library entry links to it in the library, whose card offers Use in goal seek. The solve results are made-up test
  * inputs (testing/results.ts); the API is replaced by fakes.
  */
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
@@ -98,5 +98,29 @@ describe('the project library in the results', () => {
 		);
 		await tick();
 		expect(dialog.getByRole('heading', { name: /^Gate, open/ })).toHaveFocus();
+
+		// Use in goal seek on the entry (proposal library-scenarios.md §11): the library closes and
+		// goal seek's New variable form opens on the entry, its one value chosen.
+		await fireEvent.click(dialog.getByRole('button', { name: 'Use Gate, open in goal seek' }));
+		expect(screen.queryByRole('dialog', { name: 'Project library' })).toBeNull();
+		const seek = within(await screen.findByRole('dialog', { name: 'Goal seek' }));
+		const form = within(seek.getByRole('group', { name: 'New variable' }));
+		const element = form.getByRole('combobox', { name: 'Element' }) as HTMLSelectElement;
+		expect(element.selectedOptions[0]?.textContent).toBe('Resistance entry RS1 “Gate, open”');
+		expect(form.getByRole('radio', { name: 'Cv' })).toBeChecked();
+		await fireEvent.click(form.getByRole('button', { name: 'Add variable' }));
+		expect(ws.goalSeekSetup.variables).toMatchObject([
+			{ target: { kind: 'resistanceEntry', resistanceId: 'RS1' }, field: 'value' }
+		]);
+		expect(ws.goalSeekVariablePrefill).toBeNull();
+	});
+
+	it('offers Use in goal seek only on an entry an element uses', async () => {
+		// The API refuses a goal seek on an entry nothing uses: no button there.
+		const ws = await solveWith(pumpTransferSolved(), withEntry());
+		ws.openLibrary({ list: 'resistance' });
+		const dialog = within(await screen.findByRole('dialog', { name: 'Project library' }));
+		expect(dialog.getByText('Not used.')).toBeInTheDocument();
+		expect(dialog.queryByRole('button', { name: /in goal seek$/ })).toBeNull();
 	});
 });

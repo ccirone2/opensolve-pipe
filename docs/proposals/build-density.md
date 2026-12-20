@@ -49,7 +49,7 @@ The pipe size and the valve status are 2 and 1 actions, each now held by an e2e 
 
 - **Status** is the field cases change most: 18 of the scenario's 19 overrides.
 - **Elevation is set, not defaulted**: non-zero on 79 of 84 components (inline valves 27/28, tees 24/24, equipment 13/13). The owner's direction ("core visible") and the data agree that it is core; the data disagree with its place (first): it moved last.
-- **Defaults nobody changes**: surface pressure (0 of 12 reservoirs), tee loss model (0/24), cracking pressure (0/6), port elevation (0/186), pipe inner diameter and roughness overrides (0/98), fitting K entered (0/54). These went to More.
+- **Defaults nobody changes**: surface pressure (0 of 12 reservoirs), tee loss model (0/24), cracking pressure (0/6), port elevation (0/186), pipe inner diameter and roughness overrides (0/98), fitting K entered (0/54). These went to More. (Surface pressure went back to the reservoir's core fields at the owner's request of 2026-12-19, branch `web/reservoir-ports`, and a More holding only the ports became a Ports dropdown; `ui-guide.md`.)
 - **Fields no example sets** (reference node, plug, assigned flow, wye, orifice, relief valve): tiered from the PRD's user stories and the decisions.
 
 ### 3.4 What nobody had noticed (sibling inconsistencies)

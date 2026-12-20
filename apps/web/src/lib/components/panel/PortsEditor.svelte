@@ -21,11 +21,20 @@
 
 	let {
 		component,
-		onattention
+		onattention,
+		onstatus,
+		titled = true
 	}: {
 		component: Component;
 		/** Told whether a port needs attention: not connected, sized unlike its pipe, an own elevation. */
 		onattention?: (attention: boolean) => void;
+		/**
+		 * Told what the list says of itself ("2 ports, 1 not connected") and whether that is a
+		 * warning, for a disclosure that holds only the ports and names them in its summary.
+		 */
+		onstatus?: (status: string, warning: boolean) => void;
+		/** Whether its heading and status show; false inside a Ports disclosure that says them. */
+		titled?: boolean;
 	} = $props();
 	const ws = useWorkspace();
 
@@ -93,6 +102,9 @@
 	$effect.pre(() => {
 		onattention?.(unconnected + mismatched > 0 || ownElevation);
 	});
+	$effect.pre(() => {
+		onstatus?.(status, unconnected + mismatched > 0);
+	});
 
 	function resizePipe(connection: PipeConnection, index: number, nominalSize: number) {
 		ws.editConnection(connection.id, 'change pipe size', (c) => ({
@@ -103,7 +115,9 @@
 </script>
 
 <section aria-labelledby="{component.id}-ports" class="space-y-2">
-	<div class="flex flex-wrap items-baseline gap-x-2">
+	<!-- Inside a Ports disclosure its summary says the same words, so they are for screen
+		readers only here, keeping the region named "Ports". -->
+	<div class={['flex flex-wrap items-baseline gap-x-2', !titled && 'sr-only']}>
 		<h3 id="{component.id}-ports" class="section-title">Ports</h3>
 		<span
 			class={[

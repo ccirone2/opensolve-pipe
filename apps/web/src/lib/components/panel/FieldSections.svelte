@@ -5,7 +5,9 @@
 	summary names each of them, with "default" for those at their default (D10), so nothing it
 	holds is unknown while it is closed. More opens itself while it holds a value the user set, a
 	scenario change or a base-case note that a scenario sets its own value (D15), or what the form
-	reports as pending (a draft, a warning, an error). The ports follow, in their own disclosure.
+	reports as pending (a draft, a warning, an error). The ports follow inside More; where More
+	would hold nothing but the ports (no other field, no text about the model), the disclosure is
+	named for them instead, "Ports: 2 ports", so its summary says what it holds.
 
 	A plain field (its entry declares `input`) is drawn here; any other is drawn by the type's form
 	through `field`, which gets its path and label.
@@ -58,6 +60,11 @@
 	const pendingPaths = $derived(morePaths.filter((p) => pending.includes(p)));
 	/** A port not connected, sized unlike its pipe, or with an elevation of its own (PortsEditor). */
 	let portsAttention = $state(false);
+	/** Nothing but the ports to disclose: the disclosure is the Ports dropdown, not More. */
+	const portsOnly = $derived(morePaths.length === 0 && !about);
+	/** What the ports list says of itself ("2 ports, 1 not connected"), and whether it warns. */
+	let portsStatus = $state('');
+	let portsWarning = $state(false);
 	/**
 	 * Opens itself while it holds something the user should see, and never closes itself (a value
 	 * set back to its default while editing leaves it open); the user may close it.
@@ -122,7 +129,7 @@
 	{@render after?.()}
 
 	<!-- One disclosure for the rest: fewer rows of chrome than one per kind of detail
-		(build-density.md §6). -->
+		(build-density.md §6). Named Ports where the ports are all it holds. -->
 	<details class="group rounded-md border border-slate-200 px-2" bind:open>
 		<summary class="more-summary -mx-2 px-2">
 			<Icon
@@ -130,7 +137,13 @@
 				class="size-4 shrink-0 text-slate-500 transition-transform group-open:rotate-90 motion-reduce:transition-none"
 			/>
 			<span class="min-w-0 flex-1">
-				More<span class="font-normal text-slate-600">: {contents}</span>
+				{#if portsOnly}
+					Ports<span class={['font-normal', portsWarning ? 'text-amber-800' : 'text-slate-600']}
+						>: {portsStatus}</span
+					>
+				{:else}
+					More<span class="font-normal text-slate-600">: {contents}</span>
+				{/if}
 			</span>
 			{#if status}
 				<span class="shrink-0 rounded-full bg-blue-50 px-2 text-xs text-blue-900">{status}</span>
@@ -145,7 +158,15 @@
 					</div>
 				</section>
 			{/each}
-			<PortsEditor {component} onattention={(a) => (portsAttention = a)} />
+			<PortsEditor
+				{component}
+				titled={!portsOnly}
+				onattention={(a) => (portsAttention = a)}
+				onstatus={(text, warning) => {
+					portsStatus = text;
+					portsWarning = warning;
+				}}
+			/>
 			{#if about}
 				<section class="space-y-1" aria-labelledby="{id}-about">
 					<h4 id="{id}-about" class="section-title">About this model</h4>

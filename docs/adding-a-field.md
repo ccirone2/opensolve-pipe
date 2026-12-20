@@ -25,7 +25,7 @@ That is all for a **plain field**, also one a scenario or goal seek may change: 
 
 How to choose:
 - **Facet**: what the engineer looks for it under. Operation: what the element does in this case (status, setpoints, levels, assigned flows). Rating: what it is (curve, capacity, coefficients, set pressure). Size and position: elevation, ports, angles, taps, pipe size and length. Fittings: a pipe's fittings. Identification: names.
-- **Tier**: core if an engineer sets or reads it to define the element; more if a cited default fits most projects. A field in More is never hidden from someone who set it: More names every field it holds, says "(default)" for each at its default, and opens itself while one holds a value the user set, a scenario change or a pending entry.
+- **Tier**: core if an engineer sets or reads it to define the element; more if a cited default fits most projects. A type whose More would hold only its ports draws them as a Ports dropdown instead (`FieldSections`), so a type's first field in More turns that dropdown back into More. A field in More is never hidden from someone who set it: More names every field it holds, says "(default)" for each at its default, and opens itself while one holds a value the user set, a scenario change or a pending entry.
 - **help** is static explanation and shows while the field has focus. A note about the current value (a live result, a "default" label, a shared-curve warning) is a `hint` and always shows.
 
 ## 3. When the field needs its own editor

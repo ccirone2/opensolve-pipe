@@ -247,17 +247,41 @@
 			@apply justify-end text-right;
 		}
 
-		/* D: the prompt in a grey box joined to the control's box, like the unit box on its right. */
-		[data-fields='joined'] .field {
+		/*
+		 * D and its variants (?fields=joined, joined-right, joined-soft, joined-outline,
+		 * joined-strong): the prompt in a box joined to the control's box, like the unit box on its
+		 * right.
+		 */
+		[data-fields^='joined'] .field {
 			@apply gap-x-0;
 		}
 
-		[data-fields='joined'] .field > .label {
+		[data-fields^='joined'] .field > .label {
 			@apply self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-50 px-2 text-slate-700;
 		}
 
-		[data-fields='joined'] .field > :nth-child(2) :is(.input, select) {
+		[data-fields^='joined'] .field > :nth-child(2) :is(.input, select) {
 			@apply rounded-l-none;
+		}
+
+		/* D2: as D, the words set against the control (C inside D). */
+		[data-fields='joined-right'] .field > .label {
+			@apply justify-end text-right;
+		}
+
+		/* D3: a soft grey tab with no outline of its own; the control keeps its full border. */
+		[data-fields='joined-soft'] .field > .label {
+			@apply border-0 bg-slate-100 text-slate-600;
+		}
+
+		/* D4: one outlined group, prompt to unit, with no fill behind the prompt. */
+		[data-fields='joined-outline'] .field > .label {
+			@apply bg-white text-slate-500;
+		}
+
+		/* D5: a deeper grey with medium-weight words, like a data sheet's label column. */
+		[data-fields='joined-strong'] .field > .label {
+			@apply bg-slate-200/70 font-medium text-slate-700;
 		}
 
 		/* E: the prompt above its control, as on a phone, at every width. */

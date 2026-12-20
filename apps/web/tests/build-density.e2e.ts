@@ -532,17 +532,26 @@ test('each prompt beside its control is a box joined to it, coloured by the fiel
 			rows.some((r) => r.beside),
 			'a laptop puts prompts beside their controls'
 		).toBe(true);
-		// In use, the prompt box takes another fill; refused, it takes the control's red edge.
+		// In use, the prompt box takes another fill; refused, it takes the control's red edge. Each
+		// colour eases in (`transition-colors`), so the reads wait for it to settle.
 		const level = buildPane(page).getByRole('textbox', { name: /^Liquid level/ });
 		const rest = rows.find((r) => r.text === 'Liquid level')!;
+		const now = async () => (await measure()).find((r) => r.text === 'Liquid level')!;
 		await level.focus();
-		const inUse = (await measure()).find((r) => r.text === 'Liquid level')!;
-		expect.soft(inUse.fill, 'Liquid level in use: another fill').not.toBe(rest.fill);
+		await expect
+			.poll(async () => (await now()).fill, { message: 'Liquid level in use: another fill' })
+			.not.toBe(rest.fill);
 		await level.fill('abc');
 		await level.press('Tab');
-		const refused = (await measure()).find((r) => r.text === 'Liquid level')!;
-		expect.soft(refused.edge, 'Liquid level refused: the control’s edge').toBe(refused.controlEdge);
-		expect.soft(refused.edge, 'Liquid level refused: not the resting edge').not.toBe(rest.edge);
+		await expect
+			.poll(
+				async () => {
+					const r = await now();
+					return r.edge === r.controlEdge && r.edge !== rest.edge;
+				},
+				{ message: 'Liquid level refused: the control’s red edge, not the resting edge' }
+			)
+			.toBe(true);
 	}
 
 	// Two fields side by side start at one top, even when one has a note under it: a port's size

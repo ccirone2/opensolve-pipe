@@ -918,7 +918,10 @@ const SHOW_TABLE_BELOW_CANVAS: Readonly<Record<string, number>> = {
  * taller raises the budget on purpose, with its measurement.
  */
 const BELOW_PUMP_CANVAS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-	'1-one-off': { '1280x800': 1_072, '390x844': 1_268, '320x640': 1_464 }
+	// The reading block (owner, 2026-12-20) drew the one-off 36 px taller at 1280×800 in CI (1,056 to
+	// 1,092 px; shorter on the phones, 1,200 and 1,360) on 051ea9c: its desktop budget is CI's
+	// 1,092 plus the 16 px this container drew above CI before, with no margin.
+	'1-one-off': { '1280x800': 1_108, '390x844': 1_268, '320x640': 1_464 }
 };
 
 /** B5's budget at the size shown, in a view that has one (soft, so a run reports every size). */
@@ -8375,14 +8378,17 @@ test('Nits item 1: no press of a Show chip moves a chip, its row or the slider u
 			await centred();
 			await pressAt(1, `(the row centred, turn ${turn})`, 'key');
 		}
-		// The canvas's top at the pane's top, the whole canvas and the row in view (at the project's
-		// size; at 320×640 the row is then below the pane): where the browser's own scroll anchoring
-		// holds the canvas, not the row.
+		// The canvas as near the pane's top as keeps the first chip in view: its row at the pane's
+		// foot, the canvas above it nearly whole (at the project's size): where the browser's own
+		// scroll anchoring holds the canvas, not the row. Since the reading block (owner,
+		// 2026-12-20), the first chip sits under the flow read and the head's row, 72 px below the
+		// canvas, so the canvas at the pane's very top leaves it below the pane at 1280×800 and
+		// 390×844 (its centre 786 px down at 1280×800, the pane ending at 800).
 		if (size !== viewport) continue;
 		for (const turn of [1, 2]) {
-			await figure.locator('[role="img"]').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+			await chips.nth(0).evaluate((el) => el.scrollIntoView({ block: 'end' }));
 			await page.waitForTimeout(200);
-			await pressAt(0, `(the canvas at the pane’s top, turn ${turn})`);
+			await pressAt(0, `(the first chip at the pane’s foot, the canvas above it, turn ${turn})`);
 		}
 	}
 	await page.setViewportSize(viewport);
@@ -8521,7 +8527,7 @@ async function paneScrollTop(page: Page): Promise<number | null> {
 	});
 }
 
-test('Nits item 1, the pane at its top on a tall window: no press of a Show chip moves a chip, its row or the slider under it, the canvas holding what the pane cannot scroll by, at 1280×1400 (pumps-nits.md §11.4, leftover L9)', async ({
+test('Nits item 1, the pane at its top on a tall window: no press of a Show chip moves a chip, its row or the slider under it, the canvas holding what the pane cannot scroll by, at 1280×1560 (pumps-nits.md §11.4, leftover L9)', async ({
 	page,
 	isMobile
 }) => {
@@ -8534,7 +8540,10 @@ test('Nits item 1, the pane at its top on a tall window: no press of a Show chip
 	// The transfer example on a tall window, where the pane at its top cannot scroll up by a panel:
 	// on 21230f0 Efficiency off lifted the Show row 112 px at the pane's top and 52 px at a scroll
 	// of 60 (design B's measure; the tall-window limit of pumps-nits.md §4.5).
-	await page.setViewportSize({ width: 1280, height: 1400 });
+	// 1,560 px high, not 1,400 as first written: since the reading block (owner, 2026-12-20) the
+	// chips stand one under another, the third's centre 1,486 px down with the pane at its top
+	// (CI, 1280×1400), so at 1,400 only the first was in view to press.
+	await page.setViewportSize({ width: 1280, height: 1560 });
 	await page.goto('/');
 	await open(page, pumpTransferExample());
 	await solveConverged(page);

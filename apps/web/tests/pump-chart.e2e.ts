@@ -48,10 +48,10 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	const before = await readout.boundingBox();
 	if (!isMobile) {
 		const box = (await chart.boundingBox())!;
-		await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.3);
+		await chart.hover({ position: { x: box.width * 0.55, y: box.height * 0.3 } });
 		await expect(readAt).toHaveText(/^At \d/);
 		expect((await readout.boundingBox())!.height).toBe(before!.height);
-		await page.mouse.move(box.x + box.width / 2, box.y - 40);
+		await figure.getByRole('button', { name: 'Show data table of the pump chart' }).hover();
 		await expect(readAt).toHaveText(/^At the duty /);
 	}
 	// The slider, for the keyboard, shows once it has the focus; Escape returns to the duty.

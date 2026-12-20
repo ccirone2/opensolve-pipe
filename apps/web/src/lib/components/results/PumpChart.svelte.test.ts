@@ -1170,7 +1170,7 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 		}
 	});
 
-	it('reads every line at the duty, and at the slider’s flow, a hidden panel’s too', async () => {
+	it('reads every shown line at the duty, and at the slider’s flow', async () => {
 		withCanvas();
 		render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
@@ -1187,9 +1187,10 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 			'10 L/s: Pump head 28 m, Efficiency 45 %'
 		);
 		expect(charts[0]!.draws).toBeGreaterThan(0);
-		// A hidden panel keeps its row and its value (owner, 2026-12-20): only the chart loses it.
+		// A hidden panel leaves the reading with the chart (owner, 2026-12-20: the rows under the
+		// chart removed, the values beside it, where only the shown panels are).
 		await fireEvent.click(within(readoutGroup()).getByRole('button', { name: 'Efficiency' }));
-		expect(readoutRowsText()).toBe(text);
+		expect(readoutRowsText()).not.toContain('Efficiency');
 		expect(slider.getAttribute('aria-valuetext')).not.toContain('Efficiency');
 		await fireEvent.click(screen.getByRole('button', { name: 'Back to the duty' }));
 		expect(readAtLine()).toBe('At the duty 20 L/s');
@@ -1285,14 +1286,14 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(readAtLine()).toBe('At the duty 20 L/s');
 	});
 
-	it('keeps every field of the readout in place, a dash where no line is drawn at the flow', async () => {
+	it('keeps every field of the readout, “none” where no line is drawn at the flow', async () => {
 		withCanvas();
 		const view = render(PumpChart, { result: pumpResult(), name: 'P', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
 		expect(readout).not.toHaveAttribute('aria-live');
-		// No system curve yet: its field is there, with a dash (and "none" for a screen reader).
-		expect(readoutRowsText()).toBe('Head Pump 22 m System — none');
+		// No system curve yet: its field is there, "none" (the readout is for screen readers now).
+		expect(readoutRowsText()).toBe('Head Pump 22 m System none');
 		const fields = () => [...readout.querySelectorAll('[data-readout-field]')];
 		expect(fields()).toHaveLength(2);
 		await view.rerender({ result: pumpResult(), name: 'P', prefs: SI_UNITS, system: READY });
@@ -1302,8 +1303,8 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		const slider = screen.getByRole('slider', { name: 'Read at flow' });
 		await fireEvent.input(slider, { target: { value: slider.getAttribute('max')! } });
 		expect(fields()).toHaveLength(2);
-		// The Back to the duty button keeps its place while not needed: out of sight and of the
-		// accessibility tree, never gone, so the line it sits on never moves.
+		// The Back to the duty button keeps its place on the chart's bar while not needed: out of
+		// sight and of the accessibility tree, never gone, so nothing on the bar moves.
 		const back = screen.getByRole('button', { name: 'Back to the duty' });
 		await fireEvent.click(back);
 		expect(back).toBeInTheDocument();
@@ -1331,22 +1332,64 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		expect(text).toContain('NPSHa 4 m');
 		expect(text).toContain('Margin 1 m');
 		expect(text).toContain('Ratio 1.333');
-		// A swatch per line's field, in its line's colour and dashes; the margin has none.
-		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
-		const swatches = [...readout.querySelectorAll('svg line')].map((l) => [
-			l.getAttribute('stroke'),
-			l.getAttribute('stroke-dasharray')
-		]);
-		expect(swatches).toEqual([
-			[LINE_SWATCHES.pump.color, null],
-			[LINE_SWATCHES.system.color, null],
-			[LINE_SWATCHES.efficiency.color, null],
-			[LINE_SWATCHES.power.color, null],
-			[LINE_SWATCHES.npshr.color, '8 3'],
-			[LINE_SWATCHES.npsha.color, null]
-		]);
-		for (const svg of readout.querySelectorAll('svg'))
-			expect(svg).toHaveAttribute('aria-hidden', 'true');
+		// The same values in the column beside the plot (owner, 2026-12-20), drawn on the canvas:
+		// each line's row with its line's colour and dashes, the margin and ratio with none, the
+		// flow and its share of the BEP's flow at its head.
+		const config = charts[0]!.config as PumpChartConfig;
+		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		const drawn: string[] = [];
+		const strokes: unknown[] = [];
+		const ctx = {
+			save() {},
+			restore() {},
+			setLineDash(dash: number[]) {
+				strokes.push(dash.join(' '));
+			},
+			beginPath() {},
+			moveTo() {},
+			lineTo() {},
+			stroke() {},
+			arc() {},
+			fill() {},
+			roundRect() {},
+			fillText(text: string) {
+				drawn.push(text);
+			},
+			measureText: (text: string) => ({ width: text.length * 6 })
+		};
+		const axis = { top: 0, bottom: 100, getPixelForValue: () => 50 };
+		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)({
+			ctx,
+			width: 900,
+			chartArea: { left: 0, right: 700, top: 0, bottom: 600 },
+			scales: {
+				x: { getPixelForValue: (v: number) => v * 20 },
+				y: axis,
+				yEfficiency: axis,
+				yPower: axis,
+				yNpsh: axis
+			}
+		});
+		expect(drawn).toEqual(
+			expect.arrayContaining([
+				'20 L/s',
+				'167 % of BEP',
+				'Pump',
+				'System',
+				'Efficiency',
+				'Power',
+				'NPSHr',
+				'3 m',
+				'NPSHa',
+				'4 m',
+				'Margin',
+				'1 m',
+				'Ratio',
+				'1.333'
+			])
+		);
+		// NPSHr's swatch dashed as its line is.
+		expect(strokes).toContain(LINE_SWATCHES.npshr.dash!.join(' '));
 	});
 
 	it('draws the chips as toggles: filled with a checked box when on, outlined with an empty box when off, the mark first in both, the same words', async () => {

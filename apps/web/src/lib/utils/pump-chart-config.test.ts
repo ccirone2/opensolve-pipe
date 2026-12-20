@@ -2299,20 +2299,26 @@ describe('the reading on the pump chart, in a column beside the plot', () => {
 		expect(inColumn(false).dots).toEqual([]);
 	});
 
-	it('on a canvas without the margin, sets the lines’ values on a card in each panel’s corner', () => {
+	it('on a canvas without the margin, sets the same rows on a card in each panel’s corner', () => {
 		const { texts, cards } = draw(reading(false), null);
 		// The head's card: its widest row, "System" and "27.5 m" (15 + 36 + 10 + 36 = 97 px), its
-		// right edge 10 px in from the plot's, 6 px of card each side; the flow and two rows.
-		expect(cards[0]).toEqual({ x: 1000 - 10 - 97 - 6, y: 4, w: 97 + 12, h: 3 * 17 + 6 });
-		// The lines' values only: no share of the BEP, no derived value.
+		// right edge 10 px in from the plot's, 6 px of card each side; the flow, the share of the
+		// BEP's flow and two rows.
+		expect(cards[0]).toEqual({ x: 1000 - 10 - 97 - 6, y: 4, w: 97 + 12, h: 4 * 17 + 6 });
+		// The efficiency panel's: "Efficiency" and "50 %" (15 + 60 + 10 + 24 = 109 px), two rows.
+		expect(cards[1]).toEqual({ x: 1000 - 10 - 109 - 6, y: 424, w: 109 + 12, h: 2 * 17 + 6 });
+		// Nothing left out: the rows under the chart are gone (owner, 2026-12-20).
 		expect(texts.map((t) => t.text)).toEqual([
 			'10 L/s',
+			'121 % of BEP',
 			'Pump',
 			'28 m',
 			'System',
 			'27.5 m',
 			'Efficiency',
-			'50 %'
+			'50 %',
+			'Margin',
+			'1 m'
 		]);
 		expect(texts[0]).toMatchObject({ x: 1000 - 10 - 97, y: 15.5 });
 	});

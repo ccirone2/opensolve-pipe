@@ -1493,8 +1493,8 @@ export function pumpChartConfig(
 			// each panel's rows starting level with its top, every row alike: its line's short swatch
 			// and its name in the muted ink on the left, its value right-aligned in the ink; the flow
 			// read and its share of the BEP's head the column, over a hairline. On a canvas too narrow
-			// for the margin, a phone's, the same rows (the lines' values only) stand on a soft white
-			// card in each panel's top-right corner.
+			// for the margin, a phone's, the same rows stand on a soft white card in each panel's
+			// top-right corner (the rows under the chart are gone, so nothing is left out there).
 			const rowH = 17;
 			const swatchW = 10;
 			const nameAt = swatchW + 5;
@@ -1532,7 +1532,8 @@ export function pumpChartConfig(
 				const axis = scales[panel.axis];
 				if (!axis) continue;
 				const head = panel.axis === 'y';
-				const items = column ? panel.items : panel.items.filter((item) => item.color);
+				const items = panel.items;
+				const note = head && reading.note ? reading.note : null;
 				let left: number;
 				let right: number;
 				let mid: number;
@@ -1547,9 +1548,10 @@ export function pumpChartConfig(
 						...items.map(
 							(item) => nameAt + measure(nameFont, item.label) + 10 + measure(valueFont, item.text)
 						),
-						head ? measure(flowFont, reading.flow) : 0
+						head ? measure(flowFont, reading.flow) : 0,
+						note ? measure(nameFont, note) : 0
 					);
-					const rows = items.length + (head ? 1 : 0);
+					const rows = items.length + (head ? 1 : 0) + (note ? 1 : 0);
 					right = chartArea.right - 10;
 					left = right - rowW;
 					const top = axis.top + 4;
@@ -1565,11 +1567,11 @@ export function pumpChartConfig(
 					ctx.fillStyle = INK;
 					ctx.fillText(reading.flow, left, mid);
 					mid += rowH;
-					if (column && reading.note) {
+					if (note) {
 						ctx.font = nameFont;
 						ctx.fillStyle = SLATE;
-						ctx.fillText(reading.note, left, mid - 2);
-						mid += rowH - 2;
+						ctx.fillText(note, left, mid - 2);
+						mid += column ? rowH - 2 : rowH;
 					}
 					if (column) {
 						ctx.strokeStyle = GRID;

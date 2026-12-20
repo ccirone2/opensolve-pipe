@@ -497,7 +497,6 @@
 	/** The readout's rows: every field always there, its value where a line is drawn (readoutRows). */
 	const rows = $derived(readoutRows(data, readAt));
 	/** The chips that are not a panel's (their rows hold those): the speed range, the checks. */
-	const extraChips = $derived(chips.filter((c) => c === 'speed' || c === 'checks'));
 	const xMax = $derived(
 		Math.max(
 			0,
@@ -1045,6 +1044,52 @@
 			{STALE_CHUNK_MESSAGE} The table below lists its points.
 		</p>
 	{:else if !unavailable}
+		{#if chips.length || data.operating}
+			<!-- The chart's toggles, on the chart (owner, 2026-12-20: "remove the rows, integrate the
+				toggles into the chart area to show/hide the different chart components"): one slim bar
+				over the plot, the panels' toggles, then the chips that are not a panel's after a rule,
+				and Back to the duty at its end, kept in place while not needed (invisible, out of the
+				accessibility tree), so nothing on the bar moves as it comes and goes. One group, so a
+				press of any chip moves none of them (ui-guide, Toggle chips). -->
+			<div class="flex flex-wrap items-center gap-1.5" data-pump-toolbar>
+				{#if chips.length}
+					<div role="group" aria-label="Panels" class="flex flex-wrap items-center gap-1.5">
+						{#each chips as chip, i (chip)}
+							{@const on = isShown(chip)}
+							{#if i > 0 && (chip === 'speed' || chip === 'checks') && chips[i - 1] !== 'speed' && chips[i - 1] !== 'checks'}<span
+									class="mx-1 h-4 w-px bg-slate-200"
+									aria-hidden="true"
+								></span>{/if}
+							<button
+								type="button"
+								class={[
+									'btn btn-tight gap-1.5 px-2.5',
+									on && 'border-blue-700 bg-blue-50 text-blue-900 hover:bg-blue-100'
+								]}
+								aria-pressed={on}
+								onclick={(event) => void pressChip(event.currentTarget, chip)}
+								><Icon
+									name={on ? 'box-check' : 'box'}
+									class={['size-4 shrink-0', on ? 'text-blue-700' : 'text-slate-500']}
+								/>{CHIP_LABELS[chip]}</button
+							>
+						{/each}
+					</div>
+				{/if}
+				{#if data.operating && xMax > 0}
+					<button
+						type="button"
+						class={[
+							'btn btn-quiet btn-tight ml-auto px-2 text-blue-800',
+							cursor === null && 'invisible'
+						]}
+						aria-hidden={cursor === null}
+						tabindex={cursor === null ? -1 : undefined}
+						onclick={backToDuty}>Back to the duty</button
+					>
+				{/if}
+			</div>
+		{/if}
 		<div
 			bind:this={canvasArea}
 			class="relative w-full touch-pan-y"
@@ -1062,155 +1107,53 @@
 		>
 			<canvas bind:this={canvas} aria-hidden="true"></canvas>
 		</div>
-		{#if xMax > 0 || chips.length}
-			<!-- The reading block (owner, 2026-12-20; ui-guide, Toggle chips): the flow read, then a row
-				per panel, its toggle chip first and its values after it, every field always there (a
-				dash where no line is drawn at the flow), so the block never changes size as the flow
-				moves; a hidden panel's values are still read. The flow is the pointer's over the
-				chart (a tap or a sideways drag on a touch screen), else the duty. The slider stays for
-				the keyboard and screen readers, out of sight until it has the focus. A container: the
-				rows' values go side by side from 26 rem (§5.5). -->
-			<div class="@container space-y-1" data-pump-reading>
-				{#if xMax > 0}
-					<div class="flex min-h-9 flex-wrap items-center gap-x-3">
-						<p id="{id}-read-at" class="text-sm font-medium tabular-nums">
-							{readAtWords}{#if bepAt !== null}<span
-									data-bep-percent
-									class="font-normal text-slate-600"
-									>{` · ${formatNumber(bepAt, 3)} % of BEP flow`}</span
-								>{/if}
-						</p>
-						{#if data.operating}
-							<!-- Kept in place while not needed (invisible, out of the accessibility tree), so
-								the row never moves as it comes and goes. -->
-							<button
-								type="button"
-								class={['btn btn-quiet px-2 text-blue-800', cursor === null && 'invisible']}
-								aria-hidden={cursor === null}
-								tabindex={cursor === null ? -1 : undefined}
-								onclick={backToDuty}>Back to the duty</button
-							>
+		{#if xMax > 0}
+			<!-- The reading for screen readers (owner, 2026-12-20: the rows under the chart removed,
+				its values drawn in the column beside the plot): the flow read and each panel's values,
+				out of sight; the slider for the keyboard and screen readers, out of sight until it has
+				the focus. -->
+			<div class="sr-only" data-pump-reading>
+				<p id="{id}-read-at">
+					{readAtWords}{#if bepAt !== null}<span data-bep-percent
+							>{` · ${formatNumber(bepAt, 3)} % of BEP flow`}</span
+						>{/if}
+				</p>
+				<p data-pump-readout>
+					{#each rows as row (row.panel)}
+						{#if row.panel === 'head' || shown.includes(row.panel)}
+							<span>{PANEL_LABELS[row.panel]}</span>{#each row.fields as field (field.key)}<span
+									class="sr-only">&nbsp;</span
+								><span data-readout-field
+									>{#if row.fields.length > 1}{field.short}&nbsp;{/if}{field.value === null
+										? 'none'
+										: readValue(field)}</span
+								>{/each}<span class="sr-only">&nbsp;</span>
 						{/if}
-					</div>
-				{/if}
-				<!-- One group of every panel's row (its toggle and its values) and the chips that are
-					not a panel's, as the Show row was, so a press of any of them moves none of them. -->
-				<div role="group" aria-label="Panels" class="space-y-1">
-					<div
-						data-pump-readout
-						class="grid grid-cols-[auto_1fr] items-center gap-x-2 text-sm tabular-nums"
-					>
-						{#each rows as row (row.panel)}
-							{@const on = row.panel === 'head' || shown.includes(row.panel)}
-							{#if row.panel === 'head'}
-								<span class="inline-flex min-h-9 items-center gap-1.5 px-2 text-slate-700"
-									><span class="size-4 shrink-0" aria-hidden="true"></span>{PANEL_LABELS.head}</span
-								>
-							{:else}
-								<!-- A toggle chip (ui-guide): its mark first in both states, so a press changes
-									neither its width nor the row's; borderless, as it heads the row it names,
-									and filled when on. -->
-								<button
-									type="button"
-									class={[
-										'btn btn-quiet justify-start gap-1.5 px-2',
-										on ? 'bg-blue-50 text-blue-900 hover:bg-blue-100' : 'text-slate-700'
-									]}
-									aria-pressed={on}
-									onclick={(event) => void pressChip(event.currentTarget, row.panel as ChipKey)}
-									><Icon
-										name={on ? 'box-check' : 'box'}
-										class={['size-4 shrink-0', on ? 'text-blue-700' : 'text-slate-500']}
-									/>{CHIP_LABELS[row.panel as ChipKey]}</button
-								>
-							{/if}
-							<span
-								class={[
-									'grid grid-cols-1 gap-x-4 @min-[26rem]:grid-cols-2',
-									on ? 'text-slate-900' : 'text-slate-500'
-								]}
-							>
-								{#each row.fields as field (field.key)}
-									<!-- Its parts each unbroken, wrapping as wholes on a pane too narrow for them, never
-										wider than the pane (pumps-layout's nothing sideways at 320 px). -->
-									<span
-										data-readout-field
-										class="inline-flex flex-wrap items-center gap-x-1.5 *:whitespace-nowrap"
-									>
-										{#if field.swatch}<svg
-												class={['h-2 w-5 shrink-0', !on && 'opacity-50']}
-												viewBox="0 0 20 8"
-												aria-hidden="true"
-												><line
-													x1="0"
-													y1="4"
-													x2="20"
-													y2="4"
-													stroke={field.swatch.color}
-													stroke-width="2"
-													stroke-dasharray={field.swatch.dash?.join(' ')}
-												/></svg
-											>{:else}<span class="w-5 shrink-0" aria-hidden="true"></span>{/if}
-										{#if row.fields.length > 1}<span class="text-slate-600">{field.short}</span
-											>{/if}
-										{#if field.value === null}<span aria-hidden="true">—</span><span class="sr-only"
-												>&nbsp;none</span
-											>{:else}<span class="font-medium">{readValue(field)}</span>{/if}
-									</span><span class="sr-only">&nbsp;</span>
-								{/each}
-							</span><span class="sr-only">&nbsp;</span>
-						{/each}
-					</div>
-					{#if extraChips.length}
-						<div class="flex flex-wrap items-center gap-2">
-							<span class="text-xs font-medium text-slate-700" aria-hidden="true">Also show</span>
-							{#each extraChips as chip (chip)}
-								{@const on = isShown(chip)}
-								<button
-									type="button"
-									class={[
-										'btn btn-quiet gap-1.5 px-2',
-										on ? 'bg-blue-50 text-blue-900 hover:bg-blue-100' : 'text-slate-700'
-									]}
-									aria-pressed={on}
-									onclick={(event) => void pressChip(event.currentTarget, chip)}
-									><Icon
-										name={on ? 'box-check' : 'box'}
-										class={['size-4 shrink-0', on ? 'text-blue-700' : 'text-slate-500']}
-									/>{CHIP_LABELS[chip]}</button
-								>
-							{/each}
-						</div>
-					{/if}
-				</div>
-				{#if xMax > 0}
-					<!-- For the keyboard and screen readers: out of sight until it has the focus. -->
-					<div
-						class="sr-only flex-wrap items-center gap-x-3 focus-within:not-sr-only focus-within:flex"
-					>
-						<label for="{id}-read" class="text-xs font-medium text-slate-700">Read at flow</label>
-						<input
-							bind:this={readSlider}
-							id="{id}-read"
-							type="range"
-							class="min-h-11 min-w-40 flex-1 accent-slate-700"
-							min="0"
-							max={xMax}
-							step={xMax / 400}
-							value={readAt ?? 0}
-							aria-valuetext="{fmt(readAt ?? 0)} {data.flowUnit}{readoutText
-								? `: ${readoutText}`
-								: ''}"
-							oninput={(event) => (cursor = Number(event.currentTarget.value))}
-							onkeydown={(event) => {
-								if (event.key === 'Escape' && cursor !== null) {
-									event.preventDefault();
-									cursor = null;
-								}
-							}}
-						/>
-					</div>
-				{/if}
+					{/each}
+				</p>
+			</div>
+			<div
+				class="sr-only flex-wrap items-center gap-x-3 focus-within:not-sr-only focus-within:flex"
+			>
+				<label for="{id}-read" class="text-xs font-medium text-slate-700">Read at flow</label>
+				<input
+					bind:this={readSlider}
+					id="{id}-read"
+					type="range"
+					class="min-h-11 min-w-40 flex-1 accent-slate-700"
+					min="0"
+					max={xMax}
+					step={xMax / 400}
+					value={readAt ?? 0}
+					aria-valuetext="{fmt(readAt ?? 0)} {data.flowUnit}{readoutText ? `: ${readoutText}` : ''}"
+					oninput={(event) => (cursor = Number(event.currentTarget.value))}
+					onkeydown={(event) => {
+						if (event.key === 'Escape' && cursor !== null) {
+							event.preventDefault();
+							cursor = null;
+						}
+					}}
+				/>
 			</div>
 		{/if}
 	{:else}

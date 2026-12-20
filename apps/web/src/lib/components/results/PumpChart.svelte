@@ -531,9 +531,9 @@
 	let cursorNow: number | null = null;
 	/**
 	 * The readout drawn on the canvas (owner, 2026-12-20: "you cant see the pump curve and the data
-	 * at the same time", then "i prefer to see the dynamic values located in a fixed place"): each
-	 * shown panel's line values in a strip above it, at the duty or the flow read, and a dot on each
-	 * line at the cursor; never in the image.
+	 * at the same time", then "put the dynamic numbers on the top right, and stack them vertical"):
+	 * each shown panel's line values one under another in its top-right corner, at the duty or the
+	 * flow read, and a dot on each line at the cursor; never in the image.
 	 */
 	let readingNow: CursorReading | null = null;
 	const READING_AXES: Readonly<Record<PanelKey, string>> = {

@@ -64,9 +64,9 @@ export const CHART_COLORS = {
 	allowableFill: 'rgba(71, 85, 105, 0.08)'
 } as const;
 
-/** One line's value in its panel's strip (CursorReading). */
+/** One line's value in its panel's corner box (CursorReading). */
 export interface ReadingItem {
-	/** Its short name in the strip ("Pump", "NPSHr"); empty where the panel reads one line. */
+	/** Its short name ("Pump", "NPSHr"); empty where the panel reads one line. */
 	label: string;
 	/** Its value in words with its unit ("23.39 m"), or a dash where no line is drawn there. */
 	text: string;
@@ -83,40 +83,8 @@ export interface CursorReading {
 	flow: string;
 	/** A flow other than the duty is read: a dot on each line at the cursor (the duty has its own). */
 	atCursor: boolean;
-	/** Each shown panel's values, by its y axis, in its fixed strip above the panel. */
+	/** Each shown panel's values, by its y axis, stacked in the panel's top-right corner. */
 	panels: readonly { axis: string; items: readonly ReadingItem[] }[];
-}
-
-/**
- * The height of the strip above each panel that holds its values (owner, 2026-12-20: "i prefer to
- * see the dynamic values located in a fixed place"), px; reserved on screen whenever the reading
- * is drawn, so the plot never moves as the flow read does.
- */
-export const READING_STRIP = 20;
-
-/** The strip each chart's panels were laid out with (panelFloors), for the lines drawn across them. */
-const stripOf = new WeakMap<object, number>();
-
-/**
- * The vertical extents a full-height line crosses: the whole plot, or with the reading's strips
- * each panel on its own, so a line never runs through a strip's words.
- */
-function panelSpans(chart: {
-	chartArea: { top: number; bottom: number };
-	scales: Record<string, unknown>;
-}): { top: number; bottom: number }[] {
-	const { top, bottom } = chart.chartArea;
-	if (!stripOf.get(chart)) return [{ top, bottom }];
-	return (Object.values(chart.scales) as unknown as StackedScale[])
-		.filter((s) => readingPanel(s))
-		.map((s) => ({ top: s.top, bottom: s.bottom }));
-}
-
-/** A y scale that is one of the pump chart's panels: stacked, or the head scale alone. */
-function readingPanel(s: StackedScale & { id?: string }): boolean {
-	return (
-		!s.isHorizontal() && s.options.display !== false && (Boolean(s.options.stack) || s.id === 'y')
-	);
 }
 
 /** The legend entry of a pump held at zero flow. */
@@ -153,9 +121,9 @@ export interface PumpChartConfigOptions {
 	cursor?: () => number | null;
 	/**
 	 * What the readout reads, drawn on the canvas (owner, 2026-12-20: the chart and its values in
-	 * sight together, in a fixed place): each panel's values in a strip above it, the flow at the
-	 * head's strip's end, and a dot on each line at the cursor; null: none. Given, the strips are
-	 * reserved whether or not it reads (never in the image).
+	 * sight together, in a fixed place, top right and stacked): each panel's values one under
+	 * another in a box in its top-right corner, the flow first in the head panel's, and a dot on
+	 * each line at the cursor; null: none. Never in the image.
 	 */
 	cursorReading?: () => CursorReading | null;
 	/** A speed-controlled pump's speed range (limit curves, iso-efficiency lines) is shown. */
@@ -1064,34 +1032,29 @@ interface StackedScale {
  */
 const panelFloors: Plugin = {
 	id: 'panelFloors',
-	afterLayout(chart, _args, options) {
-		// The reading's strip above each panel (READING_STRIP), taken from the panels' heights.
-		const strip = (options as { strip?: number } | undefined)?.strip ?? 0;
-		stripOf.set(chart, strip);
+	afterLayout(chart) {
 		const panels = (Object.values(chart.scales) as unknown as StackedScale[])
-			.filter((s) => (strip ? readingPanel(s) : s.options.stack && readingPanel(s)))
+			.filter((s) => s.options.stack && s.options.display !== false && !s.isHorizontal())
 			.sort((a, b) => a.top - b.top);
-		if (panels.length < (strip ? 1 : 2)) return;
+		if (panels.length < 2) return;
 		const { ctx } = chart;
 		const font = ctx.font;
 		const floors = panels.map((s) => {
 			const { title } = s.options;
-			if (panels.length < 2) return 0;
 			if (!title.display) return PANEL_TITLE_CLEAR;
 			ctx.font = canvasFont(title.font, chart.options.font as FontSpec | undefined).string;
 			const lines = Array.isArray(title.text) ? title.text : [title.text ?? ''];
 			return Math.max(0, ...lines.map((l) => ctx.measureText(String(l)).width)) + PANEL_TITLE_CLEAR;
 		});
 		ctx.font = font;
-		if (!strip && panels.every((s, i) => s.height >= floors[i]! - 1e-6)) return;
+		if (panels.every((s, i) => s.height >= floors[i]! - 1e-6)) return;
 		const heights = panelHeights(
-			panels.reduce((sum, s) => sum + s.height, 0) - strip * panels.length,
+			panels.reduce((sum, s) => sum + s.height, 0),
 			panels.map((s) => s.options.stackWeight ?? 1),
 			floors
 		);
 		let top = panels[0]!.top;
 		panels.forEach((s, i) => {
-			top += strip;
 			s.top = top;
 			s.height = heights[i]!;
 			s.bottom = top + heights[i]!;
@@ -1485,14 +1448,14 @@ export function pumpChartConfig(
 		}
 	};
 	// A vertical line at the duty through every panel, and the readout's flow (dashed); with the
-	// reading, each panel's values in its strip above it and a dot on each line at the cursor.
+	// reading, each panel's values stacked in its top-right corner and a dot on each line at the
+	// cursor.
 	const lines: Plugin<'line'> = {
 		id: 'flowLines',
 		afterDatasetsDraw(chart) {
 			const { ctx, chartArea, scales } = chart;
 			const scale = scales.x;
 			if (!scale) return;
-			const spans = panelSpans(chart);
 			const draw = (flow: number, color: string, dash: number[]) => {
 				const px = scale.getPixelForValue(flow);
 				if (px < chartArea.left || px > chartArea.right) return;
@@ -1501,66 +1464,71 @@ export function pumpChartConfig(
 				ctx.lineWidth = 1;
 				ctx.setLineDash(dash);
 				ctx.beginPath();
-				for (const span of spans) {
-					ctx.moveTo(px, span.top);
-					ctx.lineTo(px, span.bottom);
-				}
+				ctx.moveTo(px, chartArea.top);
+				ctx.lineTo(px, chartArea.bottom);
 				ctx.stroke();
 				ctx.restore();
 			};
 			if (d.operating && panels.length > 1) draw(d.operating.x, INK, [2, 3]);
 			const at = cursor?.();
 			if (at !== null && at !== undefined) draw(at, SLATE, [4, 3]);
-			const reading = cursorReading?.();
-			const strip = stripOf.get(chart) ?? 0;
-			if (!reading || !strip) return;
-			// The values in a fixed place (owner, 2026-12-20: "i prefer to see the dynamic values
-			// located in a fixed place"): each panel's in the strip above it, left-aligned, a short
-			// swatch of its line before each, never over a line; the names dropped where the words
-			// would pass the plot's width, then the flow, at the head strip's right end, where it fits.
+			const reading = forImage ? null : cursorReading?.();
+			if (!reading) return;
+			const px = at === null || at === undefined ? NaN : scale.getPixelForValue(at);
+			const dots = reading.atCursor && px >= chartArea.left && px <= chartArea.right;
+			// The values in a fixed place (owner, 2026-12-20: "put the dynamic numbers on the top
+			// right, and stack them vertical"): each panel's one under another in a box in its
+			// top-right corner, a short swatch of its line before each, the flow first in the head
+			// panel's; the box white at 85 %, so the words read over a line under it and the line still shows.
 			const size = 12;
+			const line = 16;
+			const pad = 4;
 			const swatch = 14;
-			const gap = 12;
 			ctx.save();
 			ctx.font = `${size}px system-ui, sans-serif`;
 			ctx.textBaseline = 'middle';
-			const width = chartArea.right - chartArea.left;
 			for (const panel of reading.panels) {
 				const axis = scales[panel.axis];
 				if (!axis) continue;
-				const mid = axis.top - strip / 2;
-				const words = (named: boolean) =>
-					panel.items.map((item) =>
-						named && item.label ? `${item.label} ${item.text}` : item.text
-					);
-				const measure = (texts: string[]) =>
-					texts.reduce((sum, t) => sum + swatch + 4 + ctx.measureText(t).width, 0) +
-					gap * Math.max(0, texts.length - 1);
-				let texts = words(true);
-				if (measure(texts) > width) texts = words(false);
-				let x = chartArea.left;
-				panel.items.forEach((item, k) => {
+				const rows = panel.items.map((item) => ({
+					item,
+					text: item.label ? `${item.label} ${item.text}` : item.text
+				}));
+				const flowRow = panel.axis === 'y' ? reading.flow : null;
+				const widths = rows.map((r) => swatch + 4 + ctx.measureText(r.text).width);
+				if (flowRow) widths.push(ctx.measureText(flowRow).width);
+				const w = Math.max(0, ...widths) + 2 * pad;
+				const h = (rows.length + (flowRow ? 1 : 0)) * line + 2 * pad;
+				const x = chartArea.right - 4 - w;
+				const y = axis.top + 4;
+				ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+				ctx.strokeStyle = GRID;
+				ctx.lineWidth = 1;
+				ctx.setLineDash([]);
+				ctx.beginPath();
+				ctx.roundRect(x, y, w, h, 3);
+				ctx.fill();
+				ctx.stroke();
+				let mid = y + pad + line / 2;
+				if (flowRow) {
+					ctx.fillStyle = CHART_COLORS.slate;
+					ctx.fillText(flowRow, x + pad, mid);
+					mid += line;
+				}
+				for (const { item, text } of rows) {
 					ctx.strokeStyle = item.color;
 					ctx.lineWidth = 2;
 					ctx.setLineDash(item.dash ? [...item.dash] : []);
 					ctx.beginPath();
-					ctx.moveTo(x, mid);
-					ctx.lineTo(x + swatch, mid);
+					ctx.moveTo(x + pad, mid);
+					ctx.lineTo(x + pad + swatch, mid);
 					ctx.stroke();
 					ctx.fillStyle = CHART_COLORS.ink;
-					ctx.fillText(texts[k]!, x + swatch + 4, mid);
-					x += swatch + 4 + ctx.measureText(texts[k]!).width + gap;
-				});
-				if (panel.axis === 'y') {
-					const fw = ctx.measureText(reading.flow).width;
-					if (x + fw <= chartArea.right) {
-						ctx.fillStyle = CHART_COLORS.slate;
-						ctx.fillText(reading.flow, chartArea.right - fw, mid);
-					}
+					ctx.fillText(text, x + pad + swatch + 4, mid);
+					mid += line;
 				}
 				// A dot on each line at the cursor; the duty has its own marks.
-				const px = scale.getPixelForValue(at ?? NaN);
-				if (!reading.atCursor || !(px >= chartArea.left && px <= chartArea.right)) continue;
+				if (!dots) continue;
 				for (const item of panel.items) {
 					if (item.y === null) continue;
 					const py = axis.getPixelForValue(item.y);
@@ -1642,10 +1610,8 @@ export function pumpChartConfig(
 					ctx.lineWidth = 1.5;
 					ctx.setLineDash([8, 3, 2, 3]);
 					ctx.beginPath();
-					for (const span of panelSpans(chart)) {
-						ctx.moveTo(px, span.top);
-						ctx.lineTo(px, span.bottom);
-					}
+					ctx.moveTo(px, chartArea.top);
+					ctx.lineTo(px, chartArea.bottom);
 					ctx.stroke();
 					ctx.restore();
 				}
@@ -1725,10 +1691,6 @@ export function pumpChartConfig(
 				y: yScale('head', `Head (${d.headUnit})`)
 			},
 			plugins: {
-				// The reading's strips above the panels, reserved on screen whenever it is drawn.
-				...({
-					panelFloors: { strip: !forImage && cursorReading ? READING_STRIP : 0 }
-				} as object),
 				legend: {
 					position: 'bottom',
 					// A collapsed entry toggles all its datasets (leftover L17; critique CR-ENG-2).

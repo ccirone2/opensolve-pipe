@@ -61,6 +61,19 @@ interface Recorded {
 	options: { scales: { x: { title: { text: string } }; y: { title: { text: string } } } };
 }
 
+/** The reading block's first line (the flow read), its spaces squashed. */
+const readAtLine = () =>
+	(screen.getByRole('figure').querySelector('[data-pump-reading] p')?.textContent ?? '')
+		.replace(/\s+/g, ' ')
+		.trim();
+/** The readout's rows (each panel's toggle or name, then its fields), their spaces squashed. */
+const readoutRowsText = () =>
+	(screen.getByRole('figure').querySelector('[data-pump-readout]')?.textContent ?? '')
+		.replace(/\s+/g, ' ')
+		.trim();
+/** The Panels group: each panel's row (its toggle chip, its values), then the other chips. */
+const readoutGroup = () => screen.getByRole('group', { name: 'Panels' });
+
 const charts = vi.hoisted(() => [] as { config: unknown; destroyed: boolean; draws?: number }[]);
 /**
  * What a chart's first drawing does, run in its constructor as Chart.js with `animation: false`
@@ -1086,7 +1099,7 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 		const view = render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		expect(axes(0)).toEqual(['x', 'yNpsh', 'yPower', 'yEfficiency', 'y']);
-		const panels = screen.getByRole('group', { name: 'Show' });
+		const panels = readoutGroup();
 		const power = within(panels).getByRole('button', { name: 'Shaft power' });
 		expect(
 			within(panels)
@@ -1128,7 +1141,7 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 			render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 			expect(get).toHaveBeenCalledWith(HIDDEN_PANELS_KEY);
 			await vi.waitFor(() => expect(charts).toHaveLength(1));
-			const power = within(screen.getByRole('group', { name: 'Show' })).getByRole('button', {
+			const power = within(readoutGroup()).getByRole('button', {
 				name: 'Shaft power'
 			});
 			expect(power).toHaveAttribute('aria-pressed', 'true');
@@ -1156,25 +1169,46 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 		}
 	});
 
-	it('reads every line shown at the duty, and at the slider’s flow', async () => {
+	it('reads every line at the duty, and at the slider’s flow, a hidden panel’s too', async () => {
 		withCanvas();
 		render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		const slider = screen.getByRole('slider', { name: 'Read at flow' });
-		const line = () =>
-			screen.getByRole('figure').querySelector('[data-pump-readout]')!.textContent!;
-		expect(line().replace(/\s+/g, ' ')).toContain('At the duty 20 L/s: Pump head 22 m');
+		expect(readAtLine()).toBe('At the duty 20 L/s');
+		expect(readoutRowsText()).toMatch(/^Head Pump 22 m /);
 		await fireEvent.input(slider, { target: { value: '10' } });
-		const text = line().replace(/\s+/g, ' ');
-		expect(text).toContain('At 10 L/s: Pump head 28 m');
-		expect(text).toContain('Pump head 28 m, Efficiency 45 %');
+		expect(readAtLine()).toBe('At 10 L/s');
+		const text = readoutRowsText();
+		expect(text).toMatch(/^Head Pump 28 m /);
+		expect(text).toContain('Efficiency 45 %');
 		expect(text).toContain('NPSHr 2 m');
 		expect(slider.getAttribute('aria-valuetext')).toContain(
 			'10 L/s: Pump head 28 m, Efficiency 45 %'
 		);
 		expect(charts[0]!.draws).toBeGreaterThan(0);
+		// A hidden panel keeps its row and its value (owner, 2026-12-20): only the chart loses it.
+		await fireEvent.click(within(readoutGroup()).getByRole('button', { name: 'Efficiency' }));
+		expect(readoutRowsText()).toBe(text);
+		expect(slider.getAttribute('aria-valuetext')).not.toContain('Efficiency');
 		await fireEvent.click(screen.getByRole('button', { name: 'Back to the duty' }));
-		expect(line()).toContain('At the duty');
+		expect(readAtLine()).toBe('At the duty 20 L/s');
+	});
+
+	it('reads the pointer’s flow over the chart, and gives a mouse’s leave back to the duty', async () => {
+		withCanvas();
+		render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
+		await vi.waitFor(() => expect(charts).toHaveLength(1));
+		const area = screen.getByRole('img');
+		// A sideways drag reads; an upward or downward one still scrolls the page.
+		expect(area).toHaveClass('touch-pan-y');
+		const slider = screen.getByRole('slider', { name: 'Read at flow' });
+		await fireEvent.input(slider, { target: { value: '10' } });
+		expect(readAtLine()).toBe('At 10 L/s');
+		// A touch's leave comes with its lift: the reading stays where it was.
+		await fireEvent.pointerLeave(area, { pointerType: 'touch' });
+		expect(readAtLine()).toBe('At 10 L/s');
+		await fireEvent.pointerLeave(area, { pointerType: 'mouse' });
+		expect(readAtLine()).toBe('At the duty 20 L/s');
 	});
 });
 
@@ -1247,25 +1281,33 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		await tick();
 		expect(screen.queryByRole('button', { name: 'Back to the duty' })).toBeNull();
 		expect(slider).toHaveFocus();
-		expect(screen.getByRole('figure').querySelector('[data-pump-readout]')).toHaveTextContent(
-			/^At the duty 20 L\/s:/
-		);
+		expect(readAtLine()).toBe('At the duty 20 L/s');
 	});
 
-	it('reads the readout as one paragraph of pairs, each kept on one line', async () => {
+	it('keeps every field of the readout in place, a dash where no line is drawn at the flow', async () => {
 		withCanvas();
-		render(PumpChart, { result: pumpResult(), name: 'P', prefs: SI_UNITS, system: READY });
+		const view = render(PumpChart, { result: pumpResult(), name: 'P', prefs: SI_UNITS });
 		await vi.waitFor(() => expect(charts).toHaveLength(1));
 		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
-		expect(readout.tagName).toBe('P');
-		// Today's text: the separator is a comma and a no-break space.
-		expect(readout.textContent).toBe('At the duty 20 L/s: Pump head 22 m,\u00a0System head 22 m');
-		const pairs = [...readout.children].slice(1);
-		expect(pairs.map((p) => p.className)).toEqual(['whitespace-nowrap', 'whitespace-nowrap']);
-		// The separator is the screen reader's only.
-		expect(pairs[1]!.firstElementChild).toHaveClass('sr-only');
-		expect(pairs[1]!.firstElementChild).toHaveTextContent(',');
 		expect(readout).not.toHaveAttribute('aria-live');
+		// No system curve yet: its field is there, with a dash (and "none" for a screen reader).
+		expect(readoutRowsText()).toBe('Head Pump 22 m System — none');
+		const fields = () => [...readout.querySelectorAll('.whitespace-nowrap')];
+		expect(fields()).toHaveLength(2);
+		await view.rerender({ result: pumpResult(), name: 'P', prefs: SI_UNITS, system: READY });
+		expect(readoutRowsText()).toBe('Head Pump 22 m System 22 m');
+		expect(fields()).toHaveLength(2);
+		// At the slider's far end the fields stay as they are, whatever is drawn there.
+		const slider = screen.getByRole('slider', { name: 'Read at flow' });
+		await fireEvent.input(slider, { target: { value: slider.getAttribute('max')! } });
+		expect(fields()).toHaveLength(2);
+		// The Back to the duty button keeps its place while not needed: out of sight and of the
+		// accessibility tree, never gone, so the line it sits on never moves.
+		const back = screen.getByRole('button', { name: 'Back to the duty' });
+		await fireEvent.click(back);
+		expect(back).toBeInTheDocument();
+		expect(back).toHaveClass('invisible');
+		expect(back).toHaveAttribute('aria-hidden', 'true');
 	});
 
 	it('draws the chips as toggles: filled with a checked box when on, outlined with an empty box when off, the mark first in both, the same words', async () => {
@@ -1281,7 +1323,7 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 			]
 		});
 		render(PumpChart, { result, name: 'P', prefs: SI_UNITS });
-		const chips = within(screen.getByRole('group', { name: 'Show' })).getAllByRole('button');
+		const chips = within(readoutGroup()).getAllByRole('button');
 		// One aria-hidden 16 px mark leads the word in both states, so a press changes no chip's width
 		// (the owner's nits of 2026-11-12, item 1, docs/proposals/pumps-nits.md): a box with its check
 		// in blue-700 when on, the box alone in slate-500 when off. Nit 1 moved `check` (one svg when
@@ -1605,7 +1647,7 @@ describe('pump chart layout (pumps-results-layout.md §5.3)', () => {
 		await view.rerender({ ...props, onchecks: vi.fn() });
 		expect(screen.getByRole('button', { name: 'Go to Checks' })).toBeInTheDocument();
 		await fireEvent.click(
-			within(screen.getByRole('group', { name: 'Show' })).getByRole('button', {
+			within(readoutGroup()).getByRole('button', {
 				name: 'Design checks'
 			})
 		);
@@ -4126,10 +4168,10 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 				system: { status: 'ready', curve: c.pumpSystemCurve! } as SystemCurveState
 			});
 			await vi.waitFor(() => expect(charts).toHaveLength(1));
-			const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
-			const text = readout.textContent!.replace(/\s+/g, ' ');
-			expect(text).toMatch(new RegExp(`^At the duty ${flow} L/s: Pump head [\\d.]+ m, `));
-			expect(text).toContain(`System head ${range}`);
+			expect(readAtLine()).toBe(`At the duty ${flow} L/s`);
+			const text = readoutRowsText();
+			expect(text).toMatch(/^Head Pump [\d.]+ m /);
+			expect(text).toContain(`System ${range}`);
 			expect(screen.getByRole('slider', { name: 'Read at flow' })).toHaveAttribute(
 				'aria-valuetext',
 				expect.stringContaining(`System head ${words}`)
@@ -4163,12 +4205,10 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 				/^41 of 41 system-curve points have no head: at 953\.9 L\/s it is undetermined, any head holding, drawn as the curve's vertical part from the foot to the top of the head axis;/
 			)
 		).toBeInTheDocument();
-		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
-		const text = readout.textContent!.replace(/\s+/g, ' ').trim();
-		// The system head's pair is "any", with no number: never the API's openHead, 14,270 m.
-		expect(text).toMatch(
-			/^At the duty 953\.9 L\/s: Pump head 33\.4 m, System head any, Efficiency /
-		);
+		expect(readAtLine()).toBe('At the duty 953.9 L/s');
+		const text = readoutRowsText();
+		// The system head's field is "any", with no number: never the API's openHead, 14,270 m.
+		expect(text).toMatch(/^Head Pump 33\.4 m System any Efficiency /);
 		expect(text).not.toContain('14270');
 		expect(screen.getByRole('slider', { name: 'Read at flow' })).toHaveAttribute(
 			'aria-valuetext',
@@ -4204,8 +4244,7 @@ describe('the system curve’s vertical part on the pump chart (open-defects-2.m
 		expect(screen.getByRole('img')).toHaveAccessibleName(
 			/ and system curve, vertical at 953\.9 L\/s from 20\.72 m down; operating point 953\.9 L\/s/
 		);
-		const readout = screen.getByRole('figure').querySelector('[data-pump-readout]')!;
-		expect(readout.textContent!.replace(/\s+/g, ' ')).toContain('System head ≤ 20.72 m');
+		expect(readoutRowsText()).toContain('System ≤ 20.72 m');
 		expect(screen.getByRole('slider', { name: 'Read at flow' })).toHaveAttribute(
 			'aria-valuetext',
 			expect.stringContaining('System head at or below 20.72 m')

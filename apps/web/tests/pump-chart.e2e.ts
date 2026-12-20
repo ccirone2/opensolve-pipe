@@ -8,7 +8,10 @@ import { cellText, openCurveTable, resultsView, solveConverged } from './support
  * table, a chip hiding a panel (remembered after a reload), and no sideways scrolling.
  */
 
-test('draws the efficiency, power and NPSH panels and reads them at the duty', async ({ page }) => {
+test('draws the efficiency, power and NPSH panels and reads them at the duty', async ({
+	page,
+	isMobile
+}) => {
 	await page.goto('/');
 	await page.getByRole('link', { name: /Pump transfer/ }).click();
 	await expect(page).toHaveURL(/\/p#[A-Za-z0-9_-]+$/);
@@ -21,29 +24,44 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	await expect(chart).toHaveAccessibleName(
 		/below, on the same flow axis: efficiency, shaft power, npsh/
 	);
-	const panels = figure.getByRole('group', { name: 'Show' });
+	const panels = figure.getByRole('group', { name: 'Panels' });
 	for (const name of ['Efficiency', 'Shaft power', 'NPSH'])
 		await expect(panels.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
 
 	// At the duty, the efficiency read from the chart is the table's (the duty is a sample's
 	// neighbour, so the drawn line agrees to the table's four figures within a few units).
-	const readout = figure.locator('p', { hasText: 'At the duty' });
+	const readAt = figure.locator('[data-pump-reading] p').first();
+	await expect(readAt).toHaveText(/^At the duty /);
+	const readout = figure.locator('[data-pump-readout]');
 	await expect(readout).toContainText('Efficiency');
 	await expect(readout).toContainText('NPSHa');
 	const table = pumps.getByRole('table').first();
 	const efficiency = Number(
 		(await cellText(table, 'Transfer pump', 'Efficiency %')).replace(/[^\d.]/g, '')
 	);
-	const read = Number(/Efficiency ([\d.]+) %/.exec(await readout.innerText())![1]);
+	const read = Number(/Efficiency\s+([\d.]+) %/.exec(await readout.innerText())![1]);
 	expect(Math.abs(read - efficiency)).toBeLessThan(0.05 * efficiency);
 
-	// The slider reads elsewhere; Escape returns to the duty.
+	// No slider in sight (owner, 2026-12-20): the pointer over the chart reads, and a mouse that
+	// leaves it gives the readout back to the duty; every field stays where it is meanwhile.
 	const slider = figure.getByRole('slider', { name: 'Read at flow' });
+	const before = await readout.boundingBox();
+	if (!isMobile) {
+		const box = (await chart.boundingBox())!;
+		await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.3);
+		await expect(readAt).toHaveText(/^At \d/);
+		expect((await readout.boundingBox())!.height).toBe(before!.height);
+		await page.mouse.move(box.x + box.width / 2, box.y - 40);
+		await expect(readAt).toHaveText(/^At the duty /);
+	}
+	// The slider, for the keyboard, shows once it has the focus; Escape returns to the duty.
 	await slider.focus();
+	await expect(slider).toBeInViewport();
 	await page.keyboard.press('Home');
-	await expect(figure.locator('p', { hasText: /^At 0 / })).toBeVisible();
+	await expect(readAt).toHaveText(/^At 0 /);
+	expect((await readout.boundingBox())!.height).toBe(before!.height);
 	await page.keyboard.press('Escape');
-	await expect(readout).toBeVisible();
+	await expect(readAt).toHaveText(/^At the duty /);
 
 	// Hiding a panel is remembered in this browser.
 	await panels.getByRole('button', { name: 'Shaft power' }).click();
@@ -64,6 +82,6 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 	await solveConverged(page);
 	const again = await resultsView(page, 'Pumps');
 	await expect(
-		again.getByRole('group', { name: 'Show' }).getByRole('button', { name: 'Shaft power' })
+		again.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Shaft power' })
 	).toHaveAttribute('aria-pressed', 'false', { timeout: 30_000 });
 });

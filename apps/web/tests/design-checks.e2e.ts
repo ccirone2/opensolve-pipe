@@ -112,7 +112,7 @@ test('lists the checks not met first, and draws their limits on the pump chart',
 	).toBeVisible();
 	await expect(figure.getByRole('img')).toHaveAccessibleName(/with the design checks' limits/);
 	const chip = figure
-		.getByRole('group', { name: 'Show' })
+		.getByRole('group', { name: 'Panels' })
 		.getByRole('button', { name: 'Design checks' });
 	await expect(chip).toHaveAttribute('aria-pressed', 'true');
 	await chip.click();

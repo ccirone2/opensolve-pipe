@@ -23,6 +23,7 @@ import {
 	pumpChartCases,
 	pumpChartData,
 	ratedCurveRange,
+	readoutRows,
 	tickCase,
 	untickCase,
 	untickedAfter,
@@ -1397,5 +1398,64 @@ describe('the pump chart below zero flow (open-defects-2.md X)', () => {
 		expect(
 			chartNotes({ data: near, result: pumpResult(), system: undefined }).belowZero
 		).toBeNull();
+	});
+});
+
+// The readout's rows (owner, 2026-12-20): every field always there, its value only where a line is
+// drawn at the flow, so the reading block never changes size. Pump results are made-up inputs.
+describe('readoutRows', () => {
+	const result = () =>
+		pumpResult({
+			efficiencyCurve: [
+				{ flow: 0.005, efficiency: 0.4 },
+				{ flow: 0.03, efficiency: 0.65 }
+			],
+			npshrCurve: [
+				{ flow: 0.005, npshr: 1 },
+				{ flow: 0.03, npshr: 6 }
+			]
+		});
+	const keys = (rows: ReturnType<typeof readoutRows>) =>
+		rows.map((r) => r.fields.map((f) => f.key));
+
+	it('keeps a field for every line the pump has data for, null where none is drawn', () => {
+		const data = pumpChartData(result(), SI_UNITS, [0, 0.03]);
+		const rows = readoutRows(data, data.operating!.x);
+		expect(rows.map((r) => r.panel)).toEqual(data.panels);
+		const head = rows[0]!;
+		expect(head.fields.map((f) => [f.key, f.label, f.short])).toEqual([
+			['pump', 'Pump head', 'Pump'],
+			['system', 'System head', 'System']
+		]);
+		expect(head.fields[0]!.value).not.toBeNull();
+		// No system curve yet, so no system head and no NPSHa: their fields stay, empty.
+		expect(head.fields[1]!.value).toBeNull();
+		const npsh = rows.find((r) => r.panel === 'npsh')!;
+		expect(npsh.fields.map((f) => f.key)).toEqual(['npshr', 'npsha']);
+		expect(npsh.fields[0]!.value).not.toBeNull();
+		expect(npsh.fields[1]!.value).toBeNull();
+		// Nothing to read at, or a flow past every line: the same fields, each empty.
+		for (const at of [null, 1e6]) {
+			const none = readoutRows(data, at);
+			expect(keys(none)).toEqual(keys(rows));
+			expect(none.flatMap((r) => r.fields).every((f) => f.value === null)).toBe(true);
+		}
+	});
+
+	it('reads as chartReadout reads, every panel this pump has data for', () => {
+		const data = pumpChartData(result(), SI_UNITS, [0, 0.03], systemCurveResponse());
+		for (const at of [data.operating!.x, 10, 25]) {
+			const read = chartReadout(data, data.panels, at).map(({ key, label, value, unit }) => ({
+				key,
+				label,
+				value,
+				unit
+			}));
+			const fields = readoutRows(data, at)
+				.flatMap((r) => r.fields)
+				.filter((f) => f.value !== null)
+				.map(({ key, label, value, unit }) => ({ key, label, value, unit }));
+			expect(fields).toEqual(read);
+		}
 	});
 });

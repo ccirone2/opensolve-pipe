@@ -45,7 +45,7 @@ test('marks the best efficiency point and shows a flow-controlled pump’s speed
 
 	// The chip hides the speed range, its note and its tables.
 	const chip = figure
-		.getByRole('group', { name: 'Show' })
+		.getByRole('group', { name: 'Panels' })
 		.getByRole('button', { name: 'Speed range' });
 	await expect(chip).toHaveAttribute('aria-pressed', 'true');
 	await chip.click();

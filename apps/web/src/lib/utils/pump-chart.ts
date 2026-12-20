@@ -926,6 +926,66 @@ export function chartReadout(
 	return items;
 }
 
+/** One field of the readout's rows: always there, its value null where no line is drawn at the flow. */
+export interface ReadoutField {
+	key: ReadoutItem['key'];
+	label: string;
+	/** Its words within its row, where the row names the panel: "Pump", "System", "NPSHr". */
+	short: string;
+	value: number | null;
+	unit: string;
+	bound?: RayBound;
+}
+
+/** One row of the readout: a panel's fields, with the panel it shows or hides. */
+export interface ReadoutRow {
+	panel: PanelKey;
+	fields: ReadoutField[];
+}
+
+/**
+ * The readout's rows (owner, 2026-12-20: the fields always there, the value only where there is
+ * one, so the area never changes size as the flow read moves): the head panel's pump and system
+ * heads, then a row for each other panel this pump has data for (data.panels), shown or hidden, so
+ * a hidden panel's values are still read and pressing its row's toggle moves no field. A field
+ * whose line is not drawn at the flow (outside its samples, across a gap, a system curve not yet
+ * computed, no NPSHa) keeps its place with a null value. Read as chartReadout reads, vertical parts
+ * included (C1).
+ */
+export function readoutRows(d: PumpChartData, flow: number | null): ReadoutRow[] {
+	const read = flow === null ? [] : chartReadout(d, d.panels, flow);
+	const field = (
+		key: ReadoutItem['key'],
+		label: string,
+		unit: string,
+		short = label
+	): ReadoutField => {
+		const item = read.find((r) => r.key === key);
+		return item
+			? { key, label, short, value: item.value, unit, ...(item.bound ? { bound: item.bound } : {}) }
+			: { key, label, short, value: null, unit };
+	};
+	const rows: ReadoutRow[] = [
+		{
+			panel: 'head',
+			fields: [
+				field('pump', 'Pump head', d.headUnit, 'Pump'),
+				field('system', 'System head', d.headUnit, 'System')
+			]
+		}
+	];
+	if (d.panels.includes('efficiency'))
+		rows.push({ panel: 'efficiency', fields: [field('efficiency', 'Efficiency', '%')] });
+	if (d.panels.includes('power'))
+		rows.push({ panel: 'power', fields: [field('power', 'Shaft power', d.powerUnit)] });
+	if (d.panels.includes('npsh'))
+		rows.push({
+			panel: 'npsh',
+			fields: [field('npshr', 'NPSHr', d.headUnit), field('npsha', 'NPSHa', d.headUnit)]
+		});
+	return rows;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Other cases on the chart (scenario manager, proposal scenario-manager.md §6.13)
 // ---------------------------------------------------------------------------------------------

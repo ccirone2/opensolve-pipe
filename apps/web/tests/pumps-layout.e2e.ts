@@ -8318,7 +8318,7 @@ test('Nits item 1: no press of a Show chip moves a chip, its row or the slider u
 	const soft = expect.configure({ soft: true });
 	await oneOff(page);
 	const figure = await pumpFigure(page);
-	const group = figure.getByRole('group', { name: 'Show' });
+	const group = figure.getByRole('group', { name: 'Panels' });
 	const chips = group.getByRole('button');
 	// Three panel chips, whose presses make the canvas above a panel taller or shorter (96 px on a
 	// phone, 112 on a desktop: chartHeightRem), and Design checks, the fourth: on 673d266 a chip
@@ -8422,7 +8422,7 @@ test('Nits item 1, the pane at its end: no press of a Show chip moves a chip, it
 		await solveConverged(page);
 		const figure = await pumpFigure(page);
 		await settle(page, 1000);
-		const group = figure.getByRole('group', { name: 'Show' });
+		const group = figure.getByRole('group', { name: 'Panels' });
 		const chips = group.getByRole('button');
 		await expect(chips).toHaveText(['Efficiency', 'Shaft power', 'NPSH']);
 		/**
@@ -8437,7 +8437,7 @@ test('Nits item 1, the pane at its end: no press of a Show chip moves a chip, it
 					content: el.getBoundingClientRect().bottom - room - r.getBoundingClientRect().bottom,
 					room
 				};
-			}, 'Show');
+			}, 'Panels');
 		const pressAt = async (
 			i: number,
 			where: string,
@@ -8540,7 +8540,7 @@ test('Nits item 1, the pane at its top on a tall window: no press of a Show chip
 	await solveConverged(page);
 	const figure = await pumpFigure(page);
 	await settle(page, 1000);
-	const group = figure.getByRole('group', { name: 'Show' });
+	const group = figure.getByRole('group', { name: 'Panels' });
 	const chips = group.getByRole('button');
 	await expect(chips).toHaveText(['Efficiency', 'Shaft power', 'NPSH']);
 	const canvas = figure.locator('[role="img"]');

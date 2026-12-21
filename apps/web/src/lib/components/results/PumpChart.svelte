@@ -461,6 +461,17 @@
 	/** Where the last drawing on screen laid the panels (their controls go over them). */
 	let panelsLaid = $state.raw<PanelsLaid | null>(null);
 	/**
+	 * Each panel's floor as drawings measured it while open (its title's length; kept while
+	 * folded), so a panel is never set shorter than its title.
+	 */
+	let titleFloors = $state.raw<Partial<Record<PanelKey, number>>>({});
+	/** A drawing on screen laid out its panels: kept, its floors added to those known. */
+	function panelsDrawn(laid: PanelsLaid) {
+		panelsLaid = laid;
+		const next = { ...titleFloors, ...laid.floors };
+		if (JSON.stringify(next) !== JSON.stringify(titleFloors)) titleFloors = next;
+	}
+	/**
 	 * What the canvas takes below the plot (px): the flow axis's labels and the legend, as the
 	 * last drawing laid them out (6 rem before the first). Folding or opening a panel leaves it as
 	 * it was (checkDatasets keeps a folded panel's legend entries).
@@ -483,7 +494,12 @@
 		return Object.fromEntries(
 			data.panels
 				.filter((p) => p !== 'head')
-				.map((p) => [p, Math.round((plot * PANEL_WEIGHTS[p] * 100) / total) / 100])
+				.map((p) => [
+					p,
+					// Never shorter than its title (review LO-OWNER-1), where a long legend leaves a
+					// phone's plot short.
+					Math.max(Math.round((plot * PANEL_WEIGHTS[p] * 100) / total) / 100, titleFloors[p] ?? 0)
+				])
 		) as Partial<Record<PanelKey, number>>;
 	});
 	/** The canvas's height: every panel open's (rem), less each folded panel's height past its strip. */
@@ -936,7 +952,7 @@
 						panels,
 						folded: strips,
 						panelPx,
-						onpanels: (laid) => (panelsLaid = laid),
+						onpanels: panelsDrawn,
 						speedRange,
 						checks: checkLimits,
 						compactLabels: compact,

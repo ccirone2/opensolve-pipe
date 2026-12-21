@@ -98,6 +98,8 @@ export interface CursorReading {
 export interface PanelsLaid {
 	/** The canvas's height (CSS px): with the plot's, what the axis's labels and the legend take. */
 	height: number;
+	/** Each open panel's floor (px): its rotated title's length and PANEL_TITLE_CLEAR. */
+	floors: Partial<Record<PanelKey, number>>;
 	plot: PxBox;
 	gutter: boolean;
 	panels: { key: PanelKey; top: number; bottom: number; folded: boolean }[];
@@ -1088,6 +1090,16 @@ interface StackedScale {
  * one moves nothing above it: the canvas grows or shrinks by that panel's height alone
  * (chartHeightRem).
  */
+/** A stacked panel's floor: its rotated title's length and PANEL_TITLE_CLEAR (px; LO-OWNER-1). */
+function titleFloor(chart: ChartInstance, s: StackedScale): number {
+	const { title } = s.options;
+	if (!title.display) return PANEL_TITLE_CLEAR;
+	const { ctx } = chart;
+	ctx.font = canvasFont(title.font, chart.options.font as FontSpec | undefined).string;
+	const lines = Array.isArray(title.text) ? title.text : [title.text ?? ''];
+	return Math.max(0, ...lines.map((l) => ctx.measureText(String(l)).width)) + PANEL_TITLE_CLEAR;
+}
+
 const panelFloors: Plugin = {
 	id: 'panelFloors',
 	afterLayout(chart, _args, options: { fixed?: Readonly<Record<string, number>> }) {
@@ -1097,13 +1109,7 @@ const panelFloors: Plugin = {
 		if (panels.length < 2) return;
 		const { ctx } = chart;
 		const font = ctx.font;
-		const floors = panels.map((s) => {
-			const { title } = s.options;
-			if (!title.display) return PANEL_TITLE_CLEAR;
-			ctx.font = canvasFont(title.font, chart.options.font as FontSpec | undefined).string;
-			const lines = Array.isArray(title.text) ? title.text : [title.text ?? ''];
-			return Math.max(0, ...lines.map((l) => ctx.measureText(String(l)).width)) + PANEL_TITLE_CLEAR;
-		});
+		const floors = panels.map((s) => titleFloor(chart, s));
 		ctx.font = font;
 		const fixed = options?.fixed ?? {};
 		const held = panels.map((s) => fixed[s.id]);
@@ -1165,8 +1171,27 @@ function panelsReport(onpanels: (laid: PanelsLaid) => void): Plugin<'line'> {
 					bottom: s.bottom,
 					folded: (s.options as { ticks?: { display?: boolean } }).ticks?.display === false
 				}));
+			// (a drawing has a context to measure with; a test's laid-out chart may have none)
+			const font = chart.ctx?.font;
+			const floors = (
+				!chart.ctx
+					? {}
+					: Object.fromEntries(
+							scales
+								.filter((s) => !s.isHorizontal() && panelOf(s.id) && s.options.stack)
+								.filter(
+									(s) => (s.options as { ticks?: { display?: boolean } }).ticks?.display !== false
+								)
+								.map((s) => [
+									panelOf(s.id)!,
+									Math.ceil(titleFloor(chart as unknown as ChartInstance, s))
+								])
+						)
+			) as Partial<Record<PanelKey, number>>;
+			if (chart.ctx) chart.ctx.font = font!;
 			const laid: PanelsLaid = {
 				height: chart.height,
+				floors,
 				plot: {
 					left: chartArea.left,
 					top: chartArea.top,

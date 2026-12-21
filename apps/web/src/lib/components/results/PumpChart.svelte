@@ -67,7 +67,7 @@
 		otherCasesData,
 		pumpChartCases,
 		PANEL_LABELS,
-		panelRem,
+		PANEL_WEIGHTS,
 		STRIP_REM,
 		pumpChartData,
 		pumpLine,
@@ -455,29 +455,44 @@
 		return () => target.removeEventListener('scroll', trim);
 	});
 	const phone = mediaQuery('(max-width: 639px)');
-	const heightRem = $derived(chartHeightRem(shown, phone.current, folded));
+	const heightRem = $derived(chartHeightRem(data.panels, phone.current));
 	/** The root font's size in px: a rem as the canvas's height is drawn. */
 	const rootFontPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 	/** Where the last drawing on screen laid the panels (their controls go over them). */
 	let panelsLaid = $state.raw<PanelsLaid | null>(null);
 	/**
-	 * Room for a legend taller than its usual (px): what the canvas takes below the plot, the flow
-	 * axis's labels and the legend, past 6 rem, as the last drawing laid it out. Each open panel
-	 * and strip has a fixed height, so without it a long legend (many other cases) would take its
-	 * room from the head panel alone; with it the head keeps its height. Folding or opening a
-	 * panel leaves the legend as it was (checkDatasets keeps a folded panel's entries), so this
-	 * room does not change with a press.
+	 * What the canvas takes below the plot (px): the flow axis's labels and the legend, as the
+	 * last drawing laid them out (6 rem before the first). Folding or opening a panel leaves it as
+	 * it was (checkDatasets keeps a folded panel's legend entries).
 	 */
-	const legendRoom = $derived.by(() => {
+	const belowPlot = $derived.by(() => {
 		const laid = panelsLaid;
-		if (!laid || !Number.isFinite(laid.height)) return 0;
-		const below = laid.height - (laid.plot.bottom - laid.plot.top) - 6 * rootFontPx();
-		return Math.max(0, Math.round(below));
+		if (!laid || !Number.isFinite(laid.height)) return 6 * rootFontPx();
+		return Math.round(laid.height - (laid.plot.bottom - laid.plot.top));
 	});
-	/** The canvas's height: the panels' (rem), each open panel and strip at its own height. */
-	const canvasHeight = $derived(
-		legendRoom ? `calc(${heightRem}rem + ${legendRoom}px)` : `${heightRem}rem`
-	);
+	/**
+	 * Each panel below the head at its height with every panel open (px): its weight's share of
+	 * the plot (PANEL_WEIGHTS), as the panels shared it before they folded (owner, 2026-12-20), so
+	 * with every panel open the chart is as it was. Fixed while the legend is (panelFloors'
+	 * `fixed`): a panel folded gives the canvas back its height less its strip's, and nothing
+	 * above it moves.
+	 */
+	const lowerPx = $derived.by(() => {
+		const plot = Math.max(0, heightRem * rootFontPx() - belowPlot);
+		const total = data.panels.reduce((sum, p) => sum + PANEL_WEIGHTS[p], 0);
+		return Object.fromEntries(
+			data.panels
+				.filter((p) => p !== 'head')
+				.map((p) => [p, Math.round((plot * PANEL_WEIGHTS[p] * 100) / total) / 100])
+		) as Partial<Record<PanelKey, number>>;
+	});
+	/** The canvas's height: every panel open's (rem), less each folded panel's height past its strip. */
+	const canvasHeight = $derived.by(() => {
+		if (!folded.length) return `${heightRem}rem`;
+		const strip = STRIP_REM * rootFontPx();
+		const less = folded.reduce((sum, p) => sum + (lowerPx[p] ?? strip) - strip, 0);
+		return `${Math.round((heightRem * rootFontPx() - less) * 100) / 100}px`;
+	});
 	/** The canvas legend's entries as last drawn (each one a button over it). */
 	let legendLaid = $state.raw<LegendDrawn | null>(null);
 	/**
@@ -888,10 +903,7 @@
 		const panels = shown;
 		const strips = folded;
 		const root = rootFontPx();
-		const panelPx = {
-			panel: panelRem(phone.current) * root,
-			strip: STRIP_REM * root
-		};
+		const panelPx = { panels: lowerPx, strip: STRIP_REM * root };
 		const speedRange = speedShown;
 		const checkLimits = checksShown;
 		// A phone's screen: each ring labelled by its number alone (the list names it; rule 4).

@@ -785,32 +785,24 @@ export const PANEL_LABELS: Readonly<Record<PanelKey, string>> = {
 /** A panel below the head: the ones that fold into a strip (owner, 2026-12-20). */
 export type FoldKey = Exclude<PanelKey, 'head'>;
 
-/**
- * Each open panel's own height below the head (rem): on a desktop 5.5, on a phone 5. Fixed, so a
- * panel opened or folded leaves the head and every panel above it as they were (panelFloors'
- * `fixed`), and the canvas grows or shrinks by that panel alone.
- */
-export function panelRem(phone: boolean): number {
-	return phone ? 5 : 5.5;
-}
-
 /** A folded panel's strip inside the plot (rem): its name and a faint preview of its curves. */
 export const STRIP_REM = 1.75;
 
+/** Each panel's share of the plot's height (proposal pump-chart.md §4.1; PANEL_AXES' weights). */
+export const PANEL_WEIGHTS: Readonly<Record<PanelKey, number>> = {
+	head: 3,
+	efficiency: 1,
+	power: 1,
+	npsh: 1.3
+};
+
 /**
- * The chart's height (rem): the head panel's, plus each open panel's (panelRem) and each folded
- * panel's strip (STRIP_REM). With panels below it, open or folded, the head is given 3 rem more on
- * a desktop and 2.5 on a phone (the x axis's labels and the legend come once, under the lowest
- * panel), so it is as tall whatever is folded.
+ * The chart's height (rem) with every panel given open: the head panel's, plus each other
+ * panel's. A folded panel takes its height less its strip's from it (the page's canvas height).
  */
-export function chartHeightRem(
-	panels: readonly PanelKey[],
-	phone: boolean,
-	folded: readonly PanelKey[] = []
-): number {
-	const open = panels.filter((p) => p !== 'head').length;
-	const head = (phone ? 16 : 18) + (open + folded.length ? (phone ? 2.5 : 3) : 0);
-	return head + open * panelRem(phone) + folded.length * STRIP_REM;
+export function chartHeightRem(panels: readonly PanelKey[], phone: boolean): number {
+	const extra = panels.filter((p) => p !== 'head').length;
+	return (phone ? 16 : 18) + extra * (phone ? 6 : 7);
 }
 
 /** localStorage key of the panels the user folded (a per-browser choice, never project data). */

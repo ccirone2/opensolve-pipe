@@ -157,7 +157,7 @@ export interface PumpChartConfigOptions {
 	 * rest, so opening or folding a panel moves nothing above it (panelFloors' `fixed`); absent:
 	 * the panels share the plot by their weights (PANEL_AXES), as the image's do.
 	 */
-	panelPx?: { panel: number; strip: number };
+	panelPx?: { panels: Partial<Record<PanelKey, number>>; strip: number };
 	/** Told after every layout on screen where the panels went (PanelsLaid; absent: not told). */
 	onpanels?: (laid: PanelsLaid) => void;
 	/** The flow the readout reads (display unit), drawn as a vertical line; null: none. */
@@ -1910,7 +1910,9 @@ export function pumpChartConfig(
 	const fixed: Record<string, number> = {};
 	if (panelPx && !forImage)
 		for (const [id] of lowerScales as [string, unknown][]) {
-			fixed[id] = isStrip(panelOf(id)!) ? panelPx.strip : panelPx.panel;
+			fixed[id] = isStrip(panelOf(id)!)
+				? panelPx.strip
+				: (panelPx.panels[panelOf(id)!] ?? panelPx.strip);
 		}
 	/**
 	 * A dataset the legend lists: not a lower panel's duty dot, which repeats the operating point's;

@@ -287,9 +287,10 @@ describe('pump chart', () => {
 		).toBeInTheDocument();
 	});
 
-	// The owner, 2026-12-20: the panels opened and folded inside the chart. Each open panel below
-	// the head and each strip has its own height (panelFloors' `fixed`), the head the rest, so the
-	// canvas grows or shrinks by the panel opened or folded alone and nothing above it moves.
+	// The owner, 2026-12-20: the panels opened and folded inside the chart. Each panel below the
+	// head has its height with every panel open, its weight's share of the plot, and each strip its
+	// own (panelFloors' `fixed`), the head the rest, so the canvas shrinks by the panel folded
+	// alone and nothing above it moves.
 	it('gives each open panel and each strip its own height, the canvas growing or shrinking by the panel opened or folded alone', async () => {
 		withCanvas();
 		const result = pumpResult({
@@ -310,16 +311,16 @@ describe('pump chart', () => {
 		const fixedOf = (n: number) =>
 			(charts[n]!.config as { options: { plugins: { panelFloors: { fixed: object } } } }).options
 				.plugins.panelFloors.fixed;
-		// 5.5 rem each open panel at 16 px a rem; the head not held.
-		expect(fixedOf(0)).toEqual({ yEfficiency: 88, yPower: 88 });
+		// 18 + 2 × 7 = 32 rem, 512 px at 16 px a rem, less 6 rem under the plot before the first
+		// layout: a 416 px plot, each panel 1 / (3 + 1 + 1) of it, 83.2 px; the head not held.
+		expect(fixedOf(0)).toEqual({ yEfficiency: 83.2, yPower: 83.2 });
 		await layOut();
 		await fireEvent.click(screen.getByRole('button', { name: 'Fold the efficiency panel' }));
 		await vi.waitFor(() => expect(charts).toHaveLength(2));
-		expect(area.style.height).toBe(
-			`${chartHeightRem(['head', 'power'], false, ['efficiency'])}rem`
-		);
+		// 512 px less the efficiency panel's 83.2 px past its 28 px strip.
+		expect(area.style.height).toBe('456.8px');
 		// The strip 1.75 rem, in the efficiency panel's place, over the power panel.
-		expect(fixedOf(1)).toEqual({ yEfficiency: 28, yPower: 88 });
+		expect(fixedOf(1)).toEqual({ yEfficiency: 28, yPower: 83.2 });
 		const config = charts[1]!.config as PumpChartConfig & {
 			options: { scales: Record<string, { ticks?: { display?: boolean } }> };
 		};

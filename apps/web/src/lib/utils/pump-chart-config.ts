@@ -1884,7 +1884,9 @@ export function pumpChartConfig(
 	};
 	const yScale = (key: PanelKey, title: string) => ({
 		type: 'linear' as const,
-		beginAtZero: true,
+		// The head axis starts at the nice tick at or below its least value, not at zero (owner,
+		// 2026-12-20): a band below the curves holds nothing. The panels below keep zero.
+		beginAtZero: key !== 'head',
 		title: { display: true, text: title, color: TEXT, ...font(15) },
 		grid: { color: GRID },
 		ticks: { color: TEXT, ...(key === 'head' ? {} : { maxTicksLimit: 4 }), ...font(14) },

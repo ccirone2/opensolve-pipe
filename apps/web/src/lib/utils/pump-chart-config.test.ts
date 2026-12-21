@@ -1817,6 +1817,31 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 		return { chart, strokes };
 	};
 
+	it('starts the head axis at the nice tick at or below its least value, the panels at zero', () => {
+		const { data } = single();
+		const config = pumpChartConfig(data, [], {
+			speedText: '100 % speed',
+			legendLabels,
+			format,
+			panels: ['head', 'efficiency', 'power']
+		});
+		const { chart } = drawn(config);
+		const least = Math.min(
+			...chart.data.datasets
+				.filter((ds) => (ds as { yAxisID?: string }).yAxisID === 'y')
+				.flatMap((ds) => (ds.data as ({ y: number | null } | null)[]).map((p) => p?.y ?? Infinity))
+		);
+		const head = chart.scales.y!;
+		const step = head.ticks[1]!.value - head.ticks[0]!.value;
+		// The owner, 2026-12-20: no empty band below the curves.
+		expect(least).toBeGreaterThan(step);
+		expect(head.min).toBeLessThanOrEqual(least);
+		expect(head.min).toBeGreaterThan(least - step);
+		expect(head.min).toBeGreaterThan(0);
+		expect(chart.scales.yEfficiency!.min).toBe(0);
+		expect(chart.scales.yPower!.min).toBe(0);
+	});
+
 	it('draws the ray from its foot to the top of the head axis, never into the panels below', () => {
 		const { data } = single();
 		expect(data.systemRays).toHaveLength(1);

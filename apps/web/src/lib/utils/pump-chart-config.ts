@@ -106,13 +106,13 @@ export interface PanelsLaid {
 }
 
 /**
- * The margin right of the plot that holds the reading's boxes (owner, 2026-12-20: "add margin to
- * the right side of the chart for the dynamic data"), px, kept while the canvas is at least
- * READING_GUTTER_FROM wide; on a narrower canvas, a phone's, the boxes stand in each panel's
- * top-right corner instead. Fixed, so the plot never moves as the values change.
+ * The margin right of the plot that holds the reading's column (owner, 2026-12-20: "add margin to
+ * the right side of the chart for the dynamic data"), px, on every canvas on screen, a phone's too
+ * ("try making the dynamic data on the right … even on a narrow screen. the pump curves generally
+ * fare okay when squished tall and skinny"; it replaced the cards in each panel's corner). Fixed,
+ * so the plot never moves as the values change.
  */
 export const READING_GUTTER = 148;
-export const READING_GUTTER_FROM = 520;
 
 /** A folded panel's strip: its faint curves (slate-400) and its fill (slate-50). */
 const STRIP_INK = '#94a3b8';
@@ -1695,9 +1695,9 @@ export function pumpChartConfig(
 			// for the dynamic data", then "a refined, thoughtful appearance"): one column, no boxes,
 			// each panel's rows starting level with its top, every row alike: its line's short swatch
 			// and its name in the muted ink on the left, its value right-aligned in the ink; the flow
-			// read and its share of the BEP's head the column, over a hairline. On a canvas too narrow
-			// for the margin, a phone's, the same rows stand on a soft white card in each panel's
-			// top-right corner (the rows under the chart are gone, so nothing is left out there).
+			// read and its share of the BEP's head the column, over a hairline. The column stands
+			// beside the plot on a phone too ("even on a narrow screen"); a canvas without the margin
+			// (the image) draws no reading.
 			const rowH = 17;
 			const swatchW = 10;
 			const nameAt = swatchW + 5;
@@ -1705,13 +1705,9 @@ export function pumpChartConfig(
 			const valueFont = `500 12px system-ui, sans-serif`;
 			const flowFont = `600 13px system-ui, sans-serif`;
 			const width = (chart as { width?: number }).width ?? chartArea.right;
-			const column = width - chartArea.right >= READING_GUTTER - 1;
+			if (width - chartArea.right < READING_GUTTER - 1) return;
 			ctx.save();
 			ctx.textBaseline = 'middle';
-			const measure = (font: string, text: string) => {
-				ctx.font = font;
-				return ctx.measureText(text).width;
-			};
 			const row = (item: ReadingItem, left: number, right: number, mid: number) => {
 				if (item.color) {
 					ctx.strokeStyle = item.color;
@@ -1737,33 +1733,9 @@ export function pumpChartConfig(
 				const head = panel.axis === 'y';
 				const items = panel.items;
 				const note = head && reading.note ? reading.note : null;
-				let left: number;
-				let right: number;
-				let mid: number;
-				if (column) {
-					left = chartArea.right + 14;
-					right = width - 6;
-					mid = axis.top + rowH / 2;
-				} else {
-					// The card: as wide as its widest row, with a gap between name and value.
-					const rowW = Math.max(
-						0,
-						...items.map(
-							(item) => nameAt + measure(nameFont, item.label) + 10 + measure(valueFont, item.text)
-						),
-						head ? measure(flowFont, reading.flow) : 0,
-						note ? measure(nameFont, note) : 0
-					);
-					const rows = items.length + (head ? 1 : 0) + (note ? 1 : 0);
-					right = chartArea.right - 10;
-					left = right - rowW;
-					const top = axis.top + 4;
-					ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-					ctx.beginPath();
-					ctx.roundRect(left - 6, top, rowW + 12, rows * rowH + 6, 4);
-					ctx.fill();
-					mid = top + 3 + rowH / 2;
-				}
+				const left = chartArea.right + 14;
+				const right = width - 6;
+				let mid = axis.top + rowH / 2;
 				if (head) {
 					ctx.textAlign = 'left';
 					ctx.font = flowFont;
@@ -1774,18 +1746,16 @@ export function pumpChartConfig(
 						ctx.font = nameFont;
 						ctx.fillStyle = SLATE;
 						ctx.fillText(note, left, mid - 2);
-						mid += column ? rowH - 2 : rowH;
+						mid += rowH - 2;
 					}
-					if (column) {
-						ctx.strokeStyle = GRID;
-						ctx.lineWidth = 1;
-						ctx.setLineDash([]);
-						ctx.beginPath();
-						ctx.moveTo(left, mid - rowH / 2 + 2);
-						ctx.lineTo(right, mid - rowH / 2 + 2);
-						ctx.stroke();
-						mid += 4;
-					}
+					ctx.strokeStyle = GRID;
+					ctx.lineWidth = 1;
+					ctx.setLineDash([]);
+					ctx.beginPath();
+					ctx.moveTo(left, mid - rowH / 2 + 2);
+					ctx.lineTo(right, mid - rowH / 2 + 2);
+					ctx.stroke();
+					mid += 4;
 				}
 				for (const item of items) {
 					row(item, left, right, mid);
@@ -1977,17 +1947,8 @@ export function pumpChartConfig(
 			// dots follow the cursor at any flow; the marks (the duty, the BEP, the rings) keep their
 			// own hover radius.
 			...(forImage ? {} : { elements: { point: { hoverRadius: 0 } } }),
-			// The reading's margin right of the plot, on a canvas wide enough for it (READING_GUTTER).
-			...((!forImage && cursorReading
-				? {
-						layout: {
-							padding: {
-								right: (c: { chart: { width: number } }) =>
-									c.chart.width >= READING_GUTTER_FROM ? READING_GUTTER : 0
-							}
-						}
-					}
-				: {}) as object),
+			// The reading's margin right of the plot, on every canvas on screen (READING_GUTTER).
+			...(!forImage && cursorReading ? { layout: { padding: { right: READING_GUTTER } } } : {}),
 			scales: {
 				x: {
 					type: 'linear',

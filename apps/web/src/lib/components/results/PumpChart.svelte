@@ -618,19 +618,6 @@
 		for (const i of indices) chart.setDatasetVisibility(i, show);
 		chart.update();
 	}
-	/**
-	 * The head panel's card of values on a canvas too narrow for the reading's column (px from the
-	 * panel's top to the card's foot: pump-chart-config's flowLines), so Back to the duty stands
-	 * under it.
-	 */
-	const headCardPx = $derived(
-		4 +
-			6 +
-			17 *
-				(1 +
-					(bepAt !== null ? 1 : 0) +
-					(rows.find((row) => row.panel === 'head')?.fields.length ?? 0))
-	);
 	function pointerRead(event: PointerEvent) {
 		const chart = drawnChart;
 		const scale = chart?.scales.x;
@@ -1215,11 +1202,8 @@
 									'btn btn-quiet btn-tight pointer-events-auto absolute px-2 text-xs text-blue-800',
 									cursor === null && 'invisible'
 								]}
-								style:left={panelsLaid.gutter ? `${plot.right + 8}px` : undefined}
-								style:right={panelsLaid.gutter ? undefined : `calc(100% - ${plot.right - 4}px)`}
-								style:top={panelsLaid.gutter
-									? `${head.bottom - 34}px`
-									: `${head.top + headCardPx + 8}px`}
+								style:left={`${plot.right + 8}px`}
+								style:top={`${head.bottom - 34}px`}
 								aria-hidden={cursor === null}
 								tabindex={cursor === null ? -1 : undefined}
 								onclick={backToDuty}>Back to the duty</button

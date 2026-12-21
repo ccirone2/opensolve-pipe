@@ -24,8 +24,7 @@ import {
 	type CurveLabelsDrawn,
 	type SystemRayDrawn,
 	type CursorReading,
-	READING_GUTTER,
-	READING_GUTTER_FROM
+	READING_GUTTER
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
 import {
@@ -2324,31 +2323,16 @@ describe('the reading on the pump chart, in a column beside the plot', () => {
 		expect(inColumn(false).dots).toEqual([]);
 	});
 
-	it('on a canvas without the margin, sets the same rows on a card in each panel’s corner', () => {
-		const { texts, cards } = draw(reading(false), null);
-		// The head's card: its widest row, "System" and "27.5 m" (15 + 36 + 10 + 36 = 97 px), its
-		// right edge 10 px in from the plot's, 6 px of card each side; the flow, the share of the
-		// BEP's flow and two rows.
-		expect(cards[0]).toEqual({ x: 1000 - 10 - 97 - 6, y: 4, w: 97 + 12, h: 4 * 17 + 6 });
-		// The efficiency panel's: "Efficiency" and "50 %" (15 + 60 + 10 + 24 = 109 px), two rows.
-		expect(cards[1]).toEqual({ x: 1000 - 10 - 109 - 6, y: 424, w: 109 + 12, h: 2 * 17 + 6 });
-		// Nothing left out: the rows under the chart are gone (owner, 2026-12-20).
-		expect(texts.map((t) => t.text)).toEqual([
-			'10 L/s',
-			'121 % of BEP',
-			'Pump',
-			'28 m',
-			'System',
-			'27.5 m',
-			'Efficiency',
-			'50 %',
-			'Margin',
-			'1 m'
-		]);
-		expect(texts[0]).toMatchObject({ x: 1000 - 10 - 97, y: 15.5 });
+	it('draws no reading on a canvas without the margin (the image’s), and no card', () => {
+		const { texts, dots, cards } = draw(reading(true), 10);
+		expect(texts).toEqual([]);
+		expect(dots).toEqual([]);
+		expect(cards).toEqual([]);
 	});
 
-	it('keeps the margin on a canvas at least READING_GUTTER_FROM wide, never in the image', () => {
+	it('keeps the margin on every canvas on screen, a phone’s too, never in the image', () => {
+		// The owner, 2026-12-20: "try making the dynamic data on the right … even on a narrow
+		// screen"; the cards in each panel's corner are gone.
 		const layoutOf = (forImage: boolean) =>
 			pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
 				speedText: '100 % speed',
@@ -2356,11 +2340,8 @@ describe('the reading on the pump chart, in a column beside the plot', () => {
 				format: (v: number) => formatNumber(v, 4),
 				forImage,
 				cursorReading: () => null
-			}).options!.layout as
-				{ padding: { right: (c: { chart: { width: number } }) => number } } | undefined;
-		const right = layoutOf(false)!.padding.right;
-		expect(right({ chart: { width: READING_GUTTER_FROM } })).toBe(READING_GUTTER);
-		expect(right({ chart: { width: READING_GUTTER_FROM - 1 } })).toBe(0);
+			}).options!.layout as { padding: { right: number } } | undefined;
+		expect(layoutOf(false)!.padding.right).toBe(READING_GUTTER);
 		expect(layoutOf(true)).toBeUndefined();
 	});
 

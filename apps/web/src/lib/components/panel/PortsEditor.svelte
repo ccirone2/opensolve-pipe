@@ -171,12 +171,15 @@
 					</div>
 				</div>
 				<div class="fields fields-pairs">
+					<!-- What a port's size is for is help, shown while the field has focus, not a note
+						under every port: a reservoir's seven ports repeated it seven times (the owner's
+						request of 2026-12-20); a size unlike its pipe still gets the amber note below. -->
 					<NominalSizeField
 						label="Port size"
 						value={port.nominalSize}
 						sizes={ws.library.nominalSizes}
 						units={ws.units}
-						hint={attached
+						help={attached
 							? `Default size for new piping here. The solver uses the connected pipe: ${pipeSize(attached.pipe)}.`
 							: 'Default size for new piping here; the solver uses the connected pipe.'}
 						onchange={(size) =>
@@ -190,7 +193,7 @@
 						category="length"
 						units={ws.units}
 						optional
-						placeholder="Same as the component"
+						defaultNote="Default: the component's elevation."
 						bounds={schemaBounds('Port', 'elevation')}
 						help="Above the project datum; blank uses the component's elevation."
 						onchange={(v) =>

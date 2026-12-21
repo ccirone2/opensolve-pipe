@@ -17,6 +17,12 @@
 	/* inline: utilities read --ctl-h where they apply, so `.dense` sets it for its subtree. */
 	--spacing-ctl: var(--ctl-h, 2.75rem);
 	--spacing-label: 10rem;
+	/*
+	 * A number field's unit box: one width for every unit, so the boxes in a column of fields line
+	 * up on both edges, across sections too (the owner's request of 2026-12-20). Wide enough for the
+	 * widest unit label at 14 px ("MPa(g)", "lb/ft³", "mPa·s"); a wider one grows its box.
+	 */
+	--spacing-unit: 4.5rem;
 }
 
 @layer base {
@@ -112,16 +118,25 @@
 	 * than 21 rem (reflow at 320 px); two columns of rows from 44 rem. The container is the Build
 	 * pane's scrolling area, or a dialog's body (`@container` there).
 	 */
+	/*
+	 * Rows of a pair start at one top (`items-start`), so two inputs side by side line up even when
+	 * one field has a note under it (a port's size beside its elevation), where centring dropped
+	 * the shorter field half a note lower (the design critique of 2026-12-20).
+	 */
 	.fields {
-		@apply grid gap-x-6 gap-y-2;
+		@apply grid items-start gap-x-6 gap-y-2;
 	}
 
 	.field {
 		@apply grid min-w-0 grid-cols-1 items-center gap-x-3 gap-y-1;
 	}
 
+	/*
+	 * A field's prompt is regular weight, so the bold capitals of its section's title stand apart
+	 * from it (the owner's request of 2026-12-20); a group's legend keeps `.label`'s medium weight.
+	 */
 	.field > .label {
-		@apply mb-0;
+		@apply mb-0 font-normal;
 	}
 
 	/*
@@ -149,6 +164,55 @@
 		.field > :not(.label) {
 			grid-column: 2;
 		}
+
+		/*
+		 * A prompt beside its control is joined to it (the owner's requests of 2026-12-20: the
+		 * prompt was "disconnected" from its input; of options mocked up, a joined box, then a
+		 * deeper grey "because the prompts stand out more", in the app's own colours, "with
+		 * cohesion and purpose with function"). The prompt is a box of its own, as tall as the
+		 * control, joined to the control's left edge as the unit box is to its right, so prompt,
+		 * value and unit read as one control:
+		 * - grey is text the app wrote, white is where the user types: the prompt box and the unit
+		 *   box share one fill (slate-100), so the value is the one white part of the row;
+		 * - hover deepens the prompt box one step (slate-200);
+		 * - in use, the prompt box takes the focus ring's blue (blue-50, blue-800 words, blue-600
+		 *   edge); changed in this case, the teal of the control's own 2 px edge; refused, the red
+		 *   of the control's own edge and fill. Each colour means here what it means elsewhere.
+		 * The prompts' `mb-1` (a stacked field's gap) would leave the box 4 px short, so it is
+		 * cleared; the control's left corners are squared, a select's too (it is the field's own
+		 * child), and a segmented choice's group. A field whose control is a group of buttons
+		 * (Add now) keeps a plain prompt, since there is no one box to join. A word longer than
+		 * the column (a name with no spaces) breaks anywhere, its lines tight so two of them fit
+		 * in a dense control's 40 px. A stacked field (label above) has no box.
+		 */
+		.field:not(:has(> [role='group'])) {
+			@apply gap-x-0;
+		}
+
+		.field:not(:has(> [role='group'])) > .label {
+			@apply mb-0! flex min-h-ctl items-center self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-100 px-2 leading-tight font-medium wrap-anywhere text-slate-800 transition-colors motion-reduce:transition-none;
+		}
+
+		.field > :nth-child(2):is(.input, select, [role='radiogroup']),
+		.field > :nth-child(2) :is(.input, select) {
+			@apply rounded-l-none;
+		}
+
+		.field:not(:has(> [role='group'])):hover > .label {
+			@apply bg-slate-200;
+		}
+
+		.field:not(:has(> [role='group'])):focus-within > .label {
+			@apply border-blue-600 bg-blue-50 text-blue-800;
+		}
+
+		.field:not(:has(> [role='group'])):has(.border-teal-600) > .label {
+			@apply border-teal-600 bg-teal-50 text-teal-900;
+		}
+
+		.field:not(:has(> [role='group'])):has([aria-invalid='true']) > .label {
+			@apply border-red-600 bg-red-50 text-red-800;
+		}
 	}
 
 	@container (min-width: 44rem) {
@@ -173,6 +237,11 @@
 
 	.section-title {
 		@apply text-xs font-semibold tracking-wide text-slate-600 uppercase;
+	}
+
+	/* In Build, a section's title is bold and dark, a step above its fields' regular prompts. */
+	.dense .section-title {
+		@apply font-bold tracking-wider text-slate-800;
 	}
 
 	.card {

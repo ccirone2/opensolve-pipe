@@ -448,7 +448,7 @@
 					category="diameter"
 					units={ws.units}
 					optional
-					placeholder="From the library"
+					defaultNote="Default: the library's inner diameter for this pipe."
 					bounds={schemaBounds('PipeDefinition', 'innerDiameter')}
 					change={specChange}
 					changeNote={false}
@@ -462,7 +462,7 @@
 					category="diameter"
 					units={ws.units}
 					optional
-					placeholder="From the library"
+					defaultNote="Default: the library's roughness for this pipe."
 					bounds={schemaBounds('PipeDefinition', 'roughness')}
 					change={specChange}
 					changeNote={false}

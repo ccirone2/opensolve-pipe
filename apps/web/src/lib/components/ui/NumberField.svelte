@@ -12,7 +12,8 @@
 	Text that is not a number, or a value out of bounds, is reported next to the field (and
 	announced) and never stored, so NaN is never written. Escape reverts edited text. An `error`
 	from the owner (a required value still to enter when its form is submitted) is shown the same
-	way, after the field's own.
+	way, after the field's own. Beside a unit box the value is right-aligned, against its unit, so
+	the digits of a column of fields line up (the owner's request of 2026-12-20).
 
 	In a scenario (field-mode.ts) the field is locked, read-only but focusable, unless it is a
 	scenario value (`change`: it then shows "Changed", the base value and Reset when the scenario
@@ -57,6 +58,13 @@
 		help?: string;
 		/** Shown in the empty field, e.g. what a blank optional field means. */
 		placeholder?: string;
+		/**
+		 * What a blank field uses, as a sentence ("Default: the component's elevation."). The
+		 * empty field then reads "Default", short enough for the input beside its unit box, and
+		 * this sentence says what that is: on hover, and while the field has focus and to
+		 * assistive technology (as its help, when it has no hint or help of its own to say so) (the owner's request of 2026-12-20).
+		 */
+		defaultNote?: string;
 		/** A note that does not block storing (e.g. outside a correlation's range). */
 		warning?: string | null;
 		/** An error the owner reports (e.g. a value it requires, not entered yet); null for none. */
@@ -119,6 +127,7 @@
 		hint,
 		help,
 		placeholder,
+		defaultNote,
 		warning = null,
 		error: ownerError = null,
 		hideLabel = false,
@@ -151,6 +160,10 @@
 	let errorElement: HTMLElement | undefined = $state();
 	const unit = $derived(displayUnit(category, units));
 	const unitText = $derived(unitLabel(category, unit, { gauge, absolute }));
+	/** Has a unit box beside it: its value is right-aligned, against the unit. */
+	const boxed = $derived(!!unitText && !compact);
+	/** What its default is, said while the field has focus, unless its own hint or help says it. */
+	const defaultHelp = $derived(defaultNote && !help && !hint ? defaultNote : undefined);
 	const shown = $derived(
 		value === null || value === undefined || !Number.isFinite(value)
 			? ''
@@ -315,7 +328,7 @@
 				{id}
 				class={[
 					'input',
-					unitText && !compact && 'rounded-r-none',
+					boxed && 'rounded-r-none text-right',
 					locked && 'bg-slate-50 pr-8',
 					changed && 'border-2 border-teal-600'
 				]}
@@ -325,7 +338,8 @@
 				autocorrect="off"
 				autocapitalize="off"
 				spellcheck="false"
-				{placeholder}
+				placeholder={placeholder ?? (defaultNote ? 'Default' : undefined)}
+				title={defaultNote}
 				{disabled}
 				readonly={locked}
 				aria-label={unitText ? `${label} (${unitText})` : undefined}
@@ -339,6 +353,7 @@
 					convertedNote && `${id}-converted`,
 					hint && `${id}-hint`,
 					help && `${id}-help`,
+					defaultHelp && `${id}-default`,
 					describedby
 				]
 					.filter(Boolean)
@@ -372,9 +387,10 @@
 				<span id="{id}-locked" class="sr-only">Same in every scenario.</span>
 			{/if}
 		</div>
-		{#if unitText && !compact}
+		{#if boxed}
 			<span
-				class="inline-flex min-h-ctl shrink-0 items-center rounded-r-md border border-l-0 border-slate-300 bg-slate-50 px-2 text-sm text-slate-600"
+				class="inline-flex min-h-ctl min-w-unit shrink-0 items-center rounded-r-md border border-l-0 border-slate-300 bg-slate-100 px-2 text-sm whitespace-nowrap text-slate-700"
+				data-unit
 				aria-hidden="true">{unitText}</span
 			>
 		{/if}
@@ -407,5 +423,8 @@
 	{/if}
 	{#if help}
 		<p id="{id}-help" class="hint help">{help}</p>
+	{/if}
+	{#if defaultHelp}
+		<p id="{id}-default" class="hint help">{defaultHelp}</p>
 	{/if}
 </div>

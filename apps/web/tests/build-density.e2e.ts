@@ -11,6 +11,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Project } from '../src/lib/api/types';
 import { gzip } from 'pako';
 import { exampleProject } from '../src/lib/utils/examples';
+import { IMPERIAL_UNITS, SI_UNITS } from '../src/lib/utils/units';
 import {
 	COMPONENT_KINDS,
 	createComponent,
@@ -345,6 +346,233 @@ test('a reservoir named with no spaces: its entrance and exit buttons wrap insid
 		expect.soft(m.sideways, `${at}: no scroller of the Build pane scrolls sideways`).toEqual([]);
 		expect.soft(m.page, `${at}: the page does not scroll sideways`).toBe(0);
 	}
+});
+
+/**
+ * Every unit box shown in the Build pane: its field's left edge (the column it sits in) and its
+ * own edges, and whether its words fit inside it.
+ */
+async function unitBoxes(page: Page) {
+	return page.evaluate(() => {
+		const pane = document.querySelector('section[aria-label="Build"]')!;
+		return [...pane.querySelectorAll<HTMLElement>('[data-unit]')]
+			.filter((u) => u.checkVisibility() && u.getBoundingClientRect().width > 0)
+			.map((u) => {
+				const field = u.closest('.field')!.getBoundingClientRect();
+				const r = u.getBoundingClientRect();
+				return {
+					text: u.textContent!.trim(),
+					column: Math.round(field.left),
+					fieldRight: Math.round(field.right),
+					left: r.left,
+					right: r.right,
+					fits: u.scrollWidth <= u.clientWidth
+				};
+			});
+	});
+}
+
+test('the unit boxes in a column of fields line up on both edges, across sections, in US and SI units', async ({
+	page
+}) => {
+	// ui-guide, Declare, don't lay out: one width for every unit box (--spacing-unit), the owner's
+	// request of 2026-12-20. MPa and L/min stand in for the widest labels a Build form shows.
+	for (const units of [
+		IMPERIAL_UNITS,
+		SI_UNITS,
+		{ ...SI_UNITS, pressure: 'MPa', flow: 'L/min' } as const
+	]) {
+		const project = everyKind();
+		project.settings.units = { ...units };
+		await open(page, project);
+		await showPane(page, 'Build');
+		for (const name of ['Reservoir R1', 'Pump P1', 'Relief valve RV1', 'Orifice O1']) {
+			await jumpTo(page, name);
+			await page.evaluate(() =>
+				document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+					(d as HTMLDetailsElement).open = true;
+				})
+			);
+			const boxes = await unitBoxes(page);
+			const at = `${name}, pressure in ${units.pressure}`;
+			expect(boxes.length, `${at}: unit boxes shown`).toBeGreaterThan(1);
+			for (const box of boxes)
+				expect.soft(box.fits, `${at}: “${box.text}” fits its box`).toBe(true);
+			// Fields of one width (one column, the same right edge) put their unit boxes at one place.
+			const byColumn = new Map<string, typeof boxes>();
+			for (const b of boxes) {
+				const key = `${b.column}/${b.fieldRight}`;
+				byColumn.set(key, [...(byColumn.get(key) ?? []), b]);
+			}
+			for (const [column, inColumn] of byColumn) {
+				const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+				const lefts = inColumn.map((b) => b.left);
+				const rights = inColumn.map((b) => b.right);
+				expect
+					.soft(spread(lefts), `${at}: left edges in column ${column}: ${lefts}`)
+					.toBeLessThan(1);
+				expect
+					.soft(spread(rights), `${at}: right edges in column ${column}: ${rights}`)
+					.toBeLessThan(1);
+			}
+		}
+	}
+});
+
+test('a value beside a unit box is right-aligned, and every placeholder fits its input, a default explained on hover', async ({
+	page
+}) => {
+	// ui-guide, Spend vertical space on content: the owner's request of 2026-12-20, "right align
+	// the inputs values in fields with units" and "resolve the cut-off placeholder text".
+	await open(page, everyKind());
+	await showPane(page, 'Build');
+	for (const name of ['Reservoir R1', 'Pump P1']) {
+		await jumpTo(page, name);
+		await page.evaluate(() =>
+			document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+				(d as HTMLDetailsElement).open = true;
+			})
+		);
+		const inputs = await page.evaluate(() => {
+			const pane = document.querySelector('section[aria-label="Build"]')!;
+			const canvas = document.createElement('canvas').getContext('2d')!;
+			return [...pane.querySelectorAll<HTMLInputElement>('input[type="text"]')]
+				.filter((i) => i.checkVisibility() && i.getBoundingClientRect().width > 0)
+				.map((i) => {
+					const style = getComputedStyle(i);
+					const room =
+						i.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+					canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+					return {
+						label: i.getAttribute('aria-label') ?? i.id,
+						boxed: !!i.parentElement?.parentElement?.querySelector(':scope > [data-unit]'),
+						align: style.textAlign,
+						placeholder: i.placeholder,
+						title: i.title,
+						fits: !i.placeholder || canvas.measureText(i.placeholder).width <= room
+					};
+				});
+		});
+		expect(inputs.filter((i) => i.boxed).length, `${name}: fields with a unit box`).toBeGreaterThan(
+			1
+		);
+		for (const input of inputs) {
+			const at = `${name}, ${input.label}`;
+			if (input.boxed) expect.soft(input.align, `${at}: aligned`).toBe('right');
+			expect.soft(input.fits, `${at}: “${input.placeholder}” fits`).toBe(true);
+			if (input.placeholder === 'Default')
+				expect.soft(input.title, `${at}: says what its default is`).toMatch(/^Default: /);
+		}
+		// A port's elevation: blank is the component's.
+		const elevation = buildPane(page)
+			.getByRole('textbox', { name: /^Port elevation/ })
+			.first();
+		await expect(elevation).toHaveAttribute('placeholder', 'Default');
+		await expect(elevation).toHaveAttribute('title', "Default: the component's elevation.");
+	}
+});
+
+test('each prompt beside its control is a box joined to it, coloured by the field’s state, and a pair of fields shares a top', async ({
+	page
+}, info) => {
+	// layout.css, the owner's requests of 2026-12-20: the prompt was "disconnected" from its input;
+	// a joined box was chosen, in the app's own colours. A phone stacks its fields (label above),
+	// with no box.
+	await open(page, everyKind());
+	await showPane(page, 'Build');
+	await jumpTo(page, 'Reservoir R1');
+	const measure = () =>
+		page.evaluate(() => {
+			const pane = document.querySelector('section[aria-label="Build"]')!;
+			return [...pane.querySelectorAll<HTMLLabelElement>('.field > label.label')]
+				.filter(
+					(l) =>
+						l.checkVisibility() &&
+						l.getBoundingClientRect().width > 0 &&
+						!!l.control?.checkVisibility()
+				)
+				.map((label) => {
+					const control = label.control!;
+					const own = getComputedStyle(label);
+					const box = getComputedStyle(control);
+					const l = label.getBoundingClientRect();
+					const c = control.getBoundingClientRect();
+					return {
+						text: label.textContent!.trim(),
+						beside:
+							c.left > l.left + 8 &&
+							Math.abs(c.top + c.height / 2 - (l.top + l.height / 2)) < c.height,
+						filled: own.backgroundColor !== 'rgba(0, 0, 0, 0)',
+						fill: own.backgroundColor,
+						edge: own.borderTopColor,
+						controlEdge: box.borderTopColor,
+						controlCorner: parseFloat(box.borderTopLeftRadius),
+						gap: c.left - l.right,
+						top: c.top - l.top,
+						height: c.height - l.height
+					};
+				});
+		});
+	const rows = await measure();
+	expect(rows.length, 'prompts in the reservoir’s form').toBeGreaterThan(2);
+	for (const row of rows) {
+		if (!row.beside) {
+			expect.soft(row.filled, `${row.text}: stacked, no box`).toBe(false);
+			continue;
+		}
+		expect.soft(row.filled, `${row.text}: a filled box`).toBe(true);
+		// Joined: no gap, one top, one height, the control's left corners square.
+		expect.soft(Math.abs(row.gap), `${row.text}: gap to the control`).toBeLessThanOrEqual(1);
+		expect.soft(Math.abs(row.top), `${row.text}: top`).toBeLessThanOrEqual(1);
+		expect.soft(Math.abs(row.height), `${row.text}: height`).toBeLessThanOrEqual(1);
+		expect.soft(row.controlCorner, `${row.text}: control's left corner`).toBe(0);
+	}
+	if (info.project.name === 'desktop') {
+		expect(
+			rows.some((r) => r.beside),
+			'a laptop puts prompts beside their controls'
+		).toBe(true);
+		// In use, the prompt box takes another fill; refused, it takes the control's red edge. Each
+		// colour eases in (`transition-colors`), so the reads wait for it to settle.
+		const level = buildPane(page).getByRole('textbox', { name: /^Liquid level/ });
+		const rest = rows.find((r) => r.text === 'Liquid level')!;
+		const now = async () => (await measure()).find((r) => r.text === 'Liquid level')!;
+		await level.focus();
+		await expect
+			.poll(async () => (await now()).fill, { message: 'Liquid level in use: another fill' })
+			.not.toBe(rest.fill);
+		await level.fill('abc');
+		await level.press('Tab');
+		await expect
+			.poll(
+				async () => {
+					const r = await now();
+					return r.edge === r.controlEdge && r.edge !== rest.edge;
+				},
+				{ message: 'Liquid level refused: the control’s red edge, not the resting edge' }
+			)
+			.toBe(true);
+	}
+
+	// Two fields side by side start at one top, even when one has a note under it: a port's size
+	// (with its note) and its elevation.
+	await page.evaluate(() =>
+		document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+			(d as HTMLDetailsElement).open = true;
+		})
+	);
+	const size = await buildPane(page)
+		.getByLabel(/^Port size/)
+		.first()
+		.boundingBox();
+	const elevation = await buildPane(page)
+		.getByLabel(/^Port elevation/)
+		.first()
+		.boundingBox();
+	if (size && elevation && size.x + size.width < elevation.x + 1)
+		expect(Math.abs(size.y - elevation.y), 'a port’s size and elevation share a top').toBeLessThan(
+			1
+		);
 });
 
 test('axe finds no violation in Build, with its disclosures open', async ({ page }) => {

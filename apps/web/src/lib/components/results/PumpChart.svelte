@@ -1202,7 +1202,7 @@
 									'btn btn-quiet btn-tight pointer-events-auto absolute px-2 text-xs text-blue-800',
 									cursor === null && 'invisible'
 								]}
-								style:left={`${plot.right + 8}px`}
+								style:right="2px"
 								style:top={`${head.bottom - 34}px`}
 								aria-hidden={cursor === null}
 								tabindex={cursor === null ? -1 : undefined}

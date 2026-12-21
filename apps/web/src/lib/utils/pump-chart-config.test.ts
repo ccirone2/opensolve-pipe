@@ -24,7 +24,10 @@ import {
 	type CurveLabelsDrawn,
 	type SystemRayDrawn,
 	type CursorReading,
-	READING_GUTTER
+	READING_GUTTER,
+	READING_GUTTER_NARROW,
+	READING_GUTTER_WIDE_FROM,
+	readingGutter
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
 import {
@@ -2333,16 +2336,68 @@ describe('the reading on the pump chart, in a column beside the plot', () => {
 	it('keeps the margin on every canvas on screen, a phone’s too, never in the image', () => {
 		// The owner, 2026-12-20: "try making the dynamic data on the right … even on a narrow
 		// screen"; the cards in each panel's corner are gone.
-		const layoutOf = (forImage: boolean) =>
+		const configOf = (forImage: boolean) =>
 			pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
 				speedText: '100 % speed',
 				legendLabels: () => [],
 				format: (v: number) => formatNumber(v, 4),
 				forImage,
 				cursorReading: () => null
-			}).options!.layout as { padding: { right: number } } | undefined;
-		expect(layoutOf(false)!.padding.right).toBe(READING_GUTTER);
-		expect(layoutOf(true)).toBeUndefined();
+			});
+		const margin = configOf(false).plugins!.find((p) => p.id === 'readingMargin')!;
+		// A box of its own beside the chart area, not layout padding, so the legend keeps the
+		// canvas's whole width.
+		expect(configOf(false).options!.layout).toBeUndefined();
+		const boxOn = (width: number) => {
+			const chart = {
+				width,
+				boxes: [] as {
+					width: number;
+					fullSize: boolean;
+					position: string;
+					update: (w: number, h: number) => void;
+				}[]
+			};
+			(margin.beforeInit as unknown as (c: unknown) => void)(chart);
+			const box = chart.boxes[0]!;
+			box.update(width, 300);
+			return box;
+		};
+		expect(boxOn(READING_GUTTER_WIDE_FROM)).toMatchObject({
+			width: READING_GUTTER,
+			position: 'right',
+			fullSize: false
+		});
+		expect(boxOn(270).width).toBe(READING_GUTTER_NARROW);
+		expect(readingGutter(READING_GUTTER_WIDE_FROM - 1)).toBe(READING_GUTTER_NARROW);
+		expect(configOf(true).plugins!.some((p) => p.id === 'readingMargin')).toBe(false);
+	});
+
+	it('sets the phone’s narrower column smaller and tighter, beside the plot', () => {
+		// A 270 px canvas (a 320 px screen): the plot to 162 px, then READING_GUTTER_NARROW.
+		const rec = recording();
+		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+			speedText: '100 % speed',
+			legendLabels: () => [],
+			format: (v: number) => formatNumber(v, 4),
+			panels: ['head', 'efficiency'],
+			cursor: () => null,
+			cursorReading: () => reading(false)
+		});
+		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)({
+			ctx: rec.ctx,
+			width: 270,
+			chartArea: { left: 0, right: 270 - READING_GUTTER_NARROW, top: 0, bottom: 600 },
+			scales: scalesFor()
+		});
+		expect(rec.texts.slice(0, 4).map((t) => [t.text, t.x, t.y, t.align])).toEqual([
+			['10 L/s', 170, 7.5, 'left'],
+			['121 % of BEP', 170, 20.5, 'left'],
+			['Pump', 182, 39.5, 'left'],
+			['28 m', 268, 39.5, 'right']
+		]);
+		expect(rec.cards).toEqual([]);
 	});
 
 	it('draws nothing with nothing to read, and never in the image', () => {

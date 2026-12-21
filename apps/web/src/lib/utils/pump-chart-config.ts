@@ -113,6 +113,50 @@ export interface PanelsLaid {
  * so the plot never moves as the values change.
  */
 export const READING_GUTTER = 148;
+/**
+ * On a canvas narrower than READING_GUTTER_WIDE_FROM, a phone's, the column is READING_GUTTER_NARROW
+ * wide, its rows set smaller and tighter, so a 270 px canvas (a 320 px screen) keeps a plot wide
+ * enough for its point labels.
+ */
+export const READING_GUTTER_NARROW = 108;
+export const READING_GUTTER_WIDE_FROM = 520;
+
+/** The reading's margin on a canvas `width` px wide. */
+export function readingGutter(width: number): number {
+	return width >= READING_GUTTER_WIDE_FROM ? READING_GUTTER : READING_GUTTER_NARROW;
+}
+
+/**
+ * The reading's margin as a layout box of its own at the plot's right (Chart.js 4.5.1's layouts
+ * place it beside the chart area only, not fullSize), so the canvas legend below keeps the canvas's
+ * whole width; layout padding would narrow the legend too. Pushed onto `chart.boxes` as
+ * `layouts.addBox` does, without importing Chart.js here (it loads lazily, chart-setup).
+ */
+const readingMargin: Plugin<'line'> = {
+	id: 'readingMargin',
+	beforeInit(chart) {
+		const box = {
+			position: 'right',
+			weight: 1000,
+			fullSize: false,
+			options: {},
+			width: 0,
+			height: 0,
+			left: 0,
+			top: 0,
+			right: 0,
+			bottom: 0,
+			isHorizontal: () => false,
+			update(_maxWidth: number, maxHeight: number) {
+				box.width = readingGutter(chart.width);
+				box.height = maxHeight;
+			},
+			draw() {},
+			_layers: () => []
+		};
+		(chart as unknown as { boxes: unknown[] }).boxes.push(box);
+	}
+};
 
 /** A folded panel's strip: its faint curves (slate-400) and its fill (slate-50). */
 const STRIP_INK = '#94a3b8';
@@ -1198,7 +1242,7 @@ function panelsReport(onpanels: (laid: PanelsLaid) => void): Plugin<'line'> {
 					right: chartArea.right,
 					bottom: chartArea.bottom
 				},
-				gutter: chart.width - chartArea.right >= READING_GUTTER - 1,
+				gutter: chart.width - chartArea.right >= readingGutter(chart.width) - 1,
 				panels
 			};
 			const text = JSON.stringify(laid);
@@ -1698,14 +1742,17 @@ export function pumpChartConfig(
 			// read and its share of the BEP's head the column, over a hairline. The column stands
 			// beside the plot on a phone too ("even on a narrow screen"); a canvas without the margin
 			// (the image) draws no reading.
-			const rowH = 17;
-			const swatchW = 10;
-			const nameAt = swatchW + 5;
-			const nameFont = `11px system-ui, sans-serif`;
-			const valueFont = `500 12px system-ui, sans-serif`;
-			const flowFont = `600 13px system-ui, sans-serif`;
 			const width = (chart as { width?: number }).width ?? chartArea.right;
-			if (width - chartArea.right < READING_GUTTER - 1) return;
+			const gutter = readingGutter(width);
+			if (width - chartArea.right < gutter - 1) return;
+			// On a phone's narrower column, the rows smaller and tighter (READING_GUTTER_NARROW).
+			const narrow = gutter < READING_GUTTER;
+			const rowH = narrow ? 15 : 17;
+			const swatchW = narrow ? 8 : 10;
+			const nameAt = swatchW + (narrow ? 4 : 5);
+			const nameFont = `${narrow ? 10 : 11}px system-ui, sans-serif`;
+			const valueFont = `500 ${narrow ? 11 : 12}px system-ui, sans-serif`;
+			const flowFont = `600 ${narrow ? 12 : 13}px system-ui, sans-serif`;
 			ctx.save();
 			ctx.textBaseline = 'middle';
 			const row = (item: ReadingItem, left: number, right: number, mid: number) => {
@@ -1733,8 +1780,8 @@ export function pumpChartConfig(
 				const head = panel.axis === 'y';
 				const items = panel.items;
 				const note = head && reading.note ? reading.note : null;
-				const left = chartArea.right + 14;
-				const right = width - 6;
+				const left = chartArea.right + (narrow ? 8 : 14);
+				const right = width - (narrow ? 2 : 6);
 				let mid = axis.top + rowH / 2;
 				if (head) {
 					ctx.textAlign = 'left';
@@ -1924,6 +1971,8 @@ export function pumpChartConfig(
 		type: 'line',
 		// panelFloors moves the panels after the layout, before anything is drawn on them.
 		plugins: [
+			// The reading's margin right of the plot, on every canvas on screen (READING_GUTTER).
+			...(!forImage && cursorReading ? [readingMargin] : []),
 			panelFloors,
 			...(onpanels ? [panelsReport(onpanels)] : []),
 			stripBands(strips.map((key) => PANEL_AXES[key].id)),
@@ -1947,8 +1996,6 @@ export function pumpChartConfig(
 			// dots follow the cursor at any flow; the marks (the duty, the BEP, the rings) keep their
 			// own hover radius.
 			...(forImage ? {} : { elements: { point: { hoverRadius: 0 } } }),
-			// The reading's margin right of the plot, on every canvas on screen (READING_GUTTER).
-			...(!forImage && cursorReading ? { layout: { padding: { right: READING_GUTTER } } } : {}),
 			scales: {
 				x: {
 					type: 'linear',

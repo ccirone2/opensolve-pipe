@@ -40,6 +40,7 @@ import type {
 	UnitPreferences
 } from '../api/types';
 import type { SystemCurveState } from '../state/project.svelte';
+import { LINE_SWATCHES, type LineSwatch } from './chart-marks';
 import { componentById } from './graph';
 import { AT_SHUTOFF_DETAIL, runsAtShutoff } from './results';
 import {
@@ -781,45 +782,47 @@ export const PANEL_LABELS: Readonly<Record<PanelKey, string>> = {
 	npsh: 'NPSH'
 };
 
-/** The chart's height (rem) for the panels shown: the head panel's, plus each other panel's. */
+/** A panel below the head: the ones that fold into a strip (owner, 2026-12-20). */
+export type FoldKey = Exclude<PanelKey, 'head'>;
+
+/** A folded panel's strip inside the plot (rem): its name and a faint preview of its curves. */
+export const STRIP_REM = 1.75;
+
+/** Each panel's share of the plot's height (proposal pump-chart.md §4.1; PANEL_AXES' weights). */
+export const PANEL_WEIGHTS: Readonly<Record<PanelKey, number>> = {
+	head: 3,
+	efficiency: 1,
+	power: 1,
+	npsh: 1.3
+};
+
+/**
+ * The chart's height (rem) with every panel given open: the head panel's, plus each other
+ * panel's. A folded panel takes its height less its strip's from it (the page's canvas height).
+ */
 export function chartHeightRem(panels: readonly PanelKey[], phone: boolean): number {
 	const extra = panels.filter((p) => p !== 'head').length;
 	return (phone ? 16 : 18) + extra * (phone ? 6 : 7);
 }
 
-/** localStorage key of the panels the user hid (a per-browser choice, never project data). */
+/** localStorage key of the panels the user folded (a per-browser choice, never project data). */
 export const HIDDEN_PANELS_KEY = 'opensolve-pipe:pump-chart-hidden-panels';
+const FOLD_KEYS: readonly FoldKey[] = ['efficiency', 'power', 'npsh'];
 
-/**
- * What a chip shows or hides: a panel below the head, a speed-controlled pump's speed range, or
- * the design checks' limits (D19).
- */
-export type ChipKey = Exclude<PanelKey, 'head'> | 'speed' | 'checks';
-const CHIP_KEYS: readonly ChipKey[] = ['efficiency', 'power', 'npsh', 'speed', 'checks'];
-
-/** The chips' names. */
-export const CHIP_LABELS: Readonly<Record<ChipKey, string>> = {
-	efficiency: 'Efficiency',
-	power: 'Shaft power',
-	npsh: 'NPSH',
-	speed: 'Speed range',
-	checks: 'Design checks'
-};
-
-/** What was hidden before in this browser ([] where storage is refused or holds nothing). */
-export function loadHiddenPanels(): ChipKey[] {
+/** What was folded before in this browser ([] where storage is refused or holds nothing). */
+export function loadFoldedPanels(): FoldKey[] {
 	try {
 		const parsed: unknown = JSON.parse(localStorage.getItem(HIDDEN_PANELS_KEY) ?? '[]');
-		return Array.isArray(parsed) ? CHIP_KEYS.filter((p) => parsed.includes(p)) : [];
+		return Array.isArray(parsed) ? FOLD_KEYS.filter((p) => parsed.includes(p)) : [];
 	} catch {
 		return [];
 	}
 }
 
-/** Remember what is hidden; a refused write only loses the convenience. */
-export function saveHiddenPanels(hidden: readonly ChipKey[]): void {
+/** Remember what is folded; a refused write only loses the convenience. */
+export function saveFoldedPanels(folded: readonly FoldKey[]): void {
 	try {
-		if (hidden.length) localStorage.setItem(HIDDEN_PANELS_KEY, JSON.stringify(hidden));
+		if (folded.length) localStorage.setItem(HIDDEN_PANELS_KEY, JSON.stringify(folded));
 		else localStorage.removeItem(HIDDEN_PANELS_KEY);
 	} catch {
 		// Private modes and blocked site data refuse storage.
@@ -924,6 +927,110 @@ export function chartReadout(
 		add('npsha', 'NPSHa', d.npsh?.available ?? null, d.headUnit);
 	}
 	return items;
+}
+
+/** One field of the readout's rows: always there, its value null where no line is drawn at the flow. */
+export interface ReadoutField {
+	key: ReadoutItem['key'] | 'npshMargin' | 'npshRatio';
+	label: string;
+	/** Its words within its row, where the row names the panel: "Pump", "System", "NPSHr". */
+	short: string;
+	value: number | null;
+	unit: string;
+	bound?: RayBound;
+	/**
+	 * The swatch of the line the field reads (chart-marks.ts LINE_SWATCHES); none for the margin
+	 * and its ratio.
+	 */
+	swatch?: Readonly<LineSwatch>;
+}
+
+/** One row of the readout: a panel's fields, with the panel it shows or hides. */
+export interface ReadoutRow {
+	panel: PanelKey;
+	fields: ReadoutField[];
+}
+
+/**
+ * The readout's rows (owner, 2026-12-20: the fields always there, the value only where there is
+ * one, so the area never changes size as the flow read moves): the head panel's pump and system
+ * heads, then a row for each other panel this pump has data for (data.panels), shown or hidden, so
+ * a hidden panel's values are still read and pressing its row's toggle moves no field. A field
+ * whose line is not drawn at the flow (outside its samples, across a gap, a system curve not yet
+ * computed, no NPSHa) keeps its place with a null value. Read as chartReadout reads, vertical parts
+ * included (C1).
+ */
+export function readoutRows(d: PumpChartData, flow: number | null): ReadoutRow[] {
+	const read = flow === null ? [] : chartReadout(d, d.panels, flow);
+	const field = (
+		key: ReadoutItem['key'],
+		label: string,
+		unit: string,
+		short = label
+	): ReadoutField => {
+		const item = read.find((r) => r.key === key);
+		const swatch = LINE_SWATCHES[key];
+		return item
+			? {
+					key,
+					label,
+					short,
+					value: item.value,
+					unit,
+					swatch,
+					...(item.bound ? { bound: item.bound } : {})
+				}
+			: { key, label, short, value: null, unit, swatch };
+	};
+	const rows: ReadoutRow[] = [
+		{
+			panel: 'head',
+			fields: [
+				field('pump', 'Pump head', d.headUnit, 'Pump'),
+				field('system', 'System head', d.headUnit, 'System')
+			]
+		}
+	];
+	if (d.panels.includes('efficiency'))
+		rows.push({ panel: 'efficiency', fields: [field('efficiency', 'Efficiency', '%')] });
+	if (d.panels.includes('power'))
+		rows.push({ panel: 'power', fields: [field('power', 'Shaft power', d.powerUnit)] });
+	if (d.panels.includes('npsh')) {
+		const required = field('npshr', 'NPSHr', d.headUnit);
+		const available = field('npsha', 'NPSHa', d.headUnit);
+		// The NPSH margin at the flow read (the design review's item 4): NPSHa − NPSHr, and its ratio
+		// NPSHa ÷ NPSHr where NPSHr is above zero, as the pumps table gives them at the duty; there
+		// only where both lines are drawn at that flow. Two fields, not one ("Margin 9.701 m, ratio
+		// 4.192" was wider than a 320 px phone's pane), so on a narrow pane they stack.
+		const r = required.value;
+		const a = available.value;
+		const both = r !== null && a !== null;
+		const margin: ReadoutField = {
+			key: 'npshMargin',
+			label: 'NPSH margin',
+			short: 'Margin',
+			value: both ? a - r : null,
+			unit: d.headUnit
+		};
+		const ratio: ReadoutField = {
+			key: 'npshRatio',
+			label: 'NPSH margin ratio',
+			short: 'Ratio',
+			value: both && r > 0 ? a / r : null,
+			unit: ''
+		};
+		rows.push({ panel: 'npsh', fields: [required, available, margin, ratio] });
+	}
+	return rows;
+}
+
+/**
+ * The flow read as a percentage of the best efficiency point's flow at this speed (the design
+ * review's item 3), or null where the pump has no BEP or the flow is not known.
+ */
+export function bepPercent(d: PumpChartData, flow: number | null): number | null {
+	const at = d.facts.bep?.efficiency.x;
+	return flow === null || !at || at <= 0 ? null : (flow / at) * 100;
 }
 
 // ---------------------------------------------------------------------------------------------

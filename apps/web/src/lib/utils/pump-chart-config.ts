@@ -64,6 +64,104 @@ export const CHART_COLORS = {
 	allowableFill: 'rgba(71, 85, 105, 0.08)'
 } as const;
 
+/** One value in its panel's part of the reading (CursorReading). */
+export interface ReadingItem {
+	/** Its name ("Pump", "Efficiency", "Margin"). */
+	label: string;
+	/** Its value in words with its unit ("23.39 m"), or a dash where there is none at the flow. */
+	text: string;
+	/** The value on its panel's axis, for its dot at the cursor; null: no dot. */
+	y: number | null;
+	/** Its line's colour and dashes (chart-marks.ts LINE_SWATCHES); none for a derived value. */
+	color?: string;
+	dash?: readonly number[];
+}
+
+/** What the readout reads, for the canvas (PumpChartOptions.cursorReading). */
+export interface CursorReading {
+	/** The flow read, in words with its unit ("12.5 L/s"). */
+	flow: string;
+	/** The flow as a share of the BEP's ("121 % of BEP"); absent without a BEP. */
+	note?: string;
+	/** A flow other than the duty is read: a dot on each line at the cursor (the duty has its own). */
+	atCursor: boolean;
+	/** Each shown panel's values, by its y axis, beside the panel (a folded panel has none). */
+	panels: readonly { axis: string; items: readonly ReadingItem[] }[];
+}
+
+/**
+ * The panels as one drawing on screen laid them out (owner, 2026-12-20: each panel opened and
+ * folded inside the chart), in CSS px: the plot, whether the reading has its margin right of it,
+ * and each panel from the top down, its y axis's extent and whether it is folded to a strip. The
+ * page puts each panel's control over it: a strip opens its panel, an open panel's axis folds it.
+ */
+export interface PanelsLaid {
+	/** The canvas's height (CSS px): with the plot's, what the axis's labels and the legend take. */
+	height: number;
+	/** Each open panel's floor (px): its rotated title's length and PANEL_TITLE_CLEAR. */
+	floors: Partial<Record<PanelKey, number>>;
+	plot: PxBox;
+	gutter: boolean;
+	panels: { key: PanelKey; top: number; bottom: number; folded: boolean }[];
+}
+
+/**
+ * The margin right of the plot that holds the reading's column (owner, 2026-12-20: "add margin to
+ * the right side of the chart for the dynamic data"), px, on every canvas on screen, a phone's too
+ * ("try making the dynamic data on the right … even on a narrow screen. the pump curves generally
+ * fare okay when squished tall and skinny"; it replaced the cards in each panel's corner). Fixed,
+ * so the plot never moves as the values change.
+ */
+export const READING_GUTTER = 148;
+/**
+ * On a canvas narrower than READING_GUTTER_WIDE_FROM, a phone's, the column is READING_GUTTER_NARROW
+ * wide, its rows set smaller and tighter, so a 270 px canvas (a 320 px screen) keeps a plot wide
+ * enough for its point labels.
+ */
+export const READING_GUTTER_NARROW = 108;
+export const READING_GUTTER_WIDE_FROM = 520;
+
+/** The reading's margin on a canvas `width` px wide. */
+export function readingGutter(width: number): number {
+	return width >= READING_GUTTER_WIDE_FROM ? READING_GUTTER : READING_GUTTER_NARROW;
+}
+
+/**
+ * The reading's margin as a layout box of its own at the plot's right (Chart.js 4.5.1's layouts
+ * place it beside the chart area only, not fullSize), so the canvas legend below keeps the canvas's
+ * whole width; layout padding would narrow the legend too. Pushed onto `chart.boxes` as
+ * `layouts.addBox` does, without importing Chart.js here (it loads lazily, chart-setup).
+ */
+const readingMargin: Plugin<'line'> = {
+	id: 'readingMargin',
+	beforeInit(chart) {
+		const box = {
+			position: 'right',
+			weight: 1000,
+			fullSize: false,
+			options: {},
+			width: 0,
+			height: 0,
+			left: 0,
+			top: 0,
+			right: 0,
+			bottom: 0,
+			isHorizontal: () => false,
+			update(_maxWidth: number, maxHeight: number) {
+				box.width = readingGutter(chart.width);
+				box.height = maxHeight;
+			},
+			draw() {},
+			_layers: () => []
+		};
+		(chart as unknown as { boxes: unknown[] }).boxes.push(box);
+	}
+};
+
+/** A folded panel's strip: its faint curves (slate-400) and its fill (slate-50). */
+const STRIP_INK = '#94a3b8';
+const STRIP_FILL = '#f8fafc';
+
 /** The legend entry of a pump held at zero flow. */
 export const HELD_LABEL = 'Held at zero flow';
 
@@ -94,8 +192,29 @@ export interface PumpChartConfigOptions {
 	forImage?: boolean;
 	/** The panels shown, top to bottom (the head panel always; default: the head only). */
 	panels?: readonly PanelKey[];
+	/**
+	 * The panels folded to a strip inside the plot (owner, 2026-12-20): each a thin band at its
+	 * place, its curves drawn there small and faint, and its axis gone; on screen only (default:
+	 * none). The image leaves them out.
+	 */
+	folded?: readonly PanelKey[];
+	/**
+	 * Each open panel below the head and each strip as tall as these (CSS px), the head panel the
+	 * rest, so opening or folding a panel moves nothing above it (panelFloors' `fixed`); absent:
+	 * the panels share the plot by their weights (PANEL_AXES), as the image's do.
+	 */
+	panelPx?: { panels: Partial<Record<PanelKey, number>>; strip: number };
+	/** Told after every layout on screen where the panels went (PanelsLaid; absent: not told). */
+	onpanels?: (laid: PanelsLaid) => void;
 	/** The flow the readout reads (display unit), drawn as a vertical line; null: none. */
 	cursor?: () => number | null;
+	/**
+	 * What the readout reads, drawn on the canvas (owner, 2026-12-20: the chart and its values in
+	 * sight together, in a fixed place, top right and stacked): each panel's values one under
+	 * another in a box in its top-right corner, the flow first in the head panel's, and a dot on
+	 * each line at the cursor; null: none. Never in the image.
+	 */
+	cursorReading?: () => CursorReading | null;
 	/** A speed-controlled pump's speed range (limit curves, iso-efficiency lines) is shown. */
 	speedRange?: boolean;
 	/** The design checks' limits (D19) are shown. */
@@ -755,7 +874,11 @@ function factDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean, speed
  * NPSH panel) and the motor's rated power (dashed, across the power panel). As datasets, the
  * panels' axes reach them.
  */
-function checkDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
+function checkDatasets(
+	d: PumpChartData,
+	shown: (key: PanelKey) => boolean,
+	folded: (key: PanelKey) => boolean = () => false
+) {
 	const c = d.checks;
 	if (!c) return [];
 	const { ink: INK, slate: SLATE, preferredFill, allowableFill } = CHART_COLORS;
@@ -771,8 +894,10 @@ function checkDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 		legendBox: true,
 		checkMark
 	});
-	const n = shown('npsh') && d.npsh ? c.npshRequired : null;
-	const power = shown('power') ? d.power : null;
+	// A folded panel's limit keeps its legend entry, drawn nowhere, so folding a panel never
+	// rewraps the legend and the head keeps its height (owner, 2026-12-20; panelFloors' `fixed`).
+	const n = (shown('npsh') || folded('npsh')) && d.npsh ? c.npshRequired : null;
+	const power = shown('power') || folded('power') ? d.power : null;
 	const xs = power?.curve.map((p) => p.x) ?? [];
 	return [
 		...(c.preferred ? [box('Preferred operating region (POR)', preferredFill, 'preferred')] : []),
@@ -795,7 +920,7 @@ function checkDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 			? [
 					{
 						label: 'NPSHa required by the check (dotted)',
-						data: n.line,
+						data: shown('npsh') ? n.line : [],
 						yAxisID: 'yNpsh',
 						borderColor: INK,
 						backgroundColor: INK,
@@ -812,10 +937,12 @@ function checkDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 						label: 'Motor rated power (dashed)',
 						// Its end is set to the largest flow of the datasets drawn (spanDrawnFlows),
 						// so the duty it is checked at, at any flow shown, is under it.
-						data: [
-							{ x: Math.min(0, ...xs), y: c.motorRating },
-							{ x: Math.max(...xs), y: c.motorRating }
-						],
+						data: shown('power')
+							? [
+									{ x: Math.min(0, ...xs), y: c.motorRating },
+									{ x: Math.max(...xs), y: c.motorRating }
+								]
+							: [],
 						spanDrawnFlows: true,
 						yAxisID: 'yPower',
 						borderColor: INK,
@@ -974,6 +1101,7 @@ export function panelHeights(
 
 /** A stacked y scale as `panelFloors` reads and moves it: the parts of Chart.js's Scale, public. */
 interface StackedScale {
+	id: string;
 	top: number;
 	bottom: number;
 	height: number;
@@ -999,30 +1127,55 @@ interface StackedScale {
  * font with the chart's context), and each scale configured for its new extent, so its ticks,
  * grid, title and data follow it; Chart.js reads the boxes' extents only when it draws. Where every
  * panel is as tall as its floor, nothing moves.
+ *
+ * On screen (owner, 2026-12-20: the panels opened and folded inside the chart) the plugin's
+ * `fixed` gives some panels their height in px, the open panels below the head and the folded
+ * panels' strips, and the others (the head) share the rest by their weights, so opening or folding
+ * one moves nothing above it: the canvas grows or shrinks by that panel's height alone
+ * (chartHeightRem).
  */
+/** A stacked panel's floor: its rotated title's length and PANEL_TITLE_CLEAR (px; LO-OWNER-1). */
+function titleFloor(chart: ChartInstance, s: StackedScale): number {
+	const { title } = s.options;
+	if (!title.display) return PANEL_TITLE_CLEAR;
+	const { ctx } = chart;
+	ctx.font = canvasFont(title.font, chart.options.font as FontSpec | undefined).string;
+	const lines = Array.isArray(title.text) ? title.text : [title.text ?? ''];
+	return Math.max(0, ...lines.map((l) => ctx.measureText(String(l)).width)) + PANEL_TITLE_CLEAR;
+}
+
 const panelFloors: Plugin = {
 	id: 'panelFloors',
-	afterLayout(chart) {
+	afterLayout(chart, _args, options: { fixed?: Readonly<Record<string, number>> }) {
 		const panels = (Object.values(chart.scales) as unknown as StackedScale[])
 			.filter((s) => s.options.stack && s.options.display !== false && !s.isHorizontal())
 			.sort((a, b) => a.top - b.top);
 		if (panels.length < 2) return;
 		const { ctx } = chart;
 		const font = ctx.font;
-		const floors = panels.map((s) => {
-			const { title } = s.options;
-			if (!title.display) return PANEL_TITLE_CLEAR;
-			ctx.font = canvasFont(title.font, chart.options.font as FontSpec | undefined).string;
-			const lines = Array.isArray(title.text) ? title.text : [title.text ?? ''];
-			return Math.max(0, ...lines.map((l) => ctx.measureText(String(l)).width)) + PANEL_TITLE_CLEAR;
-		});
+		const floors = panels.map((s) => titleFloor(chart, s));
 		ctx.font = font;
-		if (panels.every((s, i) => s.height >= floors[i]! - 1e-6)) return;
-		const heights = panelHeights(
-			panels.reduce((sum, s) => sum + s.height, 0),
-			panels.map((s) => s.options.stackWeight ?? 1),
-			floors
-		);
+		const fixed = options?.fixed ?? {};
+		const held = panels.map((s) => fixed[s.id]);
+		const total = panels.reduce((sum, s) => sum + s.height, 0);
+		let heights: number[];
+		if (held.some((h) => h !== undefined)) {
+			const free = panels.flatMap((_, i) => (held[i] === undefined ? [i] : []));
+			const rest = total - held.reduce<number>((sum, h) => sum + (h ?? 0), 0);
+			const shared = panelHeights(
+				Math.max(0, rest),
+				free.map((i) => panels[i]!.options.stackWeight ?? 1),
+				free.map((i) => floors[i]!)
+			);
+			heights = held.map((h, i) => h ?? shared[free.indexOf(i)]!);
+		} else {
+			if (panels.every((s, i) => s.height >= floors[i]! - 1e-6)) return;
+			heights = panelHeights(
+				total,
+				panels.map((s) => s.options.stackWeight ?? 1),
+				floors
+			);
+		}
 		let top = panels[0]!.top;
 		panels.forEach((s, i) => {
 			s.top = top;
@@ -1034,13 +1187,122 @@ const panelFloors: Plugin = {
 	}
 };
 
+/** A y axis's panel, by its id (PANEL_AXES). */
+function panelOf(id: string): PanelKey | undefined {
+	return (Object.keys(PANEL_AXES) as PanelKey[]).find((key) => PANEL_AXES[key].id === id);
+}
+
+/**
+ * Tells `onpanels` where the panels went after each layout on screen (PanelsLaid), once
+ * panelFloors has moved them, only when that changed (a hover draws the chart again, never lays it
+ * out anew, but a resize does).
+ */
+function panelsReport(onpanels: (laid: PanelsLaid) => void): Plugin<'line'> {
+	let last = '';
+	return {
+		id: 'panelsReport',
+		afterLayout(chart) {
+			const { chartArea } = chart;
+			const scales = Object.values(chart.scales) as unknown as (StackedScale & {
+				left: number;
+			})[];
+			const panels = scales
+				.filter((s) => !s.isHorizontal() && panelOf(s.id))
+				.sort((a, b) => a.top - b.top)
+				.map((s) => ({
+					key: panelOf(s.id)!,
+					top: s.top,
+					bottom: s.bottom,
+					folded: (s.options as { ticks?: { display?: boolean } }).ticks?.display === false
+				}));
+			// (a drawing has a context to measure with; a test's laid-out chart may have none)
+			const font = chart.ctx?.font;
+			const floors = (
+				!chart.ctx
+					? {}
+					: Object.fromEntries(
+							scales
+								.filter((s) => !s.isHorizontal() && panelOf(s.id) && s.options.stack)
+								.filter(
+									(s) => (s.options as { ticks?: { display?: boolean } }).ticks?.display !== false
+								)
+								.map((s) => [
+									panelOf(s.id)!,
+									Math.ceil(titleFloor(chart as unknown as ChartInstance, s))
+								])
+						)
+			) as Partial<Record<PanelKey, number>>;
+			if (chart.ctx) chart.ctx.font = font!;
+			const laid: PanelsLaid = {
+				height: chart.height,
+				floors,
+				plot: {
+					left: chartArea.left,
+					top: chartArea.top,
+					right: chartArea.right,
+					bottom: chartArea.bottom
+				},
+				gutter: chart.width - chartArea.right >= readingGutter(chart.width) - 1,
+				panels
+			};
+			const text = JSON.stringify(laid);
+			if (text === last) return;
+			last = text;
+			onpanels(laid);
+		}
+	};
+}
+
+/**
+ * The folded panels' strips (owner, 2026-12-20): each a band across the plot in the softest
+ * fill, a hairline at its top and foot, under its faint curves, so it reads as a panel closed in
+ * place; the flow axis's grid is not drawn through it.
+ */
+function stripBands(ids: readonly string[]): Plugin<'line'> {
+	return {
+		id: 'stripBands',
+		beforeDatasetsDraw(chart) {
+			if (!ids.length) return;
+			const { ctx, chartArea, scales } = chart;
+			ctx.save();
+			for (const id of ids) {
+				const axis = scales[id];
+				if (!axis) continue;
+				ctx.fillStyle = STRIP_FILL;
+				ctx.fillRect(
+					chartArea.left,
+					axis.top,
+					chartArea.right - chartArea.left,
+					axis.bottom - axis.top
+				);
+				ctx.strokeStyle = CHART_COLORS.grid;
+				ctx.lineWidth = 1;
+				ctx.setLineDash([]);
+				ctx.beginPath();
+				for (const y of [axis.top + 0.5, axis.bottom - 0.5]) {
+					ctx.moveTo(chartArea.left, y);
+					ctx.lineTo(chartArea.right, y);
+				}
+				ctx.stroke();
+			}
+			ctx.restore();
+		}
+	};
+}
+
 /**
  * The panels below the head (proposal pump-chart.md §4.2), for those shown: efficiency and shaft
  * power in the pump's colour (they are the pump's curves), NPSHr in the pump's colour and NPSHa
  * in the system's (it is the system's), each duty value in the operating point's ink; a duty
- * held at the efficiency curve's end value is hollow.
+ * held at the efficiency curve's end value is hollow. A folded panel's curves are drawn in its
+ * strip, thin and faint, a preview of what opening it shows (owner, 2026-12-20), without its duty
+ * dots.
  */
-function lowerDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
+function lowerDatasets(
+	d: PumpChartData,
+	shown: (key: PanelKey) => boolean,
+	folded: (key: PanelKey) => boolean = () => false
+) {
 	const { pump: PUMP, system: SYSTEM, ink: INK } = CHART_COLORS;
 	const line = (label: string, data: ChartDatum[], yAxisID: string, color: string) => ({
 		label,
@@ -1051,7 +1313,8 @@ function lowerDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 		borderWidth: 2,
 		pointRadius: 0,
 		pointHitRadius: 6,
-		spanGaps: false
+		spanGaps: false,
+		panelLine: true
 	});
 	const dot = (label: string, point: ChartPoint, yAxisID: string, hollow = false) => ({
 		label,
@@ -1069,7 +1332,25 @@ function lowerDatasets(d: PumpChartData, shown: (key: PanelKey) => boolean) {
 	const e = shown('efficiency') ? d.efficiency : null;
 	const p = shown('power') ? d.power : null;
 	const n = shown('npsh') ? d.npsh : null;
+	const faint = (label: string, data: ChartDatum[], yAxisID: string, dash?: number[]) => ({
+		...line(label, data, yAxisID, STRIP_INK),
+		borderWidth: 1.25,
+		pointHitRadius: 0,
+		strip: true,
+		...(dash ? { borderDash: dash } : {})
+	});
+	const strips = [
+		...(folded('efficiency') && d.efficiency
+			? [faint('Efficiency', d.efficiency.curve, 'yEfficiency')]
+			: []),
+		...(folded('power') && d.power ? [faint('Shaft power', d.power.curve, 'yPower')] : []),
+		...(folded('npsh') && d.npsh?.required
+			? [faint('NPSHr', d.npsh.required, 'yNpsh', [4, 2])]
+			: []),
+		...(folded('npsh') && d.npsh?.available ? [faint('NPSHa', d.npsh.available, 'yNpsh')] : [])
+	];
 	return [
+		...strips,
 		...(e ? [line('Efficiency', e.curve, 'yEfficiency', PUMP)] : []),
 		...(e?.duty ? [dot('Efficiency at the duty', e.duty, 'yEfficiency', e.held)] : []),
 		...(p ? [line('Shaft power', p.curve, 'yPower', PUMP)] : []),
@@ -1100,7 +1381,11 @@ export function pumpChartConfig(
 		format,
 		forImage = false,
 		panels = ['head'],
+		folded = [],
+		panelPx,
+		onpanels,
 		cursor,
+		cursorReading,
 		speedRange = false,
 		checks = false,
 		compactLabels = false,
@@ -1110,6 +1395,11 @@ export function pumpChartConfig(
 	}: PumpChartConfigOptions
 ): PumpChartConfig {
 	const shown = (key: PanelKey) => panels.includes(key);
+	/** The panels drawn as a strip: folded, on screen, and not open (never the head). */
+	const strips = forImage ? [] : folded.filter((key) => key !== 'head' && !shown(key));
+	const isStrip = (key: PanelKey) => strips.includes(key);
+	/** The head stands with other panels, open or folded, one under another. */
+	const stacked = panels.length + strips.length > 1;
 	const {
 		pump: PUMP,
 		system: SYSTEM,
@@ -1139,7 +1429,8 @@ export function pumpChartConfig(
 			backgroundColor: PUMP,
 			borderWidth: 2,
 			pointRadius: 0,
-			pointHitRadius: 6
+			pointHitRadius: 6,
+			readLine: true
 		},
 		...(d.extrapolated.length
 			? [
@@ -1153,7 +1444,8 @@ export function pumpChartConfig(
 						borderDash: [6, 4],
 						pointRadius: 0,
 						pointHitRadius: 6,
-						spanGaps: false
+						spanGaps: false,
+						readLine: true
 					}
 				]
 			: []),
@@ -1172,7 +1464,8 @@ export function pumpChartConfig(
 						pointRadius: 0,
 						pointHitRadius: 6,
 						// A point without a solution is a gap, never bridged.
-						spanGaps: false
+						spanGaps: false,
+						readLine: true
 					}
 				]
 			: []),
@@ -1211,8 +1504,8 @@ export function pumpChartConfig(
 				]
 			: []),
 		...factDatasets(d, shown, speedRange),
-		...lowerDatasets(d, shown),
-		...(checks ? checkDatasets(d, shown) : []),
+		...lowerDatasets(d, shown, isStrip),
+		...(checks ? checkDatasets(d, shown, isStrip) : []),
 		...cases.flatMap((c) => [
 			...(c.curve
 				? [
@@ -1412,7 +1705,9 @@ export function pumpChartConfig(
 			ctx.restore();
 		}
 	};
-	// A vertical line at the duty through every panel, and the readout's flow (dashed).
+	// A vertical line at the duty through every panel, and the readout's flow (dashed); with the
+	// reading, each panel's values stacked in its top-right corner and a dot on each line at the
+	// cursor.
 	const lines: Plugin<'line'> = {
 		id: 'flowLines',
 		afterDatasetsDraw(chart) {
@@ -1432,9 +1727,104 @@ export function pumpChartConfig(
 				ctx.stroke();
 				ctx.restore();
 			};
-			if (d.operating && panels.length > 1) draw(d.operating.x, INK, [2, 3]);
+			if (d.operating && stacked) draw(d.operating.x, INK, [2, 3]);
 			const at = cursor?.();
 			if (at !== null && at !== undefined) draw(at, SLATE, [4, 3]);
+			const reading = forImage ? null : cursorReading?.();
+			if (!reading) return;
+			const px = at === null || at === undefined ? NaN : scale.getPixelForValue(at);
+			const dots = reading.atCursor && px >= chartArea.left && px <= chartArea.right;
+			// The values in a fixed place beside the plot (owner, 2026-12-20: "put the dynamic numbers
+			// on the top right, and stack them vertical", "add margin to the right side of the chart
+			// for the dynamic data", then "a refined, thoughtful appearance"): one column, no boxes,
+			// each panel's rows starting level with its top, every row alike: its line's short swatch
+			// and its name in the muted ink on the left, its value right-aligned in the ink; the flow
+			// read and its share of the BEP's head the column, over a hairline. The column stands
+			// beside the plot on a phone too ("even on a narrow screen"); a canvas without the margin
+			// (the image) draws no reading.
+			const width = (chart as { width?: number }).width ?? chartArea.right;
+			const gutter = readingGutter(width);
+			if (width - chartArea.right < gutter - 1) return;
+			// On a phone's narrower column, the rows smaller and tighter (READING_GUTTER_NARROW).
+			const narrow = gutter < READING_GUTTER;
+			const rowH = narrow ? 15 : 17;
+			const swatchW = narrow ? 8 : 10;
+			const nameAt = swatchW + (narrow ? 4 : 5);
+			const nameFont = `${narrow ? 10 : 11}px system-ui, sans-serif`;
+			const valueFont = `500 ${narrow ? 11 : 12}px system-ui, sans-serif`;
+			const flowFont = `600 ${narrow ? 12 : 13}px system-ui, sans-serif`;
+			ctx.save();
+			ctx.textBaseline = 'middle';
+			const row = (item: ReadingItem, left: number, right: number, mid: number) => {
+				if (item.color) {
+					ctx.strokeStyle = item.color;
+					ctx.lineWidth = 2;
+					ctx.setLineDash(item.dash ? [...item.dash] : []);
+					ctx.beginPath();
+					ctx.moveTo(left, mid);
+					ctx.lineTo(left + swatchW, mid);
+					ctx.stroke();
+				}
+				ctx.textAlign = 'left';
+				ctx.font = nameFont;
+				ctx.fillStyle = SLATE;
+				ctx.fillText(item.label, left + nameAt, mid);
+				ctx.textAlign = 'right';
+				ctx.font = valueFont;
+				ctx.fillStyle = INK;
+				ctx.fillText(item.text, right, mid);
+			};
+			for (const panel of reading.panels) {
+				const axis = scales[panel.axis];
+				if (!axis) continue;
+				const head = panel.axis === 'y';
+				const items = panel.items;
+				const note = head && reading.note ? reading.note : null;
+				const left = chartArea.right + (narrow ? 8 : 14);
+				const right = width - (narrow ? 2 : 6);
+				let mid = axis.top + rowH / 2;
+				if (head) {
+					ctx.textAlign = 'left';
+					ctx.font = flowFont;
+					ctx.fillStyle = INK;
+					ctx.fillText(reading.flow, left, mid);
+					mid += rowH;
+					if (note) {
+						ctx.font = nameFont;
+						ctx.fillStyle = SLATE;
+						ctx.fillText(note, left, mid - 2);
+						mid += rowH - 2;
+					}
+					ctx.strokeStyle = GRID;
+					ctx.lineWidth = 1;
+					ctx.setLineDash([]);
+					ctx.beginPath();
+					ctx.moveTo(left, mid - rowH / 2 + 2);
+					ctx.lineTo(right, mid - rowH / 2 + 2);
+					ctx.stroke();
+					mid += 4;
+				}
+				for (const item of items) {
+					row(item, left, right, mid);
+					mid += rowH;
+				}
+				// A dot on each line at the cursor; the duty has its own marks.
+				if (!dots) continue;
+				for (const item of panel.items) {
+					if (item.y === null || !item.color) continue;
+					const py = axis.getPixelForValue(item.y);
+					if (!Number.isFinite(py) || py < axis.top - 1 || py > axis.bottom + 1) continue;
+					ctx.setLineDash([]);
+					ctx.beginPath();
+					ctx.arc(px, py, 4, 0, 2 * Math.PI);
+					ctx.fillStyle = item.color;
+					ctx.fill();
+					ctx.strokeStyle = SURFACE;
+					ctx.lineWidth = 1.5;
+					ctx.stroke();
+				}
+			}
+			ctx.restore();
 		}
 	};
 	// The design checks' regions under the curves on the head panel, and the minimum flow
@@ -1511,11 +1901,13 @@ export function pumpChartConfig(
 	};
 	const yScale = (key: PanelKey, title: string) => ({
 		type: 'linear' as const,
-		beginAtZero: true,
+		// The head axis starts at the nice tick at or below its least value, not at zero (owner,
+		// 2026-12-20): a band below the curves holds nothing. The panels below keep zero.
+		beginAtZero: key !== 'head',
 		title: { display: true, text: title, color: TEXT, ...font(15) },
 		grid: { color: GRID },
 		ticks: { color: TEXT, ...(key === 'head' ? {} : { maxTicksLimit: 4 }), ...font(14) },
-		...(panels.length > 1
+		...(stacked
 			? {
 					stack: 'panels',
 					stackWeight: PANEL_AXES[key].weight,
@@ -1524,28 +1916,66 @@ export function pumpChartConfig(
 				}
 			: {})
 	});
-	// Chart.js stacks axes in the order given from the bottom up: the head panel goes last.
-	const lowerScales = [...panels]
-		.filter((key) => key !== 'head')
+	/**
+	 * A folded panel's strip (owner, 2026-12-20): in the stack at its place, with no ticks, grid,
+	 * border or title, its height set by panelFloors' `fixed`; its curves fill it from their least
+	 * to their greatest value (not from zero, so their shape shows), a little clear of its edges.
+	 */
+	const stripScale = () => ({
+		type: 'linear' as const,
+		beginAtZero: false,
+		grace: '25%',
+		title: { display: false },
+		grid: { display: false },
+		border: { display: false },
+		ticks: { display: false },
+		stack: 'panels',
+		stackWeight: 0.01
+	});
+	// Chart.js stacks axes in the order given from the bottom up: the head panel goes last. The
+	// panels below it keep their order (proposal pump-chart.md §4.1), open or folded.
+	const lowerScales = (['efficiency', 'power', 'npsh'] as const)
+		.filter((key) => shown(key) || isStrip(key))
 		.reverse()
 		.map((key) => [
 			PANEL_AXES[key].id,
-			yScale(
-				key,
-				key === 'efficiency'
-					? 'η (%)'
-					: key === 'power'
-						? `P (${d.powerUnit})`
-						: `NPSH (${d.headUnit})`
-			)
+			isStrip(key)
+				? stripScale()
+				: yScale(
+						key,
+						key === 'efficiency'
+							? 'η (%)'
+							: key === 'power'
+								? `P (${d.powerUnit})`
+								: `NPSH (${d.headUnit})`
+					)
 		]);
-	/** A dataset the legend lists: not a lower panel's duty dot, which repeats the operating point's. */
-	const listed = (i: number) => !(drawnSets[i] as { duty?: boolean } | undefined)?.duty;
+	/** On screen, each open panel below the head and each strip at its own height (px). */
+	const fixed: Record<string, number> = {};
+	if (panelPx && !forImage)
+		for (const [id] of lowerScales as [string, unknown][]) {
+			fixed[id] = isStrip(panelOf(id)!)
+				? panelPx.strip
+				: (panelPx.panels[panelOf(id)!] ?? panelPx.strip);
+		}
+	/**
+	 * A dataset the legend lists: not a lower panel's duty dot, which repeats the operating point's;
+	 * on screen not a lower panel's line either, which the reading rows name with its swatch (owner,
+	 * 2026-12-20, the design review's item 2); the image, which has no rows, lists them.
+	 */
+	const listed = (i: number) => {
+		const set = drawnSets[i] as { duty?: boolean; panelLine?: boolean } | undefined;
+		return !set?.duty && (forImage || !set?.panelLine);
+	};
 	return {
 		type: 'line',
 		// panelFloors moves the panels after the layout, before anything is drawn on them.
 		plugins: [
+			// The reading's margin right of the plot, on every canvas on screen (READING_GUTTER).
+			...(!forImage && cursorReading ? [readingMargin] : []),
 			panelFloors,
+			...(onpanels ? [panelsReport(onpanels)] : []),
+			stripBands(strips.map((key) => PANEL_AXES[key].id)),
 			// First, so each ray is drawn right after its line (open-defects-2.md C1).
 			systemRays(onrays),
 			checkMarks,
@@ -1561,6 +1991,11 @@ export function pumpChartConfig(
 			...(forImage ? { devicePixelRatio: 2, events: [] } : {}),
 			parsing: false,
 			interaction: { mode: 'nearest', intersect: false },
+			// On screen no line's sample grows under the pointer (owner, 2026-12-20: "there are two
+			// sets of snapping trackers ... eliminate the less granular snapping"): the reading's
+			// dots follow the cursor at any flow; the marks (the duty, the BEP, the rings) keep their
+			// own hover radius.
+			...(forImage ? {} : { elements: { point: { hoverRadius: 0 } } }),
 			scales: {
 				x: {
 					type: 'linear',
@@ -1575,6 +2010,7 @@ export function pumpChartConfig(
 				y: yScale('head', `Head (${d.headUnit})`)
 			},
 			plugins: {
+				...({ panelFloors: { fixed } } as object),
 				legend: {
 					position: 'bottom',
 					// A collapsed entry toggles all its datasets (leftover L17; critique CR-ENG-2).
@@ -1583,6 +2019,9 @@ export function pumpChartConfig(
 						color: CHART_COLORS.legend,
 						usePointStyle: true,
 						boxHeight: 12,
+						// On screen, rows 24 px apart and entries 12 px apart, so each entry's button over it is
+						// 24 px tall without touching the next (WCAG 2.5.8, target size; owner, 2026-12-20).
+						...(forImage ? {} : { padding: 12 }),
 						// The panels' duty dots repeat the operating point's entry.
 						filter: (item) => listed(item.datasetIndex ?? -1),
 						...font(14),
@@ -1632,6 +2071,19 @@ export function pumpChartConfig(
 				tooltip: forImage
 					? { enabled: false }
 					: {
+							// The lines that the cursor reading labels on the canvas get no tooltip while it shows: it
+							// would cover those labels and repeat them. The marks (the duty, the BEP, the shutoff dash)
+							// and the other cases' curves keep theirs (docs/ui-guide.md, the pump chart's reading).
+							filter: (item) => {
+								const set = item.dataset as {
+									readLine?: boolean;
+									panelLine?: boolean;
+									strip?: boolean;
+								};
+								// A strip's faint preview gets none: opening its panel shows the curve.
+								if (set.strip) return false;
+								return !(cursorReading?.() && (set.readLine || set.panelLine));
+							},
 							callbacks: {
 								label: (item) => {
 									const p = item.raw as ChartDatum;

@@ -642,7 +642,7 @@ test('a system curve where any head holds at its flow is drawn across the plot, 
 					)
 		);
 		await expect(chart.locator('[data-pump-readout]')).toContainText(
-			bound === 'both' ? 'System head any' : `System head ≤ ${open} m`
+			bound === 'both' ? 'System any' : `System ≤ ${open} m`
 		);
 		// Shown once, it stays shown for the next project (this browser remembers it).
 		const show = chart.getByRole('button', { name: 'Show data table of the pump chart' });

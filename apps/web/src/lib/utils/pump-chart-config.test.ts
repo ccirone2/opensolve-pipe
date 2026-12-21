@@ -22,7 +22,12 @@ import {
 	GROUP_SYSTEM_CURVE_LABEL,
 	GROUP_SYSTEM_TAG,
 	type CurveLabelsDrawn,
-	type SystemRayDrawn
+	type SystemRayDrawn,
+	type CursorReading,
+	READING_GUTTER,
+	READING_GUTTER_NARROW,
+	READING_GUTTER_WIDE_FROM,
+	readingGutter
 } from './pump-chart-config';
 import type { Chart as ChartInstance, LegendItem } from 'chart.js';
 import {
@@ -1196,18 +1201,26 @@ describe('the pump chart’s legend draws each line in its dataset’s dashes (l
 				'Minimum flow (dash-dot)',
 				'Pump curve, extrapolated (dashed)',
 				'NPSHa required by the check (dotted)',
-				'NPSHr',
 				'System curve, case 2',
 				'Pump curve at 100 % speed',
 				'System curve'
 			];
 			expect(legend.items.map((i) => i.text)).toEqual(expect.arrayContaining(named));
+			// The lower panels' lines are listed in the image only: on screen the reading rows name
+			// them, each with its swatch (owner, 2026-12-20, the design review's item 2).
+			// (This system curve carries no NPSHa, so there is no NPSHa line.)
+			const panelLines = ['Efficiency', 'Shaft power', 'NPSHr'];
+			for (const text of panelLines)
+				expect(
+					legend.items.some((i) => i.text === text),
+					`${text}, forImage ${forImage}`
+				).toBe(forImage);
 			const dash = (text: string) => legend.items.find((i) => i.text === text)!.lineDash;
 			expect(dash('Motor rated power (dashed)'), `forImage ${forImage}`).toEqual([6, 3]);
 			expect(dash('Minimum flow (dash-dot)')).toEqual([8, 3, 2, 3]);
 			expect(dash('Pump curve, extrapolated (dashed)')).toEqual([6, 4]);
 			expect(dash('NPSHa required by the check (dotted)')).toEqual([2, 2]);
-			expect(dash('NPSHr')).toEqual([8, 3]);
+			if (forImage) expect(dash('NPSHr')).toEqual([8, 3]);
 			expect(dash('System curve, case 2')).toEqual([2, 3]);
 			// A solid curve stays solid.
 			expect(dash('Pump curve at 100 % speed')).toEqual([]);
@@ -1806,6 +1819,31 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 		return { chart, strokes };
 	};
 
+	it('starts the head axis at the nice tick at or below its least value, the panels at zero', () => {
+		const { data } = single();
+		const config = pumpChartConfig(data, [], {
+			speedText: '100 % speed',
+			legendLabels,
+			format,
+			panels: ['head', 'efficiency', 'power']
+		});
+		const { chart } = drawn(config);
+		const least = Math.min(
+			...chart.data.datasets
+				.filter((ds) => (ds as { yAxisID?: string }).yAxisID === 'y')
+				.flatMap((ds) => (ds.data as ({ y: number | null } | null)[]).map((p) => p?.y ?? Infinity))
+		);
+		const head = chart.scales.y!;
+		const step = head.ticks[1]!.value - head.ticks[0]!.value;
+		// The owner, 2026-12-20: no empty band below the curves.
+		expect(least).toBeGreaterThan(step);
+		expect(head.min).toBeLessThanOrEqual(least);
+		expect(head.min).toBeGreaterThan(least - step);
+		expect(head.min).toBeGreaterThan(0);
+		expect(chart.scales.yEfficiency!.min).toBe(0);
+		expect(chart.scales.yPower!.min).toBe(0);
+	});
+
 	it('draws the ray from its foot to the top of the head axis, never into the panels below', () => {
 		const { data } = single();
 		expect(data.systemRays).toHaveLength(1);
@@ -2144,5 +2182,265 @@ describe('the system curve’s vertical part on the canvas (open-defects-2.md C1
 		} finally {
 			chart.destroy();
 		}
+	});
+});
+
+// The values beside the cursor (owner, 2026-12-20: "you cant see the pump curve and the data at the
+// same time"): the readout drawn on the canvas, a dot on each line, a label beside it, stacked in
+// its panel, and the flow at the line's foot. The values are made-up test inputs.
+describe('the reading on the pump chart, in a column beside the plot', () => {
+	function recording() {
+		const texts: { text: string; x: number; y: number; align: string; font: string }[] = [];
+		const dots: { x: number; y: number; color: unknown }[] = [];
+		const cards: { x: number; y: number; w: number; h: number }[] = [];
+		const moves: { x: number; y: number }[] = [];
+		let pending: { x: number; y: number } | null = null;
+		const ctx = {
+			strokeStyle: '' as unknown,
+			fillStyle: '' as unknown,
+			lineWidth: 1,
+			font: '',
+			textBaseline: '',
+			textAlign: 'left',
+			save() {},
+			restore() {},
+			setLineDash() {},
+			beginPath() {
+				pending = null;
+			},
+			moveTo(x: number, y: number) {
+				moves.push({ x, y });
+			},
+			lineTo() {},
+			stroke() {},
+			arc(x: number, y: number) {
+				pending = { x, y };
+			},
+			roundRect(x: number, y: number, w: number, h: number) {
+				cards.push({ x, y, w, h });
+			},
+			fill() {
+				if (pending) dots.push({ ...pending, color: ctx.fillStyle });
+			},
+			fillText(text: string, x: number, y: number) {
+				texts.push({ text, x, y, align: ctx.textAlign, font: ctx.font });
+			},
+			measureText: (text: string) => ({ width: text.length * 6 })
+		};
+		return { ctx, texts, dots, cards, moves };
+	}
+	const scalesFor = () => ({
+		x: { getPixelForValue: (v: number) => v * 20 },
+		// The head panel 0 to 400 px for 0 to 40 m; efficiency 420 to 600 px for 0 to 100 %.
+		y: { top: 0, bottom: 400, getPixelForValue: (v: number) => 400 - v * 10 },
+		yEfficiency: { top: 420, bottom: 600, getPixelForValue: (v: number) => 600 - v * 1.8 }
+	});
+	const draw = (
+		reading: CursorReading | null,
+		at: number | null,
+		forImage = false,
+		width?: number
+	) => {
+		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+			speedText: '100 % speed',
+			legendLabels: () => [],
+			format: (v: number) => formatNumber(v, 4),
+			panels: ['head', 'efficiency'],
+			forImage,
+			cursor: () => at,
+			cursorReading: () => reading
+		});
+		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		const rec = recording();
+		const chart = {
+			ctx: rec.ctx,
+			width,
+			chartArea: { left: 0, right: 1000, top: 0, bottom: 600 },
+			scales: scalesFor()
+		};
+		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)(chart);
+		return rec;
+	};
+	const reading = (atCursor: boolean): CursorReading => ({
+		flow: '10 L/s',
+		note: '121 % of BEP',
+		atCursor,
+		panels: [
+			{
+				axis: 'y',
+				items: [
+					{ label: 'Pump', text: '28 m', y: 28, color: '#2a78d6' },
+					{ label: 'System', text: '27.5 m', y: 27.5, color: '#eb6834' }
+				]
+			},
+			{
+				axis: 'yEfficiency',
+				items: [
+					{ label: 'Efficiency', text: '50 %', y: 50, color: '#2a78d6' },
+					// A derived value: a row of its own, with no swatch and no dot.
+					{ label: 'Margin', text: '1 m', y: null }
+				]
+			},
+			// No NPSH panel on this chart: its values are not drawn.
+			{ axis: 'yNpsh', items: [{ label: 'NPSHr', text: '3 m', y: 3, color: '#2a78d6' }] }
+		]
+	});
+	/** The margin's column: the plot to 1,000 px, then READING_GUTTER. */
+	const inColumn = (atCursor = false) =>
+		draw(reading(atCursor), atCursor ? 10 : null, false, 1000 + READING_GUTTER);
+
+	it('heads the column with the flow and its share of the BEP’s, over a hairline', () => {
+		const { texts, moves } = inColumn();
+		expect(texts.slice(0, 2)).toMatchObject([
+			{ text: '10 L/s', x: 1014, y: 8.5, align: 'left' },
+			{ text: '121 % of BEP', x: 1014, y: 23.5, align: 'left' }
+		]);
+		// The hairline under them, across the column.
+		expect(moves).toContainEqual({ x: 1014, y: 34 });
+	});
+
+	it('gives every value a row alike: its name on the left, its value right-aligned', () => {
+		const { texts } = inColumn();
+		const rows = texts.slice(2);
+		expect(rows.map((t) => [t.text, t.x, t.y, t.align])).toEqual([
+			['Pump', 1029, 44.5, 'left'],
+			['28 m', 1142, 44.5, 'right'],
+			['System', 1029, 61.5, 'left'],
+			['27.5 m', 1142, 61.5, 'right'],
+			// Each panel's rows start level with its top.
+			['Efficiency', 1029, 428.5, 'left'],
+			['50 %', 1142, 428.5, 'right'],
+			['Margin', 1029, 445.5, 'left'],
+			['1 m', 1142, 445.5, 'right']
+		]);
+		// No card in the column.
+		expect(inColumn().cards).toEqual([]);
+	});
+
+	it('draws a dot on each line at the cursor, none for a derived value or at the duty', () => {
+		expect(inColumn(true).dots).toEqual([
+			{ x: 200, y: 120, color: '#2a78d6' },
+			{ x: 200, y: 125, color: '#eb6834' },
+			{ x: 200, y: 510, color: '#2a78d6' }
+		]);
+		expect(inColumn(false).dots).toEqual([]);
+	});
+
+	it('draws no reading on a canvas without the margin (the image’s), and no card', () => {
+		const { texts, dots, cards } = draw(reading(true), 10);
+		expect(texts).toEqual([]);
+		expect(dots).toEqual([]);
+		expect(cards).toEqual([]);
+	});
+
+	it('keeps the margin on every canvas on screen, a phone’s too, never in the image', () => {
+		// The owner, 2026-12-20: "try making the dynamic data on the right … even on a narrow
+		// screen"; the cards in each panel's corner are gone.
+		const configOf = (forImage: boolean) =>
+			pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+				speedText: '100 % speed',
+				legendLabels: () => [],
+				format: (v: number) => formatNumber(v, 4),
+				forImage,
+				cursorReading: () => null
+			});
+		const margin = configOf(false).plugins!.find((p) => p.id === 'readingMargin')!;
+		// A box of its own beside the chart area, not layout padding, so the legend keeps the
+		// canvas's whole width.
+		expect(configOf(false).options!.layout).toBeUndefined();
+		const boxOn = (width: number) => {
+			const chart = {
+				width,
+				boxes: [] as {
+					width: number;
+					fullSize: boolean;
+					position: string;
+					update: (w: number, h: number) => void;
+				}[]
+			};
+			(margin.beforeInit as unknown as (c: unknown) => void)(chart);
+			const box = chart.boxes[0]!;
+			box.update(width, 300);
+			return box;
+		};
+		expect(boxOn(READING_GUTTER_WIDE_FROM)).toMatchObject({
+			width: READING_GUTTER,
+			position: 'right',
+			fullSize: false
+		});
+		expect(boxOn(270).width).toBe(READING_GUTTER_NARROW);
+		expect(readingGutter(READING_GUTTER_WIDE_FROM - 1)).toBe(READING_GUTTER_NARROW);
+		expect(configOf(true).plugins!.some((p) => p.id === 'readingMargin')).toBe(false);
+	});
+
+	it('sets the phone’s narrower column smaller and tighter, beside the plot', () => {
+		// A 270 px canvas (a 320 px screen): the plot to 162 px, then READING_GUTTER_NARROW.
+		const rec = recording();
+		const config = pumpChartConfig(pumpChartData(pumpResult(), SI_UNITS, [0, 0.03]), [], {
+			speedText: '100 % speed',
+			legendLabels: () => [],
+			format: (v: number) => formatNumber(v, 4),
+			panels: ['head', 'efficiency'],
+			cursor: () => null,
+			cursorReading: () => reading(false)
+		});
+		const plugin = config.plugins!.find((p) => p.id === 'flowLines')!;
+		(plugin.afterDatasetsDraw as unknown as (c: unknown) => void)({
+			ctx: rec.ctx,
+			width: 270,
+			chartArea: { left: 0, right: 270 - READING_GUTTER_NARROW, top: 0, bottom: 600 },
+			scales: scalesFor()
+		});
+		expect(rec.texts.slice(0, 4).map((t) => [t.text, t.x, t.y, t.align])).toEqual([
+			['10 L/s', 170, 7.5, 'left'],
+			['121 % of BEP', 170, 20.5, 'left'],
+			['Pump', 182, 39.5, 'left'],
+			['28 m', 268, 39.5, 'right']
+		]);
+		expect(rec.cards).toEqual([]);
+	});
+
+	it('draws nothing with nothing to read, and never in the image', () => {
+		expect(draw(null, 10).texts).toEqual([]);
+		expect(draw(reading(true), 10, true).texts).toEqual([]);
+		expect(draw(reading(true), 10, true).dots).toEqual([]);
+	});
+
+	it('gives the lines it labels no tooltip while it shows, and keeps the marks’ tooltips', () => {
+		const tooltipFor = (reading: CursorReading | null) => {
+			const result = pumpResult({
+				efficiencyCurve: [
+					{ flow: 0.004, efficiency: 0.4 },
+					{ flow: 0.012, efficiency: 0.7 },
+					{ flow: 0.02, efficiency: 0.6 }
+				]
+			});
+			const data = pumpChartData(result, SI_UNITS, [0, 0.03], systemCurveResponse());
+			const config = pumpChartConfig(data, [], {
+				speedText: '100 % speed',
+				legendLabels: () => [],
+				format: (v: number) => formatNumber(v, 4),
+				panels: ['head', 'efficiency'],
+				cursor: () => 10,
+				cursorReading: () => reading
+			});
+			const filter = (
+				config.options!.plugins!.tooltip as unknown as {
+					filter: (item: { dataset: object }) => boolean;
+				}
+			).filter;
+			const sets = config.data.datasets as { label?: string }[];
+			return (label: string) => filter({ dataset: sets.find((s) => s.label === label)! });
+		};
+		const showing = tooltipFor(reading(true));
+		expect(showing('Pump curve at 100 % speed')).toBe(false);
+		expect(showing('System curve')).toBe(false);
+		expect(showing('Efficiency')).toBe(false);
+		expect(showing('Operating point')).toBe(true);
+		expect(showing('Efficiency at the duty')).toBe(true);
+		// With nothing to read, every line keeps its tooltip.
+		const none = tooltipFor(null);
+		expect(none('Pump curve at 100 % speed')).toBe(true);
+		expect(none('Efficiency')).toBe(true);
 	});
 });

@@ -51,3 +51,26 @@ export const CHART_MARKS: {
 export function memberMark(color: string, held = false): ChartMark {
 	return held ? { ...CHART_MARKS.held, stroke: color } : { ...CHART_MARKS.member, fill: color };
 }
+
+/** A line's swatch on the page: its colour and its dashes (px, as the canvas draws them). */
+export interface LineSwatch {
+	color: string;
+	dash?: readonly number[];
+}
+
+/**
+ * The pump chart's lines as the reading rows show them (owner, 2026-12-20, the design review's
+ * item 1): a swatch beside each value, so a value is tied to the line it reads; the colours are
+ * pump-chart-config.ts CHART_COLORS pump and system, the NPSHr line dashed 8 3 as drawn
+ * (chart-marks.test.ts holds them to the chart's datasets).
+ */
+export const LINE_SWATCHES: Readonly<
+	Record<'pump' | 'system' | 'efficiency' | 'power' | 'npshr' | 'npsha', Readonly<LineSwatch>>
+> = {
+	pump: { color: '#2a78d6' },
+	system: { color: '#eb6834' },
+	efficiency: { color: '#2a78d6' },
+	power: { color: '#2a78d6' },
+	npshr: { color: '#2a78d6', dash: [8, 3] },
+	npsha: { color: '#eb6834' }
+};

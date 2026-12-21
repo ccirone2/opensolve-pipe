@@ -111,14 +111,16 @@ test('lists the checks not met first, and draws their limits on the pump chart',
 		figure.getByText(/^Dashed on the power panel: the motor's rated power, 5.5 kW/)
 	).toBeVisible();
 	await expect(figure.getByRole('img')).toHaveAccessibleName(/with the design checks' limits/);
-	const chip = figure
-		.getByRole('group', { name: 'Show' })
-		.getByRole('button', { name: 'Design checks' });
-	await expect(chip).toHaveAttribute('aria-pressed', 'true');
-	await chip.click();
-	await expect(chip).toHaveAttribute('aria-pressed', 'false');
-	await expect(por).toHaveCount(0);
-	await expect(figure.getByRole('img')).not.toHaveAccessibleName(/design checks/);
+	// No switch for them all (owner, 2026-12-20: the chips gone from the chart): each limit's legend
+	// entry, a button over the canvas legend, hides what it names on the chart and shows it again;
+	// the notes still tell it.
+	const entry = figure.getByRole('button', { name: 'Preferred operating region (POR)' });
+	await expect(entry).toHaveAttribute('aria-pressed', 'true');
+	await entry.click();
+	await expect(entry).toHaveAttribute('aria-pressed', 'false');
+	await expect(por).toBeVisible();
+	await entry.click();
+	await expect(entry).toHaveAttribute('aria-pressed', 'true');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
 		true
 	);

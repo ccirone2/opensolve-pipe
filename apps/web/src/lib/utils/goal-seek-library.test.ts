@@ -16,16 +16,20 @@ import {
 	defaultBounds,
 	draftsOf,
 	entryStart,
+	foundValueTexts,
 	keptByScenarios,
 	newVariable,
 	nowText,
 	toRequest,
 	variableChoices,
+	variableLabel,
 	variableValue,
+	variableView,
+	withCaseKind,
 	type VariableDraft
 } from './goal-seek';
 import { setResistanceSpec, type PipeSizeLookup } from './project-library';
-import { withScenarios } from './scenarios';
+import { caseProject, withScenarios } from './scenarios';
 import { SI_UNITS } from './units';
 
 /** The pipe library of TEST_LIBRARY (carbon steel Sch 40 at NPS 3, 4 and 6). */
@@ -301,5 +305,90 @@ describe('an entry as the variable', () => {
 			}
 		]);
 		expect(keptByScenarios(kept, [found]).map((k) => k.scenarios)).toEqual([['Winter']]);
+	});
+});
+
+/**
+ * A scenario may give the entry another kind of coefficient (its whole coefficient changed), and the
+ * search then varies that kind: the words of the run name the case's, as they do for an equipment
+ * item's Cv or Kv (equipment.test.ts), never the base's.
+ */
+describe('an entry whose kind the scenario changes', () => {
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+	// RS1 is Cv 900 in the base.
+	const project = deepFreeze(
+		withScenarios(libraryProject(), [
+			{
+				id: 'S1',
+				name: 'Winter',
+				overrides: [{ ...RS1, field: 'coefficient', value: { kind: 'Kv', value: 650 } }]
+			}
+		])
+	);
+	const context = { labels: project, sent: project, prefs: SI_UNITS };
+	const variable = { ...RS1, field: 'value', lower: 65, upper: 65000 } as const;
+	const result = {
+		index: 0,
+		variable,
+		value: 700.25,
+		caseValue: 650,
+		override: { ...RS1, field: 'coefficient', value: { kind: 'Kv', value: 700.25 } }
+	};
+
+	it("is named and written by the case's kind in the run's views", () => {
+		const winter = variableView(
+			{ ...context, caseWords: 'scenario Winter', caseId: 'S1' },
+			variable
+		);
+		expect(winter.label).toBe('Resistance entry RS1 “Gate, open” · Kv');
+		expect(winter.text(700.25)).toBe('Kv 700.25');
+		expect(winter.pair(65, 65000)).toEqual(['Kv 65', 'Kv 65000']);
+		const base = variableView({ ...context, caseWords: 'the base case' }, variable);
+		expect([base.label, base.text(700.25)]).toEqual([
+			'Resistance entry RS1 “Gate, open” · Cv',
+			'Cv 700.25'
+		]);
+		// The label names the kind once: a table's heading adds no "(Kv)" to it.
+		expect([winter.unit, base.unit]).toEqual(['', '']);
+	});
+
+	it("reads the case's value in the case's kind", () => {
+		const text = (caseId: string | null, caseValue: number) =>
+			caseValueText({ ...context, caseWords: '', caseId }, {
+				...result,
+				caseValue
+			} as never);
+		expect(text('S1', 650)).toBe('Kv 650');
+		expect(text(null, 900)).toBe('Cv 900');
+	});
+
+	it("names a setup's variable by the case shown, whatever the names project says", () => {
+		const draft = { target: RS1, field: 'value' };
+		expect(variableLabel(project, draft)).toBe('Resistance entry RS1 “Gate, open” · Cv');
+		expect(variableLabel(project, withCaseKind(caseProject(project, 'S1'), draft))).toBe(
+			'Resistance entry RS1 “Gate, open” · Kv'
+		);
+		// An entry the case does not hold is left as it is.
+		const gone = { target: { ...RS1, resistanceId: 'RS9' }, field: 'value' };
+		expect(withCaseKind(project, gone)).toBe(gone);
+	});
+
+	it("names what a scenario keeps by the scenario's own kind", () => {
+		const found: Override = { ...RS1, field: 'value', value: 640 };
+		const both = withScenarios(project, [
+			...project.scenarios!,
+			{ id: 'S2', name: 'Summer', overrides: [{ ...RS1, field: 'value', value: 800 }] }
+		]);
+		expect(keptByScenarios(both, [found])).toEqual([
+			{ label: 'Resistance entry RS1 “Gate, open” Kv', scenarios: ['Winter'] },
+			{ label: 'Resistance entry RS1 “Gate, open” Cv', scenarios: ['Summer'] }
+		]);
+	});
+
+	it('says a value found once, by the kind it was found in', () => {
+		const response = { result: { variables: [result] } } as never;
+		expect(foundValueTexts(response, { ...context, caseId: 'S1' })).toEqual([
+			'Resistance entry RS1 “Gate, open” Kv 700.25'
+		]);
 	});
 });

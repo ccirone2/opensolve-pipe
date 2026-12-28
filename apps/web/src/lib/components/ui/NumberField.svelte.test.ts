@@ -52,6 +52,35 @@ describe('NumberField', () => {
 		expect(input).toHaveAccessibleDescription("Default: the component's elevation.");
 	});
 
+	it('says nothing of its default while it holds a value, and again once it is cleared', async () => {
+		const props = {
+			label: 'Density override',
+			value: 999.5 as number | null,
+			category: 'density' as const,
+			units: SI_UNITS,
+			optional: true,
+			defaultNote: 'Default: the value calculated for the fluid.',
+			onchange: vi.fn()
+		};
+		const { rerender } = render(NumberField, props);
+		const input = screen.getByRole('textbox', { name: /^Density override/ });
+		// "999.5, Default: the value calculated for the fluid." would call the user's value a default.
+		expect(input).toHaveValue('999.5');
+		expect(input).not.toHaveAccessibleDescription();
+		expect(input).not.toHaveAttribute('title');
+		expect(screen.queryByText(/^Default: /)).not.toBeInTheDocument();
+		await rerender({ ...props, value: null });
+		expect(input).toHaveAttribute('placeholder', 'Default');
+		expect(input).toHaveAttribute('title', 'Default: the value calculated for the fluid.');
+		expect(input).toHaveAccessibleDescription('Default: the value calculated for the fluid.');
+		// As it is typed in, before anything is stored: what the field shows is what is described.
+		await fireEvent.input(input, { target: { value: '998' } });
+		expect(input).not.toHaveAccessibleDescription();
+		expect(input).not.toHaveAttribute('title');
+		await fireEvent.input(input, { target: { value: '' } });
+		expect(input).toHaveAccessibleDescription('Default: the value calculated for the fluid.');
+	});
+
 	it('keeps a hint as the only description of a default it already explains, and a compact field unaligned', async () => {
 		render(NumberField, {
 			label: 'Roughness',

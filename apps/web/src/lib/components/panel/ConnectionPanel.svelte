@@ -213,7 +213,7 @@
 						}}
 					/>
 					{#if ENTRY_KINDS.includes(kind)}
-						<div class="grid basis-full gap-3 sm:grid-cols-2">
+						<div class="fields fields-pairs basis-full">
 							<NewComponentFields {kind} units={ws.units} bind:values bind:errors={missing} />
 						</div>
 					{/if}

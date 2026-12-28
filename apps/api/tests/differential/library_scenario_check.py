@@ -37,7 +37,9 @@ connection at 1.03 times B's (skipped where B's flow is within 10⁻⁶ m³/s of
 request is accepted (200: no 400 or 404 for a valid entry variable); (f) the value found lies in
 the bounds; (g) a met result's residual is within its tolerance; (h) the reported override,
 applied as a scenario and solved, gives the goal seek's reported state bit for bit (its JSON with
-``timestamp`` and ``trace`` left out, D16's apply rule).
+``timestamp`` and ``trace`` left out, D16's apply rule); (i) every element that refers to the spec
+carries one goal-seek note, its first, and no other element does (D16: a note on each varied
+element).
 
 Solves run without system curves. The report counts, per profile, the projects, those checked
 and those with nothing lifted, the changes drawn by kind, the outcomes alike in the case and H
@@ -197,6 +199,8 @@ def _outcome(fn: Any) -> tuple[str, Any]:
 
 OPENING = f"Scenario '{SCENARIO_NAME}' (id {SCENARIO_ID}) overrides the base project here:"
 """How the case's scenario note on an element opens (D15's note)."""
+GOAL_OPENING = "Goal seek set "
+"""How a goal seek's note on an element opens (D16's note)."""
 
 
 def without_scenario(state: dict[str, Any]) -> tuple[dict[str, Any], set[str]]:
@@ -254,8 +258,28 @@ def _first_spec_pipe(base: dict[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def goal_note_problems(
+    base: dict[str, Any], variable: dict[str, Any], state: dict[str, Any]
+) -> list[str]:
+    """(i): the elements whose first note, and no other, is the goal seek's are the entry's
+    users."""
+    elements = (state.get("trace") or {}).get("elements") or {}
+    noted: set[str] = set()
+    problems: list[str] = []
+    for eid, element in elements.items():
+        at = [k for k, n in enumerate(element.get("notes", [])) if n.startswith(GOAL_OPENING)]
+        if at:
+            noted.add(eid)
+            if at != [0]:
+                problems.append(f"(i) {eid}: goal-seek notes at {at}")
+    expected = users(base, variable) & set(elements)
+    if noted != expected:
+        problems.append(f"(i) goal-seek notes on {sorted(noted)}, users {sorted(expected)}")
+    return problems
+
+
 def goal_seek_problems(base: dict[str, Any], state: dict[str, Any]) -> tuple[str, list[str]]:
-    """(e) to (h) for one goal seek on B (module docstring); ('skipped', []) where B has no spec
+    """(e) to (i) for one goal seek on B (module docstring); ('skipped', []) where B has no spec
     pipe or its flow there is about 0."""
     found = _first_spec_pipe(base)
     if found is None:
@@ -313,6 +337,8 @@ def goal_seek_problems(base: dict[str, Any], state: dict[str, Any]) -> tuple[str
                 side.pop("trace", None)
             if json.dumps(solved, sort_keys=True) != json.dumps(reported, sort_keys=True):
                 problems.append("(h) the override replayed does not give the reported state")
+    if outcome.state is not None:
+        problems += goal_note_problems(base, request["variables"][0], _dump(outcome.state))
     return ("met" if result.met else "run"), problems
 
 

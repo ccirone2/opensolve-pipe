@@ -1037,6 +1037,9 @@ function namesList(names: readonly string[]): string {
  *   setpoint changes, whose meaning changed (the base resets its setpoint to 0 too);
  * - an equipment item whose base rating changed between a Cv and a Kv loses its coefficient
  *   changes (`rating.value`), whose meaning changed (a Cv is not a Kv; the same rule);
+ * - a project library resistance entry whose base kind changed (K, Cv or Kv) loses its `value`
+ *   changes, which are read in the entry's kind (the same rule); a scenario's whole `coefficient`
+ *   holds its own kind and stays;
  * - a relief valve whose base capacity changed kind loses the changes of the old kind's values
  *   (`capacity.letter`, `capacity.area`, ...), between an effective area and a certified one its
  *   area changes too (an effective area is not an actual area; proposal pressure-relief-valve.md
@@ -1107,6 +1110,15 @@ export function carryChanges(
 			capacityChanged.set(component.id, { from: old.capacity.kind, to: component.capacity.kind });
 		}
 	}
+	/** Resistance entries whose base kind changed (K, Cv or Kv), with the kinds before and now. */
+	const entryChanged = new Map<string, { from: string; to: string }>();
+	for (const entry of next.resistanceLibrary ?? []) {
+		const old = resistanceEntryOf(before, entry.id);
+		if (old && old.kind !== entry.kind) {
+			entryChanged.set(entry.id, { from: old.kind, to: entry.kind });
+		}
+	}
+	const entryNotes = new Map<string, Set<string>>();
 	const valveNotes = new Map<string, Set<string>>();
 	const coefficientNotes = new Map<string, Set<string>>();
 	const capacityNotes = new Map<string, Set<string>>();
@@ -1160,6 +1172,16 @@ export function carryChanges(
 					kept = null;
 				}
 			}
+			if (
+				kept?.kind === 'resistanceEntry' &&
+				known.has(canonicalJson(o)) &&
+				kept.field === 'value' &&
+				entryChanged.has(kept.resistanceId)
+			) {
+				if (!entryNotes.has(kept.resistanceId)) entryNotes.set(kept.resistanceId, new Set());
+				entryNotes.get(kept.resistanceId)!.add(scenario.name);
+				kept = null;
+			}
 			if (kept !== o) changed = true;
 			if (!kept) continue;
 			const key = `${targetKey(changeTarget(kept))}\u0000${kept.field}`;
@@ -1192,6 +1214,13 @@ export function carryChanges(
 		const was = coefficientChanged.get(componentId) === 'Cv' ? 'Kv' : 'Cv';
 		notes.push(
 			`The ${was} changes of ${item?.name ?? componentId} in ${namesList([...names])} were removed: it is rated by a ${coefficientChanged.get(componentId)} now, and a ${was} is not a ${coefficientChanged.get(componentId)}.`
+		);
+	}
+	for (const [resistanceId, names] of entryNotes) {
+		const entry = resistanceEntryOf(next, resistanceId)!;
+		const { from, to } = entryChanged.get(resistanceId)!;
+		notes.push(
+			`The ${from} changes of resistance entry ${entry.id} ${entryName(entry)} in ${namesList([...names])} were removed: it is a ${to} now, and a ${from} is not a ${to}.`
 		);
 	}
 	for (const [componentId, names] of capacityNotes) {

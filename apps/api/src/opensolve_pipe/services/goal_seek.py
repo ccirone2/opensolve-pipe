@@ -1829,9 +1829,7 @@ def _resolve_variable(
         problems.append(_issue("VARIABLE_NOT_APPLICABLE", f"{where}: {message}", element))
         return None
     if isinstance(variable, PipeSpecVariable | ResistanceEntryVariable):
-        return _resolve_library_variable(
-            i, variable, plan, project, case, applied, problems, taken
-        )
+        return _resolve_library_variable(i, variable, plan, project, case, applied, problems, taken)
     target = plan.target
     entry = plan.entry
     table: Mapping[str, Variable]

@@ -129,78 +129,81 @@
 			</label>
 			<p id="{id}-{check.key}-about" class="text-xs text-slate-600">{check.description}</p>
 			{#if on}
-				<div class="grid gap-3 sm:grid-cols-2">
-					{#if check.key === 'npshMargin'}
-						<NumberField
-							label="Minimum margin NPSHa − NPSHr"
-							value={checks.npshMargin?.minimumMargin}
-							category="head"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={schemaBounds('NpshMarginCheck', 'minimumMargin')}
-							onchange={(v) => setLimit('npshMargin', 'minimumMargin', v, check.label)}
-						/>
-						<NumberField
-							label="Minimum ratio NPSHa / NPSHr"
-							value={checks.npshMargin?.minimumRatio}
-							category="dimensionless"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={schemaBounds('NpshMarginCheck', 'minimumRatio')}
-							onchange={(v) => setLimit('npshMargin', 'minimumRatio', v, check.label)}
-						/>
-					{:else if check.key === 'operatingRegion'}
-						<!-- Each end is given the other as stored (`partner`): a refusal against it goes
-							when it changes, and the field, its focus and its "Converted from" note stay
-							(loose-ends.md §4 WEB-1). -->
-						<NumberField
-							label="Lowest flow, of BEP flow"
-							value={checks.operatingRegion?.preferredMin}
-							category="fraction"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMin')}
-							partner={checks.operatingRegion?.preferredMax}
-							onchange={(v) => setLimit('operatingRegion', 'preferredMin', v, check.label)}
-						/>
-						<NumberField
-							label="Highest flow, of BEP flow"
-							value={checks.operatingRegion?.preferredMax}
-							category="fraction"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMax')}
-							partner={checks.operatingRegion?.preferredMin}
-							onchange={(v) => setLimit('operatingRegion', 'preferredMax', v, check.label)}
-						/>
-					{:else}
-						<NumberField
-							label="Minimum velocity"
-							value={checks.pipeVelocity?.minimum}
-							category="velocity"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'minimum')}
-							partner={checks.pipeVelocity?.maximum}
-							onchange={(v) => setLimit('pipeVelocity', 'minimum', v, check.label)}
-						/>
-						<NumberField
-							label="Maximum velocity"
-							value={checks.pipeVelocity?.maximum}
-							category="velocity"
-							units={settings.units}
-							optional
-							placeholder="Not set"
-							bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'maximum')}
-							partner={checks.pipeVelocity?.minimum}
-							onchange={(v) => setLimit('pipeVelocity', 'maximum', v, check.label)}
-						/>
-					{/if}
+				<!-- The card is narrower than the dialog the fields would measure (ui-guide). -->
+				<div class="@container">
+					<div class="fields fields-pairs">
+						{#if check.key === 'npshMargin'}
+							<NumberField
+								label="Minimum margin NPSHa − NPSHr"
+								value={checks.npshMargin?.minimumMargin}
+								category="head"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={schemaBounds('NpshMarginCheck', 'minimumMargin')}
+								onchange={(v) => setLimit('npshMargin', 'minimumMargin', v, check.label)}
+							/>
+							<NumberField
+								label="Minimum ratio NPSHa / NPSHr"
+								value={checks.npshMargin?.minimumRatio}
+								category="dimensionless"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={schemaBounds('NpshMarginCheck', 'minimumRatio')}
+								onchange={(v) => setLimit('npshMargin', 'minimumRatio', v, check.label)}
+							/>
+						{:else if check.key === 'operatingRegion'}
+							<!-- Each end is given the other as stored (`partner`): a refusal against it goes
+								when it changes, and the field, its focus and its "Converted from" note stay
+								(loose-ends.md §4 WEB-1). -->
+							<NumberField
+								label="Lowest flow, of BEP flow"
+								value={checks.operatingRegion?.preferredMin}
+								category="fraction"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMin')}
+								partner={checks.operatingRegion?.preferredMax}
+								onchange={(v) => setLimit('operatingRegion', 'preferredMin', v, check.label)}
+							/>
+							<NumberField
+								label="Highest flow, of BEP flow"
+								value={checks.operatingRegion?.preferredMax}
+								category="fraction"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={boundsOf('OperatingRegionCheck', checks.operatingRegion, 'preferredMax')}
+								partner={checks.operatingRegion?.preferredMin}
+								onchange={(v) => setLimit('operatingRegion', 'preferredMax', v, check.label)}
+							/>
+						{:else}
+							<NumberField
+								label="Minimum velocity"
+								value={checks.pipeVelocity?.minimum}
+								category="velocity"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'minimum')}
+								partner={checks.pipeVelocity?.maximum}
+								onchange={(v) => setLimit('pipeVelocity', 'minimum', v, check.label)}
+							/>
+							<NumberField
+								label="Maximum velocity"
+								value={checks.pipeVelocity?.maximum}
+								category="velocity"
+								units={settings.units}
+								optional
+								placeholder="Not set"
+								bounds={boundsOf('PipeVelocityCheck', checks.pipeVelocity, 'maximum')}
+								partner={checks.pipeVelocity?.minimum}
+								onchange={(v) => setLimit('pipeVelocity', 'maximum', v, check.label)}
+							/>
+						{/if}
+					</div>
 				</div>
 				{#if ws.inScenario}
 					<!-- Locked in a scenario, as the fields are: no preset to apply. -->

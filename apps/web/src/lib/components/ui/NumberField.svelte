@@ -62,7 +62,9 @@
 		 * What a blank field uses, as a sentence ("Default: the component's elevation."). The
 		 * empty field then reads "Default", short enough for the input beside its unit box, and
 		 * this sentence says what that is: on hover, and while the field has focus and to
-		 * assistive technology (as its help, when it has no hint or help of its own to say so) (the owner's request of 2026-12-20).
+		 * assistive technology (as its help, when it has no hint or help of its own to say so) (the
+		 * owner's request of 2026-12-20). A field that holds a value says nothing of its default:
+		 * "62.4, Default: ..." would call the user's own value one (CLAUDE.md D10).
 		 */
 		defaultNote?: string;
 		/** A note that does not block storing (e.g. outside a correlation's range). */
@@ -162,8 +164,6 @@
 	const unitText = $derived(unitLabel(category, unit, { gauge, absolute }));
 	/** Has a unit box beside it: its value is right-aligned, against the unit. */
 	const boxed = $derived(!!unitText && !compact);
-	/** What its default is, said while the field has focus, unless its own hint or help says it. */
-	const defaultHelp = $derived(defaultNote && !help && !hint ? defaultNote : undefined);
 	const shown = $derived(
 		value === null || value === undefined || !Number.isFinite(value)
 			? ''
@@ -171,6 +171,10 @@
 	);
 	// Follows the stored value; typing overrides it until the stored value changes.
 	let text = $derived(shown);
+	/** What its default is, while the field is blank (reading "Default"), stored or as typed. */
+	const defaultTitle = $derived(text.trim() === '' ? defaultNote : undefined);
+	/** The same, said while the field has focus, unless its own hint or help says it. */
+	const defaultHelp = $derived(!help && !hint ? defaultTitle : undefined);
 	// Cleared whenever the stored value changes.
 	let inputError = $derived.by((): string | null => {
 		void shown;
@@ -339,7 +343,7 @@
 				autocapitalize="off"
 				spellcheck="false"
 				placeholder={placeholder ?? (defaultNote ? 'Default' : undefined)}
-				title={defaultNote}
+				title={defaultTitle}
 				{disabled}
 				readonly={locked}
 				aria-label={unitText ? `${label} (${unitText})` : undefined}

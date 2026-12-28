@@ -199,7 +199,7 @@
 						}}
 					/>
 					{#if ENTRY_KINDS.includes(firstKind)}
-						<div class="grid basis-full gap-3 sm:grid-cols-2">
+						<div class="fields fields-pairs basis-full">
 							<NewComponentFields
 								kind={firstKind}
 								units={ws.units}

@@ -95,8 +95,8 @@
 	}
 </script>
 
-<div class="grid gap-4 sm:grid-cols-2">
-	<div class="sm:col-span-2" data-field="name">
+<div class="fields fields-pairs">
+	<div class="wide" data-field="name">
 		<TextField
 			label="Name"
 			value={draft.name}
@@ -108,7 +108,7 @@
 		/>
 	</div>
 	<SelectField
-		class="sm:col-span-2"
+		class="wide"
 		label="Material"
 		value={draft.materialId}
 		{options}
@@ -173,7 +173,7 @@
 		hint="The designation in inches, for display and the size of ports on these pipes."
 		onchange={(v) => set('nominalSize', v)}
 	/>
-	<div class="sm:col-span-2" data-field="source">
+	<div class="wide" data-field="source">
 		<TextField
 			label="Source"
 			multiline

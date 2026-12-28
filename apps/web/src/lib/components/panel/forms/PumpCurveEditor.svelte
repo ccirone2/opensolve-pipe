@@ -280,7 +280,7 @@
 				From the pump's datasheet, at rated speed. Read only by the opt-in pump operating region
 				check (Settings → Design checks); the solve does not use them.
 			</p>
-			<div class="grid gap-3 sm:grid-cols-2">
+			<div class="fields fields-pairs">
 				<!-- Each end is given the other as stored or drafted (`partner`): a refusal against it
 					goes when it changes, and the field, its focus and its "Converted from" note stay.
 					Each was drawn again, keyed on the other end, which dropped the note

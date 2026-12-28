@@ -7,7 +7,7 @@
  * - axe-core finds no WCAG 2.2 A/AA violation in Build, with its disclosures open.
  */
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Project } from '../src/lib/api/types';
 import { gzip } from 'pako';
 import { exampleProject } from '../src/lib/utils/examples';
@@ -469,6 +469,146 @@ test('a value beside a unit box is right-aligned, and every placeholder fits its
 			.first();
 		await expect(elevation).toHaveAttribute('placeholder', 'Default');
 		await expect(elevation).toHaveAttribute('title', "Default: the component's elevation.");
+	}
+});
+
+/**
+ * Expects every number field with a unit box in `root` to have room for the text it shows (its
+ * value, else its placeholder), and returns those texts.
+ */
+async function expectReadable(page: Page, root: Locator, at: string): Promise<string[]> {
+	const inputs = await root.evaluate((element) => {
+		const canvas = document.createElement('canvas').getContext('2d')!;
+		return [...element.querySelectorAll<HTMLInputElement>('input[type="text"]')]
+			.filter((i) => i.checkVisibility() && i.getBoundingClientRect().width > 0)
+			.filter((i) => i.parentElement?.parentElement?.querySelector(':scope > [data-unit]'))
+			.map((i) => {
+				const style = getComputedStyle(i);
+				canvas.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+				const text = i.value || i.placeholder;
+				return {
+					label: i.labels?.[0]?.textContent?.trim() ?? i.id,
+					text,
+					room: i.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+					needs: canvas.measureText(text).width
+				};
+			});
+	});
+	for (const { label, text, room, needs } of inputs)
+		expect
+			.soft(room, `${at}, ${label}: “${text}” needs ${needs.toFixed(0)} px`)
+			.toBeGreaterThanOrEqual(needs);
+	return inputs.map((i) => i.text);
+}
+
+/*
+ * Two columns of prompt, value and unit need a 44 rem container (layout.css `.fields-pairs`), not a
+ * wide window: in a Build pane beside the schematic, or in a dialog, a pair of columns left the
+ * value of "1200 gpm" the room of "120".
+ */
+const paneWidths = (project: string) =>
+	project === 'mobile' ? [320, 390] : [640, 800, 1024, 1280, 1920];
+
+test("a pump's manufacturer data is readable at every pane width", async ({ page }, info) => {
+	const project = everyKind();
+	project.settings.units = { ...IMPERIAL_UNITS };
+	const gpm = 0.0000630901964;
+	project.pumpLibrary[0]!.allowableOperatingRegion = { flowMin: 1200 * gpm, flowMax: 1500 * gpm };
+	for (const width of paneWidths(info.project.name)) {
+		await page.setViewportSize({ width, height: 800 });
+		await open(page, project);
+		await showPane(page, 'Build');
+		await jumpTo(page, 'Pump P1');
+		const data = buildPane(page).locator('details', { hasText: 'Motor rated power' }).last();
+		await data.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+		expect(await expectReadable(page, data, `${width} px`)).toEqual([
+			'1200',
+			'1500',
+			'Not given',
+			'Not given',
+			'Not given'
+		]);
+	}
+});
+
+test("a new component's values are readable at every pane width, on a free port", async ({
+	page
+}, info) => {
+	const project = createEmptyProject({ name: 'One tank', now: '2026-10-30T00:00:00Z' });
+	project.settings.units = { ...IMPERIAL_UNITS };
+	project.components.push(createComponent('reservoir', project));
+	for (const width of paneWidths(info.project.name)) {
+		await page.setViewportSize({ width, height: 800 });
+		await open(page, project);
+		await showPane(page, 'Build');
+		const panel = buildPane(page);
+		await panel.getByRole('button', { name: 'Next: connect port 1' }).click();
+		for (const [kind, count] of [
+			['assigned_flow', 1],
+			['equipment', 3],
+			['relief_valve', 1],
+			['orifice', 1]
+		] as const) {
+			await panel.getByRole('combobox', { name: 'Add a component here' }).selectOption(kind);
+			for (const field of await panel.getByRole('textbox').all()) await field.fill('1200');
+			const texts = await expectReadable(page, panel, `${width} px, new ${kind}`);
+			expect(texts, `${width} px, ${kind}`).toEqual(Array(count).fill('1200'));
+		}
+	}
+});
+
+test("the project library's and the design checks' values are readable at every width", async ({
+	page
+}, info) => {
+	const project = createEmptyProject({ name: 'Library', now: '2026-10-30T00:00:00Z' });
+	project.settings.units = { ...IMPERIAL_UNITS };
+	project.components.push(createComponent('reservoir', project));
+	const source = 'Test input: made up';
+	// 59.5 in, and a roughness of 0.000486047 in; on a phone 0.002 in, since the longer one does not
+	// fit the one column of any form there (its input scrolls).
+	const roughness = info.project.name === 'mobile' ? 5.08e-5 : 1.23456e-5;
+	project.pipeLibrary = [
+		{
+			id: 'PS1',
+			name: 'Header',
+			materialId: 'custom',
+			innerDiameter: 1.5113,
+			roughness,
+			source
+		}
+	];
+	project.resistanceLibrary = [
+		{ id: 'RS1', name: 'Elbow', kind: 'K', value: 0.3, referenceDiameter: 0.7366, source }
+	];
+	project.settings.designChecks = {
+		npshMargin: { minimumMargin: 1, minimumRatio: 1.1, source: { kind: 'user' } },
+		operatingRegion: { preferredMin: 0.7, preferredMax: 1.2, source: { kind: 'user' } },
+		pipeVelocity: { minimum: 1, maximum: 3, source: { kind: 'user' } }
+	};
+	for (const width of paneWidths(info.project.name)) {
+		await page.setViewportSize({ width, height: 800 });
+		await open(page, project);
+		await page
+			.getByRole('toolbar', { name: 'Project' })
+			.getByRole('button', { name: 'Project library' })
+			.click();
+		const library = page.getByRole('dialog', { name: 'Project library' });
+		await library.getByRole('button', { name: /^Edit/ }).click();
+		expect(await expectReadable(page, library, `${width} px, pipe spec`)).toHaveLength(4);
+		await library.getByRole('button', { name: 'Cancel' }).click();
+		await library.getByRole('tab', { name: /^Resistances/ }).click();
+		await library.getByRole('button', { name: /^Edit/ }).click();
+		expect(await expectReadable(page, library, `${width} px, resistance`)).toEqual(['29']);
+		await library.getByRole('button', { name: 'Cancel' }).click();
+		await library.getByRole('button', { name: 'Close' }).click();
+
+		await page.getByRole('button', { name: 'Settings' }).click();
+		const settings = page.getByRole('dialog', { name: 'Settings' });
+		const checks = settings.locator('details', { hasText: 'Design checks' }).last();
+		await checks.evaluate((d) => ((d as HTMLDetailsElement).open = true));
+		const texts = await expectReadable(page, checks, `${width} px, design checks`);
+		expect(texts, `${width} px, design checks`).toContain('3.28084');
+		await settings.getByRole('button', { name: 'Close' }).click();
 	}
 });
 

@@ -32,6 +32,7 @@ import type {
 	PipeSpecVariable,
 	Project,
 	RatedFlowCoefficient,
+	ResistanceKind,
 	Scenario,
 	SolvedState,
 	SolveResponse,
@@ -721,6 +722,12 @@ export interface VariableDraft {
 	 * it is shown with. Never sent: the case holds the kind.
 	 */
 	capacityKind?: AreaCapacityKind;
+	/**
+	 * A project library resistance entry's `value`: the coefficient it is in the case (K, Cv or Kv),
+	 * when known; else the entry's in the project it is shown with. Never sent: the case holds the
+	 * kind.
+	 */
+	entryKind?: ResistanceKind;
 }
 
 /** The kinds of relief valve capacity that hold an area (an API 526 letter holds none). */
@@ -776,15 +783,33 @@ function capacityKindOf(
 		: null;
 }
 
+/** The coefficient a resistance entry's `value` is: the variable's, else the entry's. */
+function entryKindOf(
+	project: Project,
+	variable: Pick<VariableDraft, 'target' | 'entryKind'>
+): ResistanceKind | null {
+	if (variable.entryKind) return variable.entryKind;
+	const { target } = variable;
+	return target.kind === 'resistanceEntry'
+		? (resistanceEntryOf(project, target.resistanceId)?.kind ?? null)
+		: null;
+}
+
 /**
  * `variable` with the kind of value it is in `project` (the case shown): the coefficient its
- * equipment item is rated by, for a `rating.value`, and the kind of capacity its relief valve
- * holds, for a `capacity.area`. So a label read from another project (names) says Cv or Kv, or an
- * effective or actual area, as the case does.
+ * equipment item is rated by, for a `rating.value`, the kind of capacity its relief valve holds,
+ * for a `capacity.area`, and the coefficient a resistance entry is, for its `value`. So a label
+ * read from another project (names) says K, Cv or Kv, or an effective or actual area, as the case
+ * does.
  */
 export function withCaseKind<
-	T extends Pick<VariableDraft, 'target' | 'field' | 'ratingKind' | 'capacityKind'>
+	T extends Pick<VariableDraft, 'target' | 'field' | 'ratingKind' | 'capacityKind' | 'entryKind'>
 >(project: Project, variable: T): T {
+	if (variable.target.kind === 'resistanceEntry') {
+		if (variable.entryKind) return variable;
+		const kind = entryKindOf(project, variable);
+		return kind ? { ...variable, entryKind: kind } : variable;
+	}
 	if (variable.field === 'capacity.area') {
 		if (variable.capacityKind) return variable;
 		const kind = capacityKindOf(project, variable);
@@ -801,7 +826,10 @@ export function withCaseKind<
  */
 export function variableSpec(
 	project: Project,
-	variable: Pick<VariableDraft, 'target' | 'field' | 'coefficient' | 'valveType' | 'ratingKind'>
+	variable: Pick<
+		VariableDraft,
+		'target' | 'field' | 'coefficient' | 'valveType' | 'ratingKind' | 'entryKind'
+	>
 ): ValueSpec {
 	const component = componentOf(project, variable.target);
 	const target = variable.target;
@@ -811,7 +839,7 @@ export function variableSpec(
 	}
 	if (target.kind === 'resistanceEntry') {
 		// A resistance entry's value, as entered with its kind ("Cv 80").
-		const kind = resistanceEntryOf(project, target.resistanceId)?.kind;
+		const kind = entryKindOf(project, variable);
 		return { category: 'dimensionless', options: {}, ...(kind ? { prefix: `${kind} ` } : {}) };
 	}
 	switch (variable.field) {
@@ -888,7 +916,10 @@ export function pairText(
 /** The field of a variable as the dialog names it: "Speed", "Resistance Cv", "Length". */
 export function variableFieldLabel(
 	project: Project,
-	variable: Pick<VariableDraft, 'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind'>
+	variable: Pick<
+		VariableDraft,
+		'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind' | 'entryKind'
+	>
 ): string {
 	if (variable.target.kind === 'pipe') return 'Length';
 	if (variable.target.kind === 'project') return 'Fluid temperature';
@@ -897,7 +928,7 @@ export function variableFieldLabel(
 	}
 	if (variable.target.kind === 'resistanceEntry') {
 		// The entry's value, by its kind ("Cv"): a K is varied at the bore it is stated at.
-		return resistanceEntryOf(project, variable.target.resistanceId)?.kind ?? 'Value';
+		return entryKindOf(project, variable) ?? 'Value';
 	}
 	const component = componentOf(project, variable.target);
 	if (variable.field === 'resistance') return `Resistance ${variable.coefficient ?? 'K'}`;
@@ -911,7 +942,10 @@ export function variableFieldLabel(
 /** "Transfer pump · Speed", "Pipe 2 of Suction tank → Transfer pump · Length". */
 export function variableLabel(
 	project: Project,
-	variable: Pick<VariableDraft, 'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind'>
+	variable: Pick<
+		VariableDraft,
+		'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind' | 'entryKind'
+	>
 ): string {
 	if (variable.target.kind === 'project') return variableFieldLabel(project, variable);
 	const target = changeTargetLabel(project, makeOverride(variable.target, variable.field, null));
@@ -2056,18 +2090,19 @@ export interface WordsContext {
 	stale?: boolean;
 	/**
 	 * The case the run was on (null or absent: the base), whose values some words depend on: an
-	 * equipment item's Cv or Kv, and a relief valve's effective or actual area, are named by their
-	 * kind in that case (a scenario may rate or size it otherwise).
+	 * equipment item's Cv or Kv, a relief valve's effective or actual area, and a resistance entry's
+	 * K, Cv or Kv, are named by their kind in that case (a scenario may rate, size or state it
+	 * otherwise).
 	 */
 	caseId?: CaseId;
 }
 
 /**
  * `draft` with the kind of value it is in the case of `context` (`withCaseKind`): an equipment
- * item's Cv or Kv, a relief valve's effective or actual area.
+ * item's Cv or Kv, a relief valve's effective or actual area, a resistance entry's K, Cv or Kv.
  */
 function withKindsOfCase(context: WordsContext, draft: VariableDraft): VariableDraft {
-	if (draft.target.kind !== 'component') return draft;
+	if (draft.target.kind !== 'component' && draft.target.kind !== 'resistanceEntry') return draft;
 	return withCaseKind(
 		context.caseId ? caseProject(context.sent, context.caseId) : context.sent,
 		draft
@@ -2521,9 +2556,10 @@ export function caseValueText(context: WordsContext, result: VariableResult): st
 	if (v.field === 'resistance' && (result.caseValue === null || result.caseValue === undefined)) {
 		return 'default';
 	}
-	// A Cv or Kv is named by its kind in the case (a scenario may rate the item otherwise).
+	// A Cv or Kv is named by its kind in the case (a scenario may rate the item, or state the
+	// project library entry, otherwise).
 	const project =
-		v.field === 'rating.value' && context.caseId
+		(v.field === 'rating.value' || v.target.kind === 'resistanceEntry') && context.caseId
 			? caseProject(context.sent, context.caseId)
 			: context.sent;
 	return changeValueText(project, override, result.caseValue, context.prefs);
@@ -2920,10 +2956,14 @@ export function keptByScenarios(
 		// group's change too.
 		const groups = Object.keys(entries).filter((f) => partsOf(entries, f).includes(o.field));
 		const fields = [...valueAndWholes(o.field), ...groups, ...partsOf(entries, o.field)];
-		const names = (project.scenarios ?? [])
-			.filter((s) => fields.some((f) => findChange(s, target, f)))
-			.map((s) => s.name);
-		if (names.length) kept.push({ label: variableLabelOf(project, o), scenarios: names });
+		// Named by its kind in each scenario: one may hold a Kv where the base holds a Cv.
+		const byLabel = new Map<string, string[]>();
+		for (const s of project.scenarios ?? []) {
+			if (!fields.some((f) => findChange(s, target, f))) continue;
+			const label = variableLabelOf(project, o, caseProject(project, s.id));
+			byLabel.set(label, [...(byLabel.get(label) ?? []), s.name]);
+		}
+		for (const [label, scenarios] of byLabel) kept.push({ label, scenarios });
 	}
 	return kept;
 }
@@ -2934,25 +2974,31 @@ function coefficientOfOverride(o: Override): Coefficient | undefined {
 }
 
 /** "Transfer pump speed", "Pipe 2 of A → B length", "fluid temperature": for a notice. */
-export function variableLabelOf(project: Project, o: Override): string {
+export function variableLabelOf(project: Project, o: Override, inCase: Project = project): string {
 	const coefficient = coefficientOfOverride(o);
-	return variableNoticeLabel(project, {
-		target: targetOf(o),
-		field: o.field === 'fluid' ? 'fluid.temperature' : o.field,
-		...(coefficient ? { coefficient } : {})
-	});
+	return variableNoticeLabel(
+		project,
+		withCaseKind(inCase, {
+			target: targetOf(o),
+			field: o.field === 'fluid' ? 'fluid.temperature' : o.field,
+			...(coefficient ? { coefficient } : {})
+		} as Pick<VariableDraft, 'target' | 'field' | 'coefficient'>)
+	);
 }
 
 /** A variable named for a notice: "Transfer pump speed", "fluid temperature", "Strainer Cv". */
 function variableNoticeLabel(
 	project: Project,
-	draft: Pick<VariableDraft, 'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind'>
+	draft: Pick<
+		VariableDraft,
+		'target' | 'field' | 'coefficient' | 'ratingKind' | 'capacityKind' | 'entryKind'
+	>
 ): string {
 	const label = variableFieldLabel(project, draft).replace(/ \(.*\)$/, '');
 	// A Cv, Kv or K keeps its symbol's case ("Strainer Cv", "valve resistance Cv"); every other
 	// label is lowercase in a sentence, but for its acronyms ("Relief valve API 520 effective area").
 	const field =
-		label === 'Cv' || label === 'Kv'
+		label === 'Cv' || label === 'Kv' || label === 'K'
 			? label
 			: draft.field === 'resistance'
 				? `resistance ${draft.coefficient ?? 'K'}`
@@ -2990,7 +3036,7 @@ export function foundValueTexts(
 		// A Cv, Kv or K is named by its kind in the label ("Strainer Cv", "valve resistance Cv"):
 		// its number goes without the "Cv " a view prefixes, never "Strainer Cv Cv 81.0724".
 		const text =
-			v.field === 'rating.value' || v.field === 'resistance'
+			v.field === 'rating.value' || v.field === 'resistance' || v.target.kind === 'resistanceEntry'
 				? variableText(
 						result.value,
 						{ category: view.spec.category, options: view.spec.options },

@@ -15,7 +15,15 @@ import {
 	setResistanceSpec,
 	setValveResistance
 } from './project-library';
-import { applyScenario, changeValueText, scenarioEdit, valueOf, withScenarios } from './scenarios';
+import {
+	applyScenario,
+	carryChanges,
+	changeValueText,
+	scenarioEdit,
+	trackPipes,
+	valueOf,
+	withScenarios
+} from './scenarios';
 import { scenarioProblems } from './scenario-problems';
 import { SI_UNITS } from './units';
 
@@ -269,5 +277,79 @@ describe("editing the library's values in a scenario (proposal library-scenarios
 		refused((draft) => {
 			draft.resistanceLibrary = draft.resistanceLibrary!.slice(1);
 		});
+	});
+});
+
+describe("a base edit of an entry's kind (the rule of an equipment item's Cv and Kv)", () => {
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+	const RS2 = { kind: 'resistanceEntry', resistanceId: 'RS2' } as const;
+	const value = (target: typeof RS1 | typeof RS2, x: number): Override => ({
+		...target,
+		field: 'value',
+		value: x
+	});
+	/** `before` with the entry `id` edited in the base, and the scenarios' changes carried. */
+	function editBase(before: Project, id: string, coefficient: Record<string, unknown>) {
+		const next = structuredClone(before);
+		const list = next.resistanceLibrary!;
+		const at = list.findIndex((e) => e.id === id);
+		const { kind: _k, value: _v, referenceDiameter: _d, ...rest } = list[at]!;
+		void [_k, _v, _d];
+		list[at] = { ...rest, ...coefficient } as (typeof list)[number];
+		return carryChanges(before, trackPipes(before, structuredClone(before)), next);
+	}
+
+	it('removes the value changes of the old kind, which the new kind would misread, and says so', () => {
+		// RS1 is Cv 900; the scenario sets 750, a Cv. Read as a K it would be a K of 750.
+		const before = withScenario([value(RS1, 750), value(RS2, 0.4)]);
+		const carried = editBase(before, 'RS1', { kind: 'K', value: 0.3, referenceDiameter: 0.09 });
+		expect(carried.project.scenarios![0]!.overrides).toEqual([value(RS2, 0.4)]);
+		expect(carried.notes).toEqual([
+			'The Cv changes of resistance entry RS1 “Gate, open” in Winter were removed: it is a K now, and a Cv is not a K.'
+		]);
+		expect(valueOf(applyScenario(carried.project, 'S1').project, RS1, 'coefficient')).toEqual({
+			kind: 'K',
+			value: 0.3,
+			referenceDiameter: 0.09
+		});
+	});
+
+	it('does so between any two kinds, and names every scenario that held one', () => {
+		const two = deepFreeze(
+			withScenarios(libraryProject(), [
+				{ id: 'S1', name: 'Winter', overrides: [value(RS1, 750)] },
+				{ id: 'S2', name: 'Summer', overrides: [value(RS1, 800)] },
+				{ id: 'S3', name: 'Other', overrides: [value(RS2, 0.4)] }
+			])
+		);
+		const kv = editBase(two, 'RS1', { kind: 'Kv', value: 780 });
+		expect(kv.project.scenarios!.map((s) => s.overrides)).toEqual([[], [], [value(RS2, 0.4)]]);
+		expect(kv.notes).toEqual([
+			'The Cv changes of resistance entry RS1 “Gate, open” in Winter and Summer were removed: it is a Kv now, and a Cv is not a Kv.'
+		]);
+		const cv = editBase(two, 'RS2', { kind: 'Cv', value: 400 });
+		expect(cv.project.scenarios![2]!.overrides).toEqual([]);
+		expect(cv.notes).toEqual([
+			'The K changes of resistance entry RS2 “Elbow (K)” in Other were removed: it is a Cv now, and a K is not a Cv.'
+		]);
+	});
+
+	it("keeps a scenario's whole coefficient, which holds its own kind, and any change of the same kind", () => {
+		const whole: Override = {
+			...RS1,
+			field: 'coefficient',
+			value: { kind: 'Kv', value: 650 }
+		};
+		const own = withScenario([whole]);
+		const kept = editBase(own, 'RS1', { kind: 'K', value: 0.3, referenceDiameter: 0.09 });
+		expect(kept.project.scenarios![0]!.overrides).toEqual([whole]);
+		expect(kept.notes).toEqual([]);
+		// A new value, or a K's new bore, is still the kind the change was made in.
+		const before = withScenario([value(RS1, 750), value(RS2, 0.4)]);
+		const same = editBase(before, 'RS1', { kind: 'Cv', value: 950 });
+		expect(same.project.scenarios![0]!.overrides).toEqual([value(RS1, 750), value(RS2, 0.4)]);
+		const bore = editBase(before, 'RS2', { kind: 'K', value: 0.3, referenceDiameter: 0.1 });
+		expect(bore.project.scenarios![0]!.overrides).toEqual([value(RS1, 750), value(RS2, 0.4)]);
+		expect([...same.notes, ...bore.notes]).toEqual([]);
 	});
 });

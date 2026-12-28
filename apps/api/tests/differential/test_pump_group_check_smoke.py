@@ -1490,22 +1490,22 @@ def test_a_duty_on_a_vertical_part_beyond_the_range_is_checked_at_its_own_point(
     ("name", "valve"), [("psv_loop", "VS"), ("prv_closed_loop", "VR"), ("fcv_drain", "V1")]
 )
 def test_a_duty_above_a_control_kept_at_its_switch_is_explained(name: str, valve: str) -> None:
-    """Where the duty's point keeps its rise with a control valve open at its switch, its
-    vertical refused by the move engine (solver-limits.md §6.1 B2-5), a duty above that rise is
-    evidence of the segment of rises the valve holds throttled: the check words it so ('a control
-    at its switch: heads from the curve's up to at least the duty's hold') and does not agree,
-    and the check counts it as explained once it confirms the valve, a PRV, PSV or FCV outside
-    the station active in the case (``kept_switch``). fuzz_2970's shape (a PSV whose segment a
-    check valve bounds: an over-claim on 1.6.6) and fuzz_2237's (a PRV whose true ray the engine
-    refuses, a closed PRV with a forward head beside it), whose /system-curve duty points the
-    review found changed, and the mirror (an FCV beside the pump whose heads lie below, a duty
-    below them). A case state with the valve open explains nothing: a violation."""
+    """Where the duty's point keeps its rise with a control valve open at its switch, its vertical
+    refused by the move engine (solver-limits.md §6.1 B2-5), a duty above that rise is another
+    steady state at that flow, the valve throttled: the check words it so ('a control at its switch:
+    the solve's rise lies above the curve's, …') and does not agree, and the check counts it as
+    explained once it confirms the valve, a PRV, PSV or FCV outside the station active in the case
+    (``kept_switch``). fuzz_2970's shape (a PSV whose segment a check valve bounds: an over-claim on
+    1.6.6) and fuzz_2237's (a PRV whose true ray the engine refuses, a closed PRV with a forward
+    head beside it), whose /system-curve duty points the review found changed, and the mirror (an
+    FCV beside the pump whose heads lie below, a duty below them). A case state with the valve open
+    explains nothing: a violation."""
     net = getattr(engine, name)()
     case = _case(net.model_dump(by_alias=True, mode="json"))
     record = check_one(case.project, case.built, case.graph, "PU", lambda: case.state)
     assert record["violations"] == []
     counts = record["counts"]
-    assert counts["system_disagrees: a control kept at its switch, a segment to the duty"] == 1
+    assert counts["system_disagrees: a control kept at its switch, another steady state"] == 1
     assert sum(k.startswith("system_disagrees: ") for k in counts) == 1, counts
     curve = group_system_curve(case.project, ["PU"])
     assert curve.duty is not None
@@ -1522,16 +1522,18 @@ def test_a_duty_above_a_control_kept_at_its_switch_is_explained(name: str, valve
 def test_kept_words_that_point_the_wrong_way_are_caught() -> None:
     """The review's F9: fuzz_2970's shape, where the PSV VS kept at its switch carries the
     station's whole flow, so the older category 'a control in series at its switch' (``at_switch``)
-    also fits it. A check worded as kept ('a control at its switch: heads from the curve's up to
-    at least the duty's hold') that ``kept_switch`` does not confirm, here its way flipped to
-    'down' with the duty above, is a violation; ``at_switch`` counted it as explained."""
+    also fits it. A check worded as kept ('a control at its switch: the solve's rise lies above the
+    curve's, …') that ``kept_switch`` does not confirm, here its side flipped to 'below' with the
+    duty above, is a violation; ``at_switch`` counted it as explained."""
     case = _case(engine.psv_loop().model_dump(by_alias=True, mode="json"))
     curve = group_system_curve(case.project, ["PU"])
     assert curve.duty is not None
     check = curve.system_duty_check
     assert check is not None
-    assert "heads from the curve's up to at least the duty's hold" in check.message
-    flipped = check.model_copy(update={"message": check.message.replace("'s up to", "'s down to")})
+    assert "the solve's rise lies above the curve's" in check.message
+    flipped = check.model_copy(
+        update={"message": check.message.replace("lies above", "lies below")}
+    )
     point = next(p for p in curve.system_points if p.is_duty)
     rec = CurveRecord()
     found = _system_duty_check(
@@ -1548,9 +1550,9 @@ def test_kept_words_that_point_the_wrong_way_are_caught() -> None:
 def test_kept_words_kept_switch_does_not_confirm_are_explained_by_no_other_category(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """F9's rule for every later category: kept words ('a control at its switch: heads from the
-    curve's up to at least the duty's hold') make a claim only ``kept_switch`` can confirm, so
-    where it does not (here the way flipped), the check is a violation, whatever else might
+    """F9's rule for every later category: kept words ('a control at its switch: the solve's rise
+    lies above the curve's, …') make a claim only ``kept_switch`` can confirm, so
+    where it does not (here the side flipped), the check is a violation, whatever else might
     explain a disagreement. With the project given, ``warm_without_rise`` comes next; made to
     find no rise warm from the case (the stub), it counted the flipped words as explained (the
     integration of the review of B-engine's fixes)."""
@@ -1561,8 +1563,10 @@ def test_kept_words_kept_switch_does_not_confirm_are_explained_by_no_other_categ
     assert curve.duty is not None
     check = curve.system_duty_check
     assert check is not None
-    assert "heads from the curve's up to at least the duty's hold" in check.message
-    flipped = check.model_copy(update={"message": check.message.replace("'s up to", "'s down to")})
+    assert "the solve's rise lies above the curve's" in check.message
+    flipped = check.model_copy(
+        update={"message": check.message.replace("lies above", "lies below")}
+    )
     point = next(p for p in curve.system_points if p.is_duty)
     monkeypatch.setattr(pgc, "warm_without_rise", lambda *_: "a side closed off (stub)")
     rec = CurveRecord()
@@ -1579,7 +1583,7 @@ def test_kept_words_kept_switch_does_not_confirm_are_explained_by_no_other_categ
     # the words as solved stay explained by kept_switch, the stub never reached
     rec = CurveRecord()
     assert _system_duty_check(curve, curve.duty, point, "(t1)", rec, lambda: case.state) == []
-    assert rec.counts["system_disagrees: a control kept at its switch, a segment to the duty"] == 1
+    assert rec.counts["system_disagrees: a control kept at its switch, another steady state"] == 1
 
 
 def test_a_falsified_verdict_beyond_the_range_is_caught() -> None:

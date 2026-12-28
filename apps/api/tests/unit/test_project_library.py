@@ -27,7 +27,7 @@ from opensolve_pipe.models.piping import Fitting, PipeDefinition
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.project_library import PipeSpec, ResistanceSpec
 from opensolve_pipe.models.results import SolvedState
-from opensolve_pipe.services.goal_seek import goal_seek_case, prepare
+from opensolve_pipe.services.goal_seek import GoalSeekOutcome, goal_seek_case, prepare
 from opensolve_pipe.services.scenarios import (
     ScenarioOverrideError,
     ScenarioTopologyError,
@@ -1235,3 +1235,244 @@ def test_a_goal_seek_on_an_entry_of_another_kind_starts_in_the_middle() -> None:
     project["components"][3]["resistance"] = {"kind": "library", "id": "RS2"}
     [cv] = prepare(_goal_request(project, "Cv", 10.0, 1000.0, 0.01)).variables
     assert cv.case_number == 400.0
+
+
+def _entry_goal_request(
+    project: dict[str, Any],
+    variables: list[dict[str, Any]],
+    goals: list[dict[str, Any]],
+    scenario_id: str | None = None,
+) -> GoalSeekRequest:
+    body: dict[str, Any] = {"project": project, "variables": variables, "goals": goals}
+    if scenario_id is not None:
+        body["scenarioId"] = scenario_id
+    return GoalSeekRequest.model_validate(body)
+
+
+PS1_BORE: dict[str, Any] = {
+    "kind": "pipeSpec",
+    "specId": "PS1",
+    "field": "innerDiameter",
+    "lower": 0.08,
+    "upper": 0.15,
+}
+RS1_VALUE: dict[str, Any] = {
+    "kind": "resistanceEntry",
+    "resistanceId": "RS1",
+    "field": "value",
+    "lower": 0.01,
+    "upper": 100.0,
+}
+ENTRY_NOTE_END = (
+    " to meet its goals; the inputs below are the goal-seek value. A project library entry's "
+    "source describes its base values, not the goal seek's."
+)
+
+
+def _notes(outcome: GoalSeekOutcome, start: str) -> dict[str, list[str]]:
+    """The notes that start with ``start``, by element, each element's place in its notes kept."""
+    assert outcome.state is not None
+    found = {
+        eid: [n for n in element.notes if n.startswith(start)]
+        for eid, element in outcome.state.trace.elements.items()
+    }
+    return {eid: notes for eid, notes in found.items() if notes}
+
+
+def test_a_goal_seek_on_a_spec_notes_every_element_that_uses_it() -> None:
+    """D16: a note on each varied element, first in its trace. An entry's value is an input of
+    every element that uses the entry, whose provenance note gives the entry's source, which
+    describes the base's value (D10): the note says the goal seek set it, and from what."""
+    project = network()
+    flow = _state(project, include_system_curve=False).link_results["L8"].flow
+    goal = {"quantity": "link_flow", "elementId": "L8", "target": round(flow * 1.02, 6)}
+    outcome = goal_seek_case(_entry_goal_request(project, [PS1_BORE], [goal]))
+    assert outcome.result.met, outcome.result.message
+    [variable] = outcome.result.variables
+    assert variable.value is not None
+    notes = _notes(outcome, "Goal seek set")
+    # PS1 is L1's first pipe, L3's and L4's; L1's second pipe is PS2.
+    assert notes == {
+        eid: [
+            'Goal seek set the inner diameter of project library pipe spec "Lined 100 mm" (PS1), '
+            f"used by pipe 1 here, to {variable.value:.6g} m (case value 0.1 m){ENTRY_NOTE_END}"
+        ]
+        for eid in ("L1", "L3", "L4")
+    }
+    assert outcome.state is not None
+    for eid in notes:
+        element = outcome.state.trace.elements[eid]
+        assert element.notes[0] == notes[eid][0]
+        [bore] = [i for i in element.inputs if i.name == "Pipe 1 inner diameter D"]
+        assert bore.value == variable.value
+
+
+def test_a_goal_seek_on_a_spec_that_two_pipes_of_a_connection_use_names_both() -> None:
+    project = network()
+    project["connections"][2]["piping"]["pipes"] = [_spec_pipe("PS1", 7.0), _spec_pipe("PS1", 8.0)]
+    flow = _state(project, include_system_curve=False).link_results["L8"].flow
+    goal = {"quantity": "link_flow", "elementId": "L8", "target": round(flow * 1.02, 6)}
+    outcome = goal_seek_case(_entry_goal_request(project, [PS1_BORE], [goal]))
+    [note] = _notes(outcome, "Goal seek set")["L3"]
+    assert "(PS1), used by pipe 1 and pipe 2 here, to " in note
+
+
+def test_a_goal_seek_on_an_entry_in_a_scenario_that_sets_it_marks_the_value_replaced() -> None:
+    """D16: in a scenario run the marks name the overrides the values replaced. The scenario's
+    note on each user of the entry ends with the mark, as on an element of its own override."""
+    project = _with_scenario(
+        network(),
+        {"kind": "pipeSpec", "specId": "PS1", "field": "innerDiameter", "value": 0.11},
+    )
+    flow = _state(network(), include_system_curve=False).link_results["L8"].flow
+    goal = {"quantity": "link_flow", "elementId": "L8", "target": round(flow, 6)}
+    outcome = goal_seek_case(_entry_goal_request(project, [PS1_BORE], [goal], "S1"))
+    assert outcome.result.met, outcome.result.message
+    [variable] = outcome.result.variables
+    assert variable.replaced_override == 0
+    assert variable.value is not None
+    goal_notes = _notes(outcome, "Goal seek set")
+    scenario_notes = _notes(outcome, "Scenario '")
+    assert set(goal_notes) == set(scenario_notes) == {"L1", "L3", "L4"}
+    for eid in goal_notes:
+        assert goal_notes[eid] == [
+            'Goal seek set the inner diameter of project library pipe spec "Lined 100 mm" (PS1), '
+            f"used by pipe 1 here, to {variable.value:.6g} m (case value 0.11 m, set by scenario "
+            f"'Library case' (id S1)){ENTRY_NOTE_END}"
+        ]
+        [note] = scenario_notes[eid]
+        assert note.endswith(
+            "A project library entry's source describes its base values, not the scenario's. In "
+            "this goal seek the value found takes the place of its pipe 1 inner diameter (see "
+            "Goal seek)."
+        )
+
+
+def test_a_goal_seek_inside_a_scenarios_whole_coefficient_names_the_part_replaced() -> None:
+    """D16: a value inside a whole value the scenario sets is marked by its part, on the
+    Scenario section's item and in the note of each user, as a rating's values are (D18)."""
+    project = _with_scenario(
+        network(),
+        {
+            "kind": "resistanceEntry",
+            "resistanceId": "RS1",
+            "field": "coefficient",
+            "value": {"kind": "K", "value": 2.0, "referenceDiameter": 0.1},
+        },
+    )
+    flow = _state(network(), include_system_curve=False).valve_results["V1"].flow
+    goal = {"quantity": "valve_flow", "elementId": "V1", "target": round(flow, 6)}
+    outcome = goal_seek_case(_entry_goal_request(project, [RS1_VALUE], [goal], "S1"))
+    assert outcome.result.met, outcome.result.message
+    [variable] = outcome.result.variables
+    assert variable.value is not None
+    assert _notes(outcome, "Goal seek set") == {
+        "V1": [
+            'Goal seek set the K of project library resistance "Butterfly valve, open" (RS1), '
+            f"used here, to K {variable.value:.6g} (case value K 2, set by scenario 'Library "
+            f"case' (id S1)){ENTRY_NOTE_END}"
+        ]
+    }
+    mark = "In this goal seek the value found takes the place of its K (see Goal seek)."
+    [note] = _notes(outcome, "Scenario '")["V1"]
+    assert note.endswith(mark)
+    assert outcome.state is not None
+    [section] = [s for s in outcome.state.trace.methods.sections if s.title == "Scenario"]
+    [item] = [i for i in section.items if i.startswith("Project library resistance")]
+    assert item.endswith(mark)
+
+
+def test_goal_seek_values_of_two_entries_on_one_element_read_as_one_note() -> None:
+    """Two entries of one element, and an entry with a value of the element's own: one note, the
+    values in the request's order; the scenario's marks in the plural."""
+    rough = {
+        "kind": "pipeSpec",
+        "specId": "PS1",
+        "field": "roughness",
+        "lower": 1.0e-6,
+        "upper": 1.0e-3,
+    }
+    project = _with_scenario(
+        network(),
+        {"kind": "pipeSpec", "specId": "PS1", "field": "innerDiameter", "value": 0.11},
+        {"kind": "pipeSpec", "specId": "PS1", "field": "roughness", "value": 5.0e-5},
+    )
+    solved = _state(network(), include_system_curve=False)
+    goals = [
+        {
+            "quantity": "link_flow",
+            "elementId": "L8",
+            "target": round(solved.link_results["L8"].flow, 6),
+        },
+        {
+            "quantity": "valve_flow",
+            "elementId": "V1",
+            "target": round(solved.valve_results["V1"].flow, 6),
+        },
+    ]
+    outcome = goal_seek_case(_entry_goal_request(project, [PS1_BORE, rough], goals, "S1"))
+    [note] = _notes(outcome, "Goal seek set")["L3"]
+    assert note.count("Goal seek set") == 1
+    assert ", and the roughness of project library pipe spec" in note
+    assert "; the inputs below are the goal-seek values. " in note
+    [scenario] = _notes(outcome, "Scenario '")["L3"]
+    assert scenario.endswith(
+        "In this goal seek the values found take the place of its pipe 1 inner diameter and "
+        "pipe 1 roughness (see Goal seek)."
+    )
+
+
+def test_an_element_whose_reference_another_variable_replaces_is_not_noted_as_a_user() -> None:
+    """V1's own resistance varied is written inline over its reference to RS2 in every trial, so
+    V1 takes no value of RS2 in the reported state, and only C1 and L1 are noted for it."""
+    project = network()
+    project["components"][3]["resistance"] = {"kind": "library", "id": "RS2"}
+    solved = _state(project, include_system_curve=False)
+    variables = [
+        {
+            "kind": "component",
+            "componentId": "V1",
+            "field": "resistance",
+            "coefficient": "Cv",
+            "lower": 50.0,
+            "upper": 5000.0,
+        },
+        {
+            "kind": "resistanceEntry",
+            "resistanceId": "RS2",
+            "field": "value",
+            "lower": 50.0,
+            "upper": 5000.0,
+        },
+    ]
+    goals = [
+        {
+            "quantity": "valve_flow",
+            "elementId": "V1",
+            "target": round(solved.valve_results["V1"].flow * 0.99, 6),
+        },
+        {
+            "quantity": "valve_flow",
+            "elementId": "C1",
+            "target": round(solved.valve_results["C1"].flow * 0.99, 6),
+        },
+    ]
+    outcome = goal_seek_case(_entry_goal_request(project, variables, goals))
+    notes = _notes(outcome, "Goal seek set")
+    assert set(notes) == {"V1", "C1", "L1"}
+    assert "(RS2), used " not in notes["V1"][0]
+    assert "(RS2), used here, to Cv " in notes["C1"][0]
+    assert "(RS2), used by fitting 3 here, to Cv " in notes["L1"][0]
+    # Nor does the scenario's note on V1 say that a value found for RS2 is V1's.
+    scenario = _with_scenario(
+        project,
+        {"kind": "resistanceEntry", "resistanceId": "RS2", "field": "value", "value": 350.0},
+    )
+    marked = goal_seek_case(_entry_goal_request(scenario, variables, goals, "S1"))
+    assert set(_notes(marked, "Goal seek set")) == {"V1", "C1", "L1"}
+    scenario_notes = {eid: note for eid, [note] in _notes(marked, "Scenario '").items()}
+    assert set(scenario_notes) == {"V1", "C1", "L1"}
+    assert {eid for eid, note in scenario_notes.items() if "In this goal seek" in note} == {
+        "C1",
+        "L1",
+    }

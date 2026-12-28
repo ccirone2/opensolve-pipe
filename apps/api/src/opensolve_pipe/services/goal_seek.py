@@ -2830,29 +2830,54 @@ def _section(
     return MethodsSection(title="Goal seek", items=items, references=references)
 
 
+GOAL_ENTRY_SOURCE_NOTE = (
+    "A project library entry's source describes its base values, not the goal seek's."
+)
+"""The last sentence of a goal-seek note on an element that uses a varied entry
+(``scenarios.ENTRY_SOURCE_NOTE``, of a scenario's)."""
+
+
 def _element_notes(
     variables: Sequence[_Var],
     values: Sequence[float | None],
     met: bool,
     applied: AppliedScenario | None,
+    found: Project,
 ) -> dict[str, str]:
     """One first note per varied component or connection (§5.5); the fluid temperature gets
-    none: the section states it."""
+    none: the section states it. A project library entry's value is an input of every element
+    that uses the entry in ``found`` (the project of the reported evaluation, where a valve whose
+    own resistance is varied too no longer refers to its entry), so each is noted, with the
+    parts that use it (CLAUDE.md D10, D16, D22)."""
     parts: dict[str, list[str]] = {}
+    entries: set[str] = set()
     for var, x in zip(variables, values, strict=True):
-        if var.element_id is None or x is None:
+        if x is None:
             continue
-        case = _case_value_text(var)
+        entry = isinstance(var.request, PipeSpecVariable | ResistanceEntryVariable)
+        if var.element_id is None and not entry:
+            continue
+        if entry and var.case_value is not None:
+            assert var.case_number is not None
+            case = _variable_value_text(var, var.case_number)  # an entry's by its kind
+        else:
+            case = _case_value_text(var)
         if var.library_text:
             case += ", which the value found replaces here"
         if var.replaced is not None and applied is not None:
             scenario = applied.scenario
             case += f", set by scenario '{scenario.name}' (id {scenario.id})"
         case = f"case value{case}" if case.startswith(":") else f"case value {case}"
+        to = f"to {_variable_value_text(var, x)} ({case})"
+        if entry:
+            for element, used in entry_users(found, _planning_override(var.request)).items():
+                by = f" by {' and '.join(used)}" if used else ""
+                parts.setdefault(element, []).append(f"the {var.name}, used{by} here, {to}")
+                entries.add(element)
+            continue
+        assert var.element_id is not None
         here = " here" if var.element_id not in parts else ""
-        parts.setdefault(var.element_id, []).append(
-            f"the {var.name}{here} to {_variable_value_text(var, x)} ({case})"
-        )
+        parts.setdefault(var.element_id, []).append(f"the {var.name}{here} {to}")
     purpose = "to meet its goals" if met else "as the closest it found to its goals"
     notes: dict[str, str] = {}
     for element, texts in parts.items():
@@ -2861,6 +2886,8 @@ def _element_notes(
             f"Goal seek set {', and '.join(texts)} {purpose}; the inputs below are the goal-seek "
             f"{plural}."
         )
+        if element in entries:
+            notes[element] += f" {GOAL_ENTRY_SOURCE_NOTE}"
     return notes
 
 
@@ -3081,12 +3108,20 @@ def goal_seek_case(request: GoalSeekRequest) -> GoalSeekOutcome:
     state: SolvedState | None = found.payload if reported is not None else None
     applied = prepared.applied
     if state is not None:
+        solved = Project.model_validate(found_dump)
         if applied is not None:
             replaced = frozenset(v.replaced for v in variables if v.replaced is not None)
-            parts: dict[int, list[str]] = {}  # the values replaced inside a whole rating
+            # The values replaced inside a whole rating, or inside an entry's whole coefficient
+            # (its value, named by its kind). The fluid's temperature has a mark of its own.
+            parts: dict[int, list[str]] = {}
             for v in variables:
-                if v.replaced is not None and v.whole is not None and v.element_id is not None:
+                if v.replaced is None or v.whole is None:
+                    continue
+                if v.element_id is not None:
                     parts.setdefault(v.replaced, []).append(v.name)
-            state = annotate(state, applied, replaced, goal_seek=True, parts=parts)
-        state = _annotate(state, section, _element_notes(variables, values, found.met, applied))
+                elif v.entry_kind:
+                    parts.setdefault(v.replaced, []).append(v.entry_kind)
+            state = annotate(state, applied, replaced, goal_seek=True, parts=parts, solved=solved)
+        notes = _element_notes(variables, values, found.met, applied, solved)
+        state = _annotate(state, section, notes)
     return GoalSeekOutcome(result, state, applied.result() if applied is not None else None)

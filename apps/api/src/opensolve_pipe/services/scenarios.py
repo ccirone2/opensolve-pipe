@@ -901,9 +901,10 @@ REPLACED_TEMPERATURE = (
 """The mark of a whole-fluid override whose temperature a goal-seek variable replaced."""
 
 ReplacedParts = Mapping[int, Sequence[str]]
-"""Per index of a whole-value override other than the fluid (an equipment rating), the labels
-of its parts that goal-seek variables replaced (proposal equipment-pressure-drop.md §5.2); an
-index absent: the variable replaced the whole value."""
+"""Per index of a whole-value override other than the fluid (an equipment rating, a project
+library entry's coefficient), the labels of its parts that goal-seek variables replaced
+(proposal equipment-pressure-drop.md §5.2); an index absent: the variable replaced the whole
+value."""
 
 
 def _parts_mark(parts: Sequence[str]) -> str:
@@ -988,13 +989,17 @@ def element_notes(
     applied: AppliedScenario,
     replaced: frozenset[int] = frozenset(),
     parts: ReplacedParts | None = None,
+    solved: Project | None = None,
 ) -> dict[str, str]:
     """One note per component or connection with an applied override (proposal §5.2), ending
     with the goal-seek mark when a variable replaced one of its overrides' values
     (``replaced``, as for ``scenario_section``), naming the parts it replaced of a whole value
-    (``parts``) in place of that value. Several equipment rating values found read "the values
-    found take the place of its ...", whether the scenario set them as one whole rating or as
-    value overrides; every other mark keeps the singular it has always had."""
+    (``parts``) in place of that value. An entry's change is marked on every element that uses
+    the entry in ``solved``, the project the goal seek reports (the case's when None), where a
+    valve whose own resistance is varied too no longer refers to its entry. Several equipment
+    rating values found, or several values of entries, read "the values found take the place of
+    its ...", whether the scenario set them as one whole value or as value overrides; every
+    other mark keeps the singular it has always had."""
     changes: dict[str, list[str]] = {}
     marks: dict[str, list[str]] = {}
     plural: set[str] = set()
@@ -1006,9 +1011,15 @@ def element_notes(
             continue
         text = f"{o.target_label}, {_change(o, applied.project)}"
         for element, used in entry_users(applied.project, o.override).items():
-            where = f"{' and '.join(used)} on " if used else ""
-            changes.setdefault(element, []).append(f"{where}{text}")
+            on = " and ".join(used)
+            changes.setdefault(element, []).append(f"{on} on {text}" if on else text)
             entries.add(element)
+        if o.index in replaced:
+            names = (parts or {}).get(o.index) or [o.label]
+            for element, used in entry_users(solved or applied.project, o.override).items():
+                on = " and ".join(used)
+                marks.setdefault(element, []).extend(f"{on} {n}" if on else n for n in names)
+                plural.add(element)
     for o in applied.overrides:
         if o.state != "applied" or o.element_id is None:
             continue
@@ -1055,11 +1066,13 @@ def annotate(
     replaced: frozenset[int] = frozenset(),
     goal_seek: bool = False,
     parts: ReplacedParts | None = None,
+    solved: Project | None = None,
 ) -> SolvedState:
     """``state`` (the solve of the effective project) with the scenario's text: a first
     "Scenario" methods section and a first note in each overridden element's trace, with the
-    goal-seek marks of ``replaced`` (naming the parts of a whole value in ``parts``) and opening
-    (``goal_seek``; none of them for /solve). Every other field is unchanged."""
+    goal-seek marks of ``replaced`` (naming the parts of a whole value in ``parts``, on the
+    elements of ``solved``, as element_notes) and opening (``goal_seek``; none of them for
+    /solve). Every other field is unchanged."""
     methods = state.trace.methods
     methods = methods.model_copy(
         update={
@@ -1067,7 +1080,7 @@ def annotate(
         }
     )
     elements = dict(state.trace.elements)
-    for element_id, note in element_notes(applied, replaced, parts).items():
+    for element_id, note in element_notes(applied, replaced, parts, solved).items():
         element = elements.get(element_id)
         if element is not None:
             elements[element_id] = element.model_copy(update={"notes": [note, *element.notes]})

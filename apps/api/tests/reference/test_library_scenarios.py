@@ -920,10 +920,14 @@ def _replayed(api: Api, seek: EntrySeek, override: dict[str, Any]) -> list[dict[
 def test_goal_seek_on_an_entry_meets_the_closed_form(api: Api, name: str, tolerance: str) -> None:
     """D16 on a library value (module docstring, item 3): met; the start the case's value; with
     the default tolerance the closed form at the value found within the tolerance plus D6 of the
-    target, with the smallest the value within D6 of the brentq inverse; the reported override
-    the field's own (a coefficient in a scenario that sets the entry's whole coefficient),
-    reproducing the reported state bit for bit as a scenario and by hand; every valve on the
-    entry with the same K, the entry's on its bore; an entry's value written with its kind."""
+    target, with the smallest within D6 of it, and the value within 0.5 % of the brentq inverse
+    too. D6 has no bore, roughness or coefficient, so the first is its test (dg.VariableCheck's
+    'forward'): 0.5 % of a bore is 1.3 % of the flow. The second is the tighter one where the flow
+    hardly depends on the value, as on a roughness. The goal's value achieved is within D6 of the
+    closed form at the value found; the reported override is the field's own (a coefficient in a
+    scenario that sets the entry's whole coefficient), reproducing the reported state bit for bit
+    as a scenario and by hand; every valve on the entry with the same K, the entry's on its bore;
+    an entry's value written with its kind."""
     seek = SEEKS[name]()
     goal = dict(seek.goal)
     if tolerance == "tight":
@@ -947,10 +951,15 @@ def test_goal_seek_on_an_entry_meets_the_closed_form(api: Api, name: str, tolera
     value = variable["value"]
     target = goal["target"]
     [goal_result] = result["goals"]
+    forward = seek.forward(value)
+    assert goal["quantity"] in ("link_flow", "valve_flow"), goal  # D6's flow floor below
+    d6 = max(RELATIVE * target, FLOW_FLOOR)
+    achieved = goal_result["value"]
+    assert abs(achieved - forward) <= max(RELATIVE * forward, FLOW_FLOOR), (achieved, forward)
     if tolerance == "default":
-        allowance = goal_result["tolerance"] + max(RELATIVE * target, FLOW_FLOOR)
-        assert abs(seek.forward(value) - target) <= allowance, (value, seek.inverse)
+        assert abs(forward - target) <= goal_result["tolerance"] + d6, (value, seek.inverse)
     else:
+        assert abs(forward - target) <= d6, (value, seek.inverse)
         assert abs(value - seek.inverse) <= RELATIVE * seek.inverse, (value, seek.inverse)
     override = variable["override"]
     assert override == seek.override(value), override

@@ -7,7 +7,8 @@
  * `not_converged`, whose sentence can name elements and nodes its ids leave out, from the outer
  * loop's words), and the API's sentence is kept beside it (`detail`), so nothing it says is
  * lost. A point whose reason is null or a code this browser does not know, or whose data is not
- * as its code needs, keeps the API's sentence.
+ * as its code needs, keeps the API's sentence, with its ids as names and its quantities in the
+ * display units (readableText), as every other text of the API's is shown.
  *
  * Every number comes from the point; only units change. Names are the project's (an id that the
  * project does not have stays as the id, in quotes). The rule each kind of element follows (what
@@ -183,8 +184,8 @@ export function systemPointNote(
 ): SystemCurveNote {
 	if (point.head !== null) return { text: '' };
 	const text = told(point, context);
-	if (text === null || text === point.message) return { text: point.message };
-	return { text, detail: point.message };
+	const shown = text ?? readableText(point.message, context.project, context.units);
+	return shown === point.message ? { text: shown } : { text: shown, detail: point.message };
 }
 
 function told(point: SystemCurvePoint, context: SystemCurveTextContext): string | null {

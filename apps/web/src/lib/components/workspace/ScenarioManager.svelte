@@ -281,10 +281,21 @@
 		await focusCurrentHeading();
 	}
 
-	/** Show a change in Build: its scenario, then its element (a pipe opens its piping). */
+	/**
+	 * Show a change in Build: its scenario, then its element (a pipe opens its piping); a project
+	 * library entry's in the library, on that entry.
+	 */
 	async function showChange(scenarioId: string, override: Override) {
 		onclose();
 		ws.setCase(scenarioId);
+		if (override.kind === 'pipeSpec' || override.kind === 'resistanceEntry') {
+			ws.openLibrary(
+				override.kind === 'pipeSpec'
+					? { list: 'pipe', show: override.specId }
+					: { list: 'resistance', show: override.resistanceId }
+			);
+			return;
+		}
 		const element = changeElement(store.project, override);
 		if (!element) {
 			ws.settingsOpen = true;

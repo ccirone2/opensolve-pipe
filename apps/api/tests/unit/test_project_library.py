@@ -27,7 +27,12 @@ from opensolve_pipe.models.piping import Fitting, PipeDefinition
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.project_library import PipeSpec, ResistanceSpec
 from opensolve_pipe.models.results import SolvedState
-from opensolve_pipe.services.goal_seek import GoalSeekOutcome, goal_seek_case, prepare
+from opensolve_pipe.services.goal_seek import (
+    GoalSeekInputError,
+    GoalSeekOutcome,
+    goal_seek_case,
+    prepare,
+)
 from opensolve_pipe.services.scenarios import (
     ScenarioOverrideError,
     ScenarioTopologyError,
@@ -1476,3 +1481,30 @@ def test_an_element_whose_reference_another_variable_replaces_is_not_noted_as_a_
         "C1",
         "L1",
     }
+
+
+def test_an_entry_whose_only_user_has_its_own_resistance_varied_does_not_apply() -> None:
+    """Each trial writes V1's own resistance over its reference to RS1, its only user, so no
+    value of RS1 could move a goal: a 400, as for an entry no element uses, not a wasted search."""
+    own = {
+        "kind": "component",
+        "componentId": "V1",
+        "field": "resistance",
+        "coefficient": "K",
+        "lower": 0.01,
+        "upper": 100.0,
+    }
+    flow = _state(network(), include_system_curve=False).valve_results["V1"].flow
+    goals = [
+        {"quantity": "valve_flow", "elementId": "V1", "target": round(flow, 6)},
+        {"quantity": "link_flow", "elementId": "L8", "target": round(flow, 6)},
+    ]
+    for variables in ([own, RS1_VALUE], [RS1_VALUE, own]):
+        with pytest.raises(GoalSeekInputError) as refused:
+            goal_seek_case(_entry_goal_request(network(), variables, goals))
+        [issue] = refused.value.issues
+        assert issue.code == "VARIABLE_NOT_APPLICABLE"
+        assert issue.message == (
+            f"body.variables.{variables.index(RS1_VALUE)}: every element that uses this resistance "
+            "entry has its own resistance varied in its place, so no value of it can move a goal"
+        )

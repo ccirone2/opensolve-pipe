@@ -65,6 +65,11 @@
 		)
 	);
 
+	/** Why a library entry's Use in goal seek opened no form: said until a variable is removed. */
+	let entryRefused = $state(untrack(() => !!ws.goalSeekVariablePrefill && !addingVariable));
+	// Used once: a later Add variable opens on the first choice, not on that entry.
+	if (untrack(() => entryRefused)) ws.goalSeekVariablePrefill = null;
+
 	const problems = $derived(runProblems(setup, ws.project, store.calculating, ws.displayUnits));
 	const reason = $derived(running ? '' : (problems[0] ?? ''));
 	const goalLimit = $derived(setup.goals.length >= limits.goals);
@@ -208,6 +213,7 @@
 
 	async function removeVariable(variable: VariableDraft) {
 		setVariables(setup.variables.filter((v) => variableKey(v) !== variableKey(variable)));
+		entryRefused = false;
 		await tick();
 		addVariableButton?.focus();
 	}
@@ -332,6 +338,12 @@
 						>
 					{/if}
 				</div>
+				{#if entryRefused}
+					<p class="text-sm text-amber-900">
+						The library entry was not added: a goal seek takes at most {limits.variables} variables. Remove
+						one first.
+					</p>
+				{/if}
 				{#each setup.variables as variable, i (variableKey(variable))}
 					<VariableCard
 						{variable}

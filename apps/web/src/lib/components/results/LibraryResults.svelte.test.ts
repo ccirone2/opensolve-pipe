@@ -123,4 +123,51 @@ describe('the project library in the results', () => {
 		expect(dialog.getByText('Not used.')).toBeInTheDocument();
 		expect(dialog.queryByRole('button', { name: /in goal seek$/ })).toBeNull();
 	});
+
+	it("marks the elements that use an entry the scenario changed, and lists the entry's change", async () => {
+		const project = withEntry();
+		const valve = project.components.find((c) => c.id === 'V1');
+		if (valve?.type === 'valve') valve.resistance = { kind: 'library', id: 'RS1' };
+		const change = {
+			kind: 'resistanceEntry',
+			resistanceId: 'RS1',
+			field: 'value',
+			value: 200
+		} as const;
+		project.scenarios = [{ id: 'S1', name: 'Winter', overrides: [change] }];
+		const scenario = {
+			id: 'S1',
+			name: 'Winter',
+			description: '',
+			overrides: [
+				{
+					index: 0,
+					override: change,
+					state: 'applied',
+					value: 200,
+					baseValue: 250,
+					unit: '',
+					message: ''
+				}
+			]
+		} as never;
+		const ws = testWorkspace(project, {
+			solver: { solve: vi.fn(() => Promise.resolve(response(pumpTransferSolved(), { scenario }))) }
+		});
+		render(WorkspaceView, { workspace: ws });
+		ws.setCase('S1');
+		await ws.solve();
+		await fireEvent.click(await results().findByRole('tab', { name: /^Valves/ }));
+		const row = results().getByRole('row', { name: /Discharge isolation valve/ });
+		expect(row).toHaveTextContent('changed');
+		ws.inspect({ kind: 'component', id: 'V1' });
+		const block = await screen.findByRole('region', { name: 'Changed by this scenario' });
+		expect(block).toHaveTextContent(
+			'Resistance entry RS1 “Gate, open” · Cv: Cv 200 (base: Cv 250)'
+		);
+		// An element that does not use the entry has none.
+		ws.inspect({ kind: 'component', id: 'R1' });
+		await tick();
+		expect(screen.queryByRole('region', { name: 'Changed by this scenario' })).toBeNull();
+	});
 });

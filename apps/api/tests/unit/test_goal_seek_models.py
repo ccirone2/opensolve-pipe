@@ -389,6 +389,8 @@ def test_x_goal_variables_states_exactly_the_tables() -> None:
             item: dict[str, Any] = {"schema": schema, "path": path, "scale": scale}
             if schema == "FlowCoefficient":
                 item["coefficients"] = ["K", "Cv", "Kv"]
+            if name in LOG_POSITIVE:  # the field admits 0, the search's log map does not
+                item["lowerAbove"] = 0
             expected[target][name] = item
     assert published == expected
     for fields in published.values():

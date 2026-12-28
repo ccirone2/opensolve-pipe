@@ -441,6 +441,58 @@ describe('ProjectLibrary', () => {
 		expect(card.getByText('120 mm')).toBeInTheDocument();
 	});
 
+	it('counts in a scenario the elements that use the entry in it, and in the base what saving reaches', async () => {
+		const project = libraryProject();
+		const bore = { kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter' } as const;
+		project.scenarios = [
+			{ id: 'S1', name: 'Winter', overrides: [{ ...bore, value: 0.11 }] },
+			{
+				id: 'S2',
+				name: 'Summer',
+				overrides: [
+					{ ...bore, value: 0.12 },
+					{
+						kind: 'pipe',
+						connectionId: 'L1',
+						pipeIndex: 0,
+						field: 'spec',
+						value: { specId: 'PS2' }
+					}
+				]
+			}
+		];
+		const ws = setup(project);
+		// The base: pipe 1 of L1; the two changes of its bore keep it from being deleted, but keep
+		// their own values when it is saved.
+		let dialog = await openLibrary();
+		expect(
+			within(dialog.getByRole('region', { name: /^NPS 4 measured/ })).getByText('Used by 3')
+		).toBeInTheDocument();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Edit NPS 4 measured' }));
+		expect(dialog.getByText('Used by 1: saving changes every one of them.')).toBeInTheDocument();
+		ws.closeLibrary();
+		await tick();
+		ws.setCase('S1');
+		await tick();
+		dialog = await openLibrary();
+		await fireEvent.click(dialog.getByRole('button', { name: 'Change NPS 4 measured in Winter' }));
+		expect(
+			dialog.getByText('Used by 1: saving changes every one of them in Winter.')
+		).toBeInTheDocument();
+		ws.closeLibrary();
+		await tick();
+		// Summer moves the pipe to the other spec.
+		ws.setCase('S2');
+		await tick();
+		dialog = await openLibrary();
+		expect(
+			within(dialog.getByRole('region', { name: /^NPS 4 measured/ })).getByText('Not used.')
+		).toBeInTheDocument();
+		expect(
+			within(dialog.getByRole('region', { name: /^Lined 80 mm/ })).getByText('Used by 1')
+		).toBeInTheDocument();
+	});
+
 	it("in a scenario a resistance entry's value is its change, and Reset puts the base's back", async () => {
 		const project = libraryProject();
 		project.scenarios = [

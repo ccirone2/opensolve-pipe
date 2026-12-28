@@ -83,12 +83,14 @@
 	} from '$lib/utils/issue-text';
 	import { modelRuleIssues } from '$lib/utils/validate';
 	import {
+		caseProject,
 		lapsedChanges,
 		overridesOf,
 		changeFieldLabel,
 		changeTargetLabel,
 		findScenario
 	} from '$lib/utils/scenarios';
+	import { entryChangeElements, isEntryChange } from '$lib/utils/project-library';
 	import { solvedCaseWords } from '$lib/utils/pump-lineups';
 	import { scenarioProblems } from '$lib/utils/scenario-problems';
 	import { calculatingReason } from '$lib/utils/goal-seek';
@@ -132,20 +134,30 @@
 	const caseId = $derived(ws.store.activeCase);
 	const caseName = $derived(ws.caseName(caseId));
 	const comparing = $derived(hasScenarios && ws.comparing);
-	/** Elements the scenario of these results changed (the server's record). */
-	const changed = $derived(
-		new Set(
-			(response?.scenario?.overrides ?? [])
-				.filter((o) => o.state === 'applied')
-				.flatMap((o) =>
-					o.override.kind === 'component'
-						? [o.override.componentId]
-						: o.override.kind === 'pipe'
-							? [o.override.connectionId]
+	/**
+	 * Elements the scenario of these results changed (the server's record): a project library
+	 * entry's change is one of every element that uses the entry in the case solved (D22).
+	 */
+	const changed = $derived.by(() => {
+		const scenario = response?.scenario;
+		const applied = (scenario?.overrides ?? []).filter((o) => o.state === 'applied');
+		const sent = results.response ? ws.store.solvedProject : null;
+		const solvedCase =
+			scenario && sent && applied.some((o) => isEntryChange(o.override))
+				? caseProject(sent, scenario.id)
+				: null;
+		return new Set(
+			applied.flatMap(({ override: o }) =>
+				o.kind === 'component'
+					? [o.componentId]
+					: o.kind === 'pipe'
+						? [o.connectionId]
+						: solvedCase
+							? entryChangeElements(solvedCase, o)
 							: []
-				)
-		)
-	);
+			)
+		);
+	});
 
 	let selectedView = $state<ResultsView>('summary');
 	/**

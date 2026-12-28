@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Override, Project, ScenarioResult, SolveResponse } from '$lib/api/types';
 import { enteredFor } from '$lib/testing/helpers';
 import { pumpTransferSolved, response } from '$lib/testing/results';
+import { libraryProject } from '$lib/testing/helpers';
 import { testWorkspace } from '$lib/testing/workspace';
 import { pumpTransferExample } from '$lib/utils/examples';
 import { createComponent, createEmptyProject } from '$lib/utils/factory';
@@ -600,5 +601,28 @@ describe('the Scenarios button counts the cases to solve (build-density.md §19)
 		expect(button).not.toHaveClass('md:w-auto');
 		expect(badge()).toHaveClass('absolute', 'lg:static');
 		expect(badge()).not.toHaveClass('md:static');
+	});
+});
+
+describe('Show on a change of a project library entry', () => {
+	it.each([
+		['spec', 'NPS 4 measured', 'Pipe specs (2)'],
+		['entry', 'Gate, open', 'Resistances (2)']
+	])('opens the library on that %s, in the scenario', async (which, name, tab) => {
+		const change: Override =
+			which === 'spec'
+				? { kind: 'pipeSpec', specId: 'PS1', field: 'innerDiameter', value: 0.11 }
+				: { kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value', value: 750 };
+		const ws = setup(project([change], libraryProject()));
+		ws.openManager({ focus: 'S1' });
+		const manager = within(await screen.findByRole('dialog', { name: 'Scenarios' }));
+		await fireEvent.click(manager.getByRole('button', { name: new RegExp(`^Show .*${name}`) }));
+		await tick();
+		expect(ws.settingsOpen).toBe(false);
+		expect(ws.store.activeCase).toBe('S1');
+		const library = within(await screen.findByRole('dialog', { name: 'Project library' }));
+		expect(library.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+		await tick();
+		expect(library.getByRole('heading', { name: new RegExp(`^${name}`) })).toHaveFocus();
 	});
 });

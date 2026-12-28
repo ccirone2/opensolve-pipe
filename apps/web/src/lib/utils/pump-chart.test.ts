@@ -1316,30 +1316,40 @@ describe('a pump’s system curve where any head holds at its flow (solver-limit
 	// limit): the method sentence names it both, since the grid says no steady state carries the
 	// flow on either side of it, where one side alone would leave the other unsaid. Made up from
 	// single24's grid, as above, with the vertical's point a limit point between two grid flows.
-	it('names a limit point at a floor equal to the limit both, the flow limit and the flow floor', () => {
-		const { result } = card();
-		const curve = anyHeadCurve();
-		const project = condenserCaseProject('single24');
-		const at = curve.points.findIndex((p) => p.reason === 'valve_at_switch');
-		const [limit] = curve.points.splice(at, 1);
-		curve.limitPoints = [{ ...limit!, flow: limit!.flow * (1 - 1e-6) }];
-		for (const p of curve.points)
-			if (p.limitFlow !== null) p.limitFlow = curve.limitPoints[0]!.flow;
-		const data = pumpChartData(
-			result,
-			project.settings.units,
-			ratedCurveRange(project, 'P1'),
-			curve,
-			{
-				project
-			}
-		);
-		expect(data.systemLimits.map((l) => l.kind)).toEqual(['both']);
-		const notes = chartNotes({ data, result, system: { status: 'ready', curve } });
-		expect(notes.method).toContain(
-			"then by 953.9 L/s, the flow limit and the flow floor, above and below which no steady state carries the flow, solved alone from the network's initial state"
-		);
-	});
+	// The two flows are sums of assigned flows, which rounding can put an ulp apart (0.3 and
+	// 0.30000000000000004, from the API): the one limit point is at the limit, the points below it
+	// name the floor.
+	it.each([
+		['the same number', 1],
+		['an ulp above the limit', 1 + Number.EPSILON]
+	])(
+		'names a limit point at a floor equal to the limit both, the flow limit and the flow floor: %s',
+		(_, floor) => {
+			const { result } = card();
+			const curve = anyHeadCurve();
+			const project = condenserCaseProject('single24');
+			const at = curve.points.findIndex((p) => p.reason === 'valve_at_switch');
+			const [limit] = curve.points.splice(at, 1);
+			curve.limitPoints = [{ ...limit!, flow: limit!.flow * (1 - 1e-6) }];
+			for (const p of curve.points)
+				if (p.limitFlow !== null)
+					p.limitFlow = curve.limitPoints[0]!.flow * (p.reason === 'below_floor' ? floor : 1);
+			const data = pumpChartData(
+				result,
+				project.settings.units,
+				ratedCurveRange(project, 'P1'),
+				curve,
+				{
+					project
+				}
+			);
+			expect(data.systemLimits.map((l) => l.kind)).toEqual(['both']);
+			const notes = chartNotes({ data, result, system: { status: 'ready', curve } });
+			expect(notes.method).toContain(
+				"then by 953.9 L/s, the flow limit and the flow floor, above and below which no steady state carries the flow, solved alone from the network's initial state"
+			);
+		}
+	);
 
 	it('reads the same in US units, and draws another case’s dotted curve the same', () => {
 		const { data, curve, result, project } = card(IMPERIAL_UNITS);

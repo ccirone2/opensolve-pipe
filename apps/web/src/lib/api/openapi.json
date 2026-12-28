@@ -3374,6 +3374,7 @@
               "schema": "PipeSpec"
             },
             "roughness": {
+              "lowerAbove": 0,
               "path": [
                 "roughness"
               ],

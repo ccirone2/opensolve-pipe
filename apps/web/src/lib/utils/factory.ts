@@ -221,10 +221,10 @@ export function shortPipeLength(units?: Partial<Pick<UnitPreferences, 'length'>>
 /**
  * Ids in use: components, connections, pump curves and the project library's pipe specs and
  * resistance entries (one namespace, so trace keys stay unique and a new entry never shares an
- * element's id, though the API keeps each list's ids apart), and every component or connection a
- * scenario's change names, deleted ones included: a new component never takes the id of a deleted
- * one whose changes are kept, so those changes never attach to it (proposal scenario-manager.md
- * §6.7).
+ * element's id, though the API keeps each list's ids apart), and every component, connection or
+ * library entry a scenario's change names, deleted ones included: a new one never takes the id of
+ * a deleted one whose changes are kept, so those changes never attach to it (proposal
+ * scenario-manager.md §6.7).
  */
 export function usedIds(project: Project): Set<string> {
 	const ids = new Set([
@@ -238,6 +238,8 @@ export function usedIds(project: Project): Set<string> {
 		for (const change of scenario.overrides ?? []) {
 			if (change.kind === 'component') ids.add(change.componentId);
 			if (change.kind === 'pipe') ids.add(change.connectionId);
+			if (change.kind === 'pipeSpec') ids.add(change.specId);
+			if (change.kind === 'resistanceEntry') ids.add(change.resistanceId);
 		}
 	}
 	return ids;

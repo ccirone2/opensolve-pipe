@@ -198,9 +198,18 @@ export function changes(override: Override, target: ChangeTarget, field: string)
 	return override.field === field && targetKey(changeTarget(override)) === targetKey(target);
 }
 
+/** Whether `part` sets one key of the group of keys `whole` sets on the same library entry. */
+function entryPart(whole: Override, part: Override): boolean {
+	return (
+		(whole.kind === 'pipeSpec' || whole.kind === 'resistanceEntry') &&
+		partsOf(libraryOverrideFields(whole.kind), whole.field).includes(part.field)
+	);
+}
+
 /**
  * Pairs of a scenario's changes that set one value twice, or a value and a part of it (the whole
- * fluid and its temperature): the API rejects both, so the result never depends on their order.
+ * fluid and its temperature, a project library resistance entry's coefficient and its value): the
+ * API rejects both, so the result never depends on their order.
  */
 export function overlappingChanges(
 	overrides: readonly Override[]
@@ -215,7 +224,12 @@ export function overlappingChanges(
 			const prefix = (a: string[], b: string[]) =>
 				a.length <= b.length && a.every((p, k) => b[k] === p);
 			if (pathI.join('.') === pathJ.join('.')) found.push({ first: i, second: j, part: false });
-			else if (prefix(pathI, pathJ) || prefix(pathJ, pathI)) {
+			else if (
+				prefix(pathI, pathJ) ||
+				prefix(pathJ, pathI) ||
+				entryPart(earlier, later) ||
+				entryPart(later, earlier)
+			) {
 				found.push({ first: i, second: j, part: true });
 			}
 		}

@@ -11,6 +11,8 @@ import type { Override, Project } from '../api/types';
 import { deepFreeze, libraryProject } from '../testing/helpers';
 import {
 	applyPipeSpec,
+	newPipeSpecId,
+	newResistanceId,
 	setPipeSpec,
 	setResistanceSpec,
 	setValveResistance
@@ -19,6 +21,7 @@ import {
 	applyScenario,
 	carryChanges,
 	changeValueText,
+	overlappingChanges,
 	scenarioEdit,
 	trackPipes,
 	valueOf,
@@ -351,5 +354,38 @@ describe("a base edit of an entry's kind (the rule of an equipment item's Cv and
 		const bore = editBase(before, 'RS2', { kind: 'K', value: 0.3, referenceDiameter: 0.1 });
 		expect(bore.project.scenarios![0]!.overrides).toEqual([value(RS1, 750), value(RS2, 0.4)]);
 		expect([...same.notes, ...bore.notes]).toEqual([]);
+	});
+});
+
+describe('rules on the changes of an entry', () => {
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+	const whole: Override = { ...RS1, field: 'coefficient', value: { kind: 'Kv', value: 650 } };
+	const part: Override = { ...RS1, field: 'value', value: 750 };
+
+	it('finds a coefficient and a value of one entry, in either order, as the API does', () => {
+		expect(overlappingChanges([whole, part])).toEqual([{ first: 0, second: 1, part: true }]);
+		expect(overlappingChanges([part, whole])).toEqual([{ first: 0, second: 1, part: true }]);
+		expect(overlappingChanges([whole, { ...part, resistanceId: 'RS2' }])).toEqual([]);
+		// A spec's two values are no parts of each other.
+		const spec = { kind: 'pipeSpec', specId: 'PS1' } as const;
+		expect(
+			overlappingChanges([
+				{ ...spec, field: 'innerDiameter', value: 0.1 },
+				{ ...spec, field: 'roughness', value: 1e-5 }
+			])
+		).toEqual([]);
+	});
+
+	it('keeps the id of a deleted entry a scenario still changes from a new entry', () => {
+		const orphaned = withScenario([
+			{ ...RS1, resistanceId: 'RS3', field: 'value', value: 750 },
+			{ kind: 'pipeSpec', specId: 'PS3', field: 'innerDiameter', value: 0.1 }
+		]);
+		expect(newResistanceId(orphaned)).toBe('RS4');
+		expect(newPipeSpecId(orphaned)).toBe('PS4');
+		expect([newResistanceId(libraryProject()), newPipeSpecId(libraryProject())]).toEqual([
+			'RS3',
+			'PS3'
+		]);
 	});
 });

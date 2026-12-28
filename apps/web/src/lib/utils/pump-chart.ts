@@ -321,6 +321,7 @@ export function ratedCurveRange(project: Project, pumpId: string): [number, numb
 	return [Math.min(...flows), Math.max(...flows)];
 }
 
+/** Two flows this near, relative, are one but for round-off. */
 const RANGE_TOLERANCE = 1e-9;
 
 /**
@@ -497,13 +498,24 @@ export function pumpChartData(
 	};
 }
 
-/** The limit points of `points` (merged, in flow order) and which limit each is (SystemLimit). */
+/**
+ * The limit points of `points` (merged, in flow order) and which limit each is (SystemLimit). A
+ * point past a limit names the limit's flow, the same but for round-off: where a floor equals the
+ * limit but for the last bit (sums of assigned flows), the API gives one limit point, at the
+ * limit, and the points below it name the floor.
+ */
 function systemLimits(points: readonly MergedSystemPoint[], flowUnit: UnitId): SystemLimit[] {
 	return points
 		.filter((p) => p.atLimit)
 		.map((p) => {
 			const past = (reason: string) =>
-				points.some((q) => !q.atLimit && q.reason === reason && q.limitFlow === p.flow);
+				points.some(
+					(q) =>
+						!q.atLimit &&
+						q.reason === reason &&
+						typeof q.limitFlow === 'number' &&
+						Math.abs(q.limitFlow - p.flow) <= RANGE_TOLERANCE * Math.abs(p.flow)
+				);
 			const most = past('beyond_limit');
 			const least = past('below_floor');
 			return {

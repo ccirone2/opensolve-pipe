@@ -42,8 +42,19 @@
 		rowKey,
 		type CompareRow
 	} from '$lib/utils/compare';
-	import { changeFieldLabel, changeValueText, findScenario } from '$lib/utils/scenarios';
-	import { libraryMentions, type LibraryMention } from '$lib/utils/project-library';
+	import {
+		caseProject,
+		changeFieldLabel,
+		changeTargetLabel,
+		changeValueText,
+		findScenario
+	} from '$lib/utils/scenarios';
+	import {
+		entryChangeElements,
+		isEntryChange,
+		libraryMentions,
+		type LibraryMention
+	} from '$lib/utils/project-library';
 	import CellValue from './CellValue.svelte';
 	import FlagIcon from './FlagIcon.svelte';
 	import ResultsStateNotice from './ResultsStateNotice.svelte';
@@ -110,18 +121,25 @@
 			? `Scenario ${stored}`
 			: `Scenario ${stored} (solved as «${scenario.name}»)`;
 	});
-	/** The element's values the scenario changed, as the server applied them. */
-	const changes = $derived(
-		(scenario?.overrides ?? []).filter(
-			(o) =>
-				o.state === 'applied' &&
-				(element.kind === 'component'
-					? o.override.kind === 'component' && o.override.componentId === element.id
-					: o.override.kind === 'pipe' && o.override.connectionId === element.id)
-		)
-	);
 	/** The project as these results were solved, for each change's field and unit. */
 	const solvedAs = $derived((scenario ? ws.store.solvedProject : null) ?? ws.labelsProject);
+	/**
+	 * The element's values the scenario changed, as the server applied them, with those of the
+	 * project library entries it uses in the case solved (CLAUDE.md D22).
+	 */
+	const changes = $derived.by(() => {
+		if (!scenario) return [];
+		const solvedCase = scenario.overrides.some((o) => isEntryChange(o.override))
+			? caseProject(solvedAs, scenario.id)
+			: null;
+		return scenario.overrides.filter(({ state, override: o }) => {
+			if (state !== 'applied') return false;
+			if (o.kind === 'component')
+				return element.kind === 'component' && o.componentId === element.id;
+			if (o.kind === 'pipe') return element.kind === 'connection' && o.connectionId === element.id;
+			return !!solvedCase && entryChangeElements(solvedCase, o).includes(element.id);
+		});
+	});
 	const changeText = (record: (typeof changes)[number], value: unknown) =>
 		changeValueText(solvedAs, record.override, value, ws.displayUnits, {
 			materialName: (m) => ws.library.material(m)?.name,
@@ -142,9 +160,14 @@
 		return parts;
 	}
 
-	/** "Liquid level", or for a pipe "Pipe 2 length": a connection may have several pipes. */
+	/**
+	 * "Liquid level", or for a pipe "Pipe 2 length": a connection may have several pipes; for a
+	 * project library entry "Pipe spec PS1 “NPS 60” · Inner diameter".
+	 */
 	const changeLabel = (record: (typeof changes)[number]) => {
 		const label = changeFieldLabel(solvedAs, record.override);
+		if (isEntryChange(record.override))
+			return `${changeTargetLabel(solvedAs, record.override)} · ${label}`;
 		return record.override.kind === 'pipe'
 			? `Pipe ${record.override.pipeIndex + 1} ${label.toLowerCase()}`
 			: label;

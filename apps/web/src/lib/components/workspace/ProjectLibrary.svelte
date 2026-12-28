@@ -48,6 +48,7 @@
 		resistanceEntries,
 		setPipeSpec,
 		setResistanceSpec,
+		isEntryChange,
 		type LibraryUser
 	} from '$lib/utils/project-library';
 	import { formatValue } from '$lib/utils/units';
@@ -349,12 +350,23 @@
 		`${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
 	const fittingName = (type: string) => ws.library.fitting(type)?.name;
 	/** Every entry's users, found in one walk of the project each time it changes. */
-	const usedBy = $derived(libraryUsers(store.project));
+	const usedBy = $derived(libraryUsers(ws.project));
 	/** Names users without searching the project for each (built when a list of users is open). */
 	const labelOf = $derived(userLabeller(store.project));
 	const NONE: readonly LibraryUser[] = [];
-	const usersOf = (which: List, entryId: string): readonly LibraryUser[] =>
-		usedBy[which].get(entryId) ?? NONE;
+	/**
+	 * In the base case everything that refers to the entry, scenarios' changes too, since each keeps
+	 * it from being deleted; in a scenario the elements that use it in that case, which is what a
+	 * change there reaches.
+	 */
+	const usersOf = (which: List, entryId: string): readonly LibraryUser[] => {
+		const users = usedBy[which].get(entryId) ?? NONE;
+		return inScenario ? users.filter((u) => u.kind !== 'scenario') : users;
+	};
+	/** What saving the entry's form changes: a scenario's own value of the entry stays its own. */
+	const reached = (which: List, entryId: string) =>
+		usersOf(which, entryId).filter((u) => u.kind !== 'scenario' || !isEntryChange(u.override))
+			.length;
 	// A fitting's name as the fittings editor gives it, also while the fitting library is not loaded.
 	const label = (user: LibraryUser) =>
 		labelOf(user, (type) => fittingName(type) ?? fittingFallbackName(type));
@@ -554,7 +566,7 @@
 			<h3 id="{id}-form-title" class="font-semibold">{formTitle}</h3>
 			{#if inScenario}{@render scenarioNote()}{/if}
 			{#if !form.isNew}
-				{@const count = usersOf(form.list, form.draft.id).length}
+				{@const count = reached(form.list, form.draft.id)}
 				{#if count}
 					<p class="text-slate-700">
 						Used by {count}: saving changes every one of them{inScenario

@@ -142,7 +142,7 @@ D22; a roughness, which its field lets be 0, needs a lower bound above 0, LOG_PO
 
 LOG_POSITIVE = frozenset({"roughness"})
 """Log-scale values whose field admits 0: such a variable's lower bound must be above 0 (a 400
-at the lower bound otherwise)."""
+at the lower bound otherwise), published in x-goal-variables as ``lowerAbove`` 0."""
 
 _NUMBER_IN: dict[type[BaseModel], tuple[str, ...]] = {FlowCoefficient: ("value",)}
 """Values that are a model holding one number: the attributes to it."""
@@ -228,7 +228,7 @@ NOT_VARIABLES: dict[str, str] = {
 """Allow-list fields that are not variables, with the reason."""
 
 
-def _published_variable(variable: Variable, target: type[BaseModel]) -> JsonDict:
+def _published_variable(name: str, variable: Variable, target: type[BaseModel]) -> JsonDict:
     schema = variable.bounding_schema(target)
     item: JsonDict = {
         "schema": schema.__name__,
@@ -237,28 +237,31 @@ def _published_variable(variable: Variable, target: type[BaseModel]) -> JsonDict
     }
     if schema is FlowCoefficient:
         item["coefficients"] = list(get_args(Coefficient))
+    if name in LOG_POSITIVE:
+        item["lowerAbove"] = 0
     return item
 
 
 def goal_variables() -> JsonDict:
     """The variable tables as published in x-goal-variables: by target schema (every component
     schema, PipeDefinition, Project), each variable field's bounding schema, the camelCase path
-    from the target to the number, its scale and, for a resistance, its coefficients."""
+    from the target to the number, its scale, for a resistance its coefficients, and where the
+    lower bound must be above a number its field admits, that number (``lowerAbove``)."""
     published: JsonDict = {
-        cls.__name__: {name: _published_variable(v, cls) for name, v in fields.items()}
+        cls.__name__: {name: _published_variable(name, v, cls) for name, v in fields.items()}
         for cls, fields in GOAL_COMPONENT_FIELDS.items()
     }
     published["PipeDefinition"] = {
-        name: _published_variable(v, PipeDefinition) for name, v in GOAL_PIPE_FIELDS.items()
+        name: _published_variable(name, v, PipeDefinition) for name, v in GOAL_PIPE_FIELDS.items()
     }
     published["Project"] = {
-        name: _published_variable(v, Project) for name, v in GOAL_PROJECT_FIELDS.items()
+        name: _published_variable(name, v, Project) for name, v in GOAL_PROJECT_FIELDS.items()
     }
     published["PipeSpec"] = {
-        name: _published_variable(v, PipeSpec) for name, v in GOAL_PIPE_SPEC_FIELDS.items()
+        name: _published_variable(name, v, PipeSpec) for name, v in GOAL_PIPE_SPEC_FIELDS.items()
     }
     published["ResistanceSpec"] = {
-        name: _published_variable(v, ResistanceSpec)
+        name: _published_variable(name, v, ResistanceSpec)
         for name, v in GOAL_RESISTANCE_ENTRY_FIELDS.items()
     }
     return published

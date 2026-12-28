@@ -54,6 +54,7 @@ import { componentById, connectionAtPort, connectionById } from './graph';
 import { markProjectCopy } from './identity';
 import { pipeAtPort, type InletBore } from './orifice';
 import {
+	entryChangeElements,
 	entryKAtBore,
 	entryRefText,
 	isResistanceRef,
@@ -1411,7 +1412,8 @@ function boundPairs(variable: Pick<VariableDraft, 'target'>) {
 
 /**
  * The bounds of a variable's From and To fields (§6.5): the field's own bounds, each other's by
- * the variable schema's `x-ordered-fields` (lower below upper, strict).
+ * the variable schema's `x-ordered-fields` (lower below upper, strict), and above the variable's
+ * published `lowerAbove`, where it has one.
  */
 export function variableBounds(
 	project: Project,
@@ -1420,8 +1422,10 @@ export function variableBounds(
 	const field = fieldBounds(project, variable);
 	const pairs = boundPairs(variable);
 	const values = { lower: variable.lower, upper: variable.upper };
+	const above = variableField(project, variable.target, variable.field)?.lowerAbove;
+	const own = above === undefined ? field : intersectBounds(field, { exclusiveMinimum: above });
 	return {
-		lower: intersectBounds(field, pairBounds(pairs, values, 'lower')),
+		lower: intersectBounds(own, pairBounds(pairs, values, 'lower')),
 		upper: intersectBounds(field, pairBounds(pairs, values, 'upper'))
 	};
 }
@@ -1918,9 +1922,15 @@ export function goalLapse(project: Project, goal: GoalDraft): string | null {
  * deleted; the value is not there (flow control removed, the fluid made custom, a valve no longer
  * a control valve); a pipe variable's connection has other pipes or ends than when chosen (page
  * state cannot follow pipes as scenario changes do); a setpoint's valve changed type (a pressure
- * became a flow).
+ * became a flow); a project library entry no element of the case uses, or whose every user has
+ * its own resistance among `variables`, the setup's, which each trial writes in the entry's place
+ * (the API refuses both).
  */
-export function variableLapse(project: Project, variable: VariableDraft): string | null {
+export function variableLapse(
+	project: Project,
+	variable: VariableDraft,
+	variables: readonly VariableDraft[] = []
+): string | null {
 	const { target } = variable;
 	if (target.kind === 'pipe') {
 		const now = pipesRecord(project, target.connectionId);
@@ -1942,8 +1952,19 @@ export function variableLapse(project: Project, variable: VariableDraft): string
 	}
 	if (target.kind === 'pipeSpec' || target.kind === 'resistanceEntry') {
 		const id = target.kind === 'pipeSpec' ? target.specId : target.resistanceId;
-		return valueOf(project, target, variable.field) === undefined
-			? `${id} (deleted): no longer exists`
+		if (valueOf(project, target, variable.field) === undefined) {
+			return `${id} (deleted): no longer exists`;
+		}
+		const users = entryChangeElements(project, makeOverride(target, variable.field, null));
+		const what = target.kind === 'pipeSpec' ? 'pipe spec' : 'resistance entry';
+		if (!users.length) return `No element of this case uses ${what} ${id}`;
+		const own = new Set(
+			variables.flatMap((v) =>
+				v.target.kind === 'component' && v.field === 'resistance' ? [v.target.componentId] : []
+			)
+		);
+		return users.every((u) => own.has(u))
+			? `Every element that uses ${what} ${id} has its own resistance varied in its place`
 			: null;
 	}
 	const component = componentById(project, target.componentId);
@@ -1966,13 +1987,18 @@ export function variableLapse(project: Project, variable: VariableDraft): string
 	return null;
 }
 
-/** The ids of components and connections the setup names: no new element takes them (§6.15). */
+/**
+ * The ids of components, connections and project library entries the setup names: no new element
+ * or entry takes them (§6.15).
+ */
 export function reservedIds(setup: GoalSeekSetup): string[] {
 	const ids = new Set<string>();
 	for (const g of setup.goals) ids.add(g.elementId);
 	for (const v of setup.variables) {
 		if (v.target.kind === 'component') ids.add(v.target.componentId);
 		if (v.target.kind === 'pipe') ids.add(v.target.connectionId);
+		if (v.target.kind === 'pipeSpec') ids.add(v.target.specId);
+		if (v.target.kind === 'resistanceEntry') ids.add(v.target.resistanceId);
 	}
 	return [...ids];
 }
@@ -2008,7 +2034,7 @@ export function runProblems(
 	}
 	if (
 		goals.some((g) => goalLapse(project, g)) ||
-		variables.some((v) => variableLapse(project, v))
+		variables.some((v) => variableLapse(project, v, variables))
 	) {
 		problems.push('Remove the goals and variables that no longer apply.');
 	}

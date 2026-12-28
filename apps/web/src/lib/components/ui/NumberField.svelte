@@ -334,7 +334,7 @@
 					'input',
 					boxed && 'rounded-r-none text-right',
 					locked && 'bg-slate-50 pr-8',
-					changed && 'border-2 border-teal-600'
+					changed && (error ? 'border-2' : 'border-2 border-teal-600')
 				]}
 				type="text"
 				inputmode="text"

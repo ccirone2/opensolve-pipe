@@ -5,6 +5,7 @@
  * reason data that message quotes. Expected conversions are computed here from the unit
  * definitions.
  */
+import { readableText } from './flag-text';
 import { describe, expect, it } from 'vitest';
 import type { Component, Port } from '../api/types';
 import { projectWith } from '../testing/helpers';
@@ -78,6 +79,11 @@ const project = projectWith([
 ]);
 const SI: SystemCurveTextContext = { project, units: SI_UNITS };
 const US: SystemCurveTextContext = { project, units: IMPERIAL_UNITS };
+/** The note that keeps the API's sentence: with names and display units, and as sent beside it. */
+const keptNote = (message: string, context = SI) => {
+	const text = readableText(message, context.project, context.units);
+	return text === message ? { text } : { text, detail: message };
+};
 
 const FCV_RULE = 'an FCV passes neither reverse flow nor more than its flow setpoint';
 const CHECK_RULE = 'a check valve passes no reverse flow';
@@ -96,7 +102,7 @@ describe('a point with a head, or without a reason', () => {
 	});
 
 	it("keeps the API's sentence when the reason is null or not known here", () => {
-		const message = 'made-up reason with V and 0.01 m³/s';
+		const message = "made-up reason with 'V' and 0.01 m³/s";
 		for (const reason of [null, 'some_new_reason']) {
 			const point = systemCurvePoint({
 				flow: 0.01,
@@ -104,7 +110,8 @@ describe('a point with a head, or without a reason', () => {
 				reason: reason as never,
 				componentIds: ['V']
 			});
-			expect(systemPointNote(point, SI)).toEqual({ text: message });
+			expect(systemPointNote(point, SI)).toEqual(keptNote(message));
+			expect(systemPointNote(point, US).text).toMatch(/^Made-up reason with “.+” and [\d.]+ gpm$/);
 		}
 	});
 });
@@ -447,7 +454,7 @@ describe('at the flow limit, every element across the cut passing no flow (loose
 			atLimit(['X9'], API.check),
 			atLimit([], API.check)
 		]) {
-			expect(systemPointNote(point, SI)).toEqual({ text: API.check });
+			expect(systemPointNote(point, SI)).toEqual(keptNote(API.check));
 		}
 	});
 
@@ -478,15 +485,15 @@ describe('at the flow limit, every element across the cut passing no flow (loose
 				'(with them at their settings, passing no flow), and no reservoir or reference node fixes the pressure between them and the pump.'
 		);
 		// Some open at zero flow and some at their settings: the API's sentence, which names each.
-		expect(systemPointNote(atLimit(['CV', 'PR'], SETTING.mixed, 7.345365407568966), SI)).toEqual({
-			text: SETTING.mixed
-		});
+		expect(systemPointNote(atLimit(['CV', 'PR'], SETTING.mixed, 7.345365407568966), SI)).toEqual(
+			keptNote(SETTING.mixed)
+		);
 		// At its setting, by the API's words, but an element of another kind in the project: the
 		// API's sentence.
 		const check = SETTING.prv.replace("PRV 'PR'", "check valve 'CV'");
-		expect(systemPointNote(atLimit(['CV'], check, -8.581487944572743), SI)).toEqual({
-			text: check
-		});
+		expect(systemPointNote(atLimit(['CV'], check, -8.581487944572743), SI)).toEqual(
+			keptNote(check)
+		);
 	});
 
 	it("keeps the API's sentence when it says neither case's words (the published reason states them)", () => {
@@ -497,7 +504,7 @@ describe('at the flow limit, every element across the cut passing no flow (loose
 			'at this flow, the flow limit, ',
 			'at this flow (the flow limit), '
 		);
-		expect(systemPointNote(atLimit(['V'], reworded), SI)).toEqual({ text: reworded });
+		expect(systemPointNote(atLimit(['V'], reworded), SI)).toEqual(keptNote(reworded));
 		const switchWords = API.fcvSetpoint.replace('could also hold it throttled', 'may throttle');
 		const atSwitch = systemCurvePoint({
 			flow: 0.015,
@@ -507,7 +514,7 @@ describe('at the flow limit, every element across the cut passing no flow (loose
 			openHeadBound: 'upper',
 			message: switchWords
 		});
-		expect(systemPointNote(atSwitch, SI)).toEqual({ text: switchWords });
+		expect(systemPointNote(atSwitch, SI)).toEqual(keptNote(switchWords));
 	});
 });
 
@@ -571,7 +578,7 @@ describe('at the floor, every element across the cut passing no flow (solver-lim
 			atFloor(['X9'], API.check),
 			atFloor([], API.check)
 		]) {
-			expect(systemPointNote(point, SI)).toEqual({ text: API.check });
+			expect(systemPointNote(point, SI)).toEqual(keptNote(API.check));
 		}
 	});
 });
@@ -692,12 +699,12 @@ describe('a floor equal to the flow limit, any head holding (solver-limits.md §
 				API.setting.replace("PRV 'PR'", "check valve 'SC'")
 			]
 		] as const) {
-			expect(systemPointNote(point, SI)).toEqual({ text: sentence });
+			expect(systemPointNote(point, SI)).toEqual(keptNote(sentence));
 		}
 		// In a pump's words, told for a station: the API's sentence.
 		expect(
 			systemPointNote(both(['CV', 'SC'], API.checks, 1.2), { ...SI, subject: 'station' })
-		).toEqual({ text: API.checks });
+		).toEqual(keptNote(API.checks));
 	});
 });
 
@@ -759,7 +766,7 @@ describe("the API's sentence is kept when the data is not as its code needs", ()
 				message: 'made-up: the reason in words',
 				...(fields as object)
 			});
-			expect(systemPointNote(point, SI)).toEqual({ text: 'made-up: the reason in words' });
+			expect(systemPointNote(point, SI)).toEqual(keptNote('made-up: the reason in words'));
 		});
 	}
 });
@@ -822,7 +829,7 @@ describe("the anchor probe's words keep the API's sentence (solver-limits.md §6
 			message
 		});
 
-	it("keeps the API's sentence for each kind of claim", () => {
+	it("keeps the API's sentence for each kind of claim, with names and display units", () => {
 		for (const [p, context] of [
 			[point(['PS'], API.limitAlone, 1.2009147309991448, 'both'), SI],
 			[point(['V1'], API.floorToo, 1.2009147309991128, 'both'), SI],
@@ -831,7 +838,14 @@ describe("the anchor probe's words keep the API's sentence (solver-limits.md §6
 			[point(['CV'], API.foot, 7.675985739339296, 'lower'), US],
 			[point(['CV'], API.station, 7.6759857393394455, 'lower'), { ...SI, subject: 'station' }]
 		] as const) {
-			expect(systemPointNote(p, context)).toEqual({ text: p.message });
+			expect(systemPointNote(p, context)).toEqual(keptNote(p.message, context));
 		}
+		// Every quantity in the user's units, as in every other text of the API's.
+		const { text } = systemPointNote(point(['CV'], API.foot, 7.675985739339296, 'lower'), US);
+		expect(text).toMatch(
+			/^The head across the pump is undetermined: at this flow, the flow limit, /
+		);
+		expect(text).toContain('at or above 25.18 ft');
+		expect(text).not.toMatch(/\d m\b/);
 	});
 });

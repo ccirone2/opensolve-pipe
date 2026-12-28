@@ -1326,7 +1326,11 @@ def test_a_valve_open_at_its_switch_is_not_called_open_and_closed() -> None:
     h_set = 5.0e5 / (RHO * g)
     result = closed.model_copy(update={"flow": -4.0e-9, "head_loss": h_set})
     controls = {"RV1": SimpleNamespace(status=Status.OPEN)}
-    ctx = SimpleNamespace(outer=SimpleNamespace(controls=controls), rho_g=RHO * g)
+    ctx = SimpleNamespace(
+        outer=SimpleNamespace(controls=controls),
+        rho_g=RHO * g,
+        solved_difference=lambda _id, loss: loss,  # its loss is the EGLs' difference
+    )
     t = tr._Trace("RV1", "relief_valve")
     tr._relief_state_note(t, ctx, data, result)  # type: ignore[arg-type]
     [note] = t.build().notes
@@ -1718,7 +1722,7 @@ def test_the_api_solves_a_relief_valve_and_refuses_one_outside_asmes_scope() -> 
     response = client.post("/api/v1/solve", json={"project": series_dict(1.05e6)})
     assert response.status_code == 200, response.text
     state = response.json()["solvedState"]
-    assert state["methodVersion"] == "1.6.7"
+    assert state["methodVersion"] == "1.6.8"
     assert state["valveResults"] == {}
     assert list(state["reliefValveResults"]["RV1"]) == [
         "state",

@@ -623,9 +623,8 @@ def test_method_1_6_7_says_what_the_solver_limits_words_change() -> None:
     group's system curve's searches are bounded (CR-1), slice C's and B-engine's counts name the
     kernels and the build they were measured on (R-8, R-7), and the closing item names the
     plates' reverse-flow flag (R-13). The 1.6.6 entry keeps its words."""
-    assert METHOD_VERSION == "1.6.7"
-    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.6", "1.6.7"]
-    entry = METHOD_CHANGELOG[-1]
+    assert [e["version"] for e in METHOD_CHANGELOG][12:14] == ["1.6.6", "1.6.7"]
+    [entry] = [e for e in METHOD_CHANGELOG if e["version"] == "1.6.7"]
     assert entry["date"] == "2026-12-15"
     (
         slow,
@@ -1568,3 +1567,25 @@ def test_the_pumps_section_says_where_a_search_started_a_pump() -> None:
     [section] = [s for s in plain.trace.methods.sections if s.title == "Pumps"]
     assert not any("first crossing" in i for i in section.items)
     assert not any(r.startswith("Brent, R. P.") for r in section.references)
+
+
+def test_method_1_6_8_entry_says_what_changes_and_what_does_not() -> None:
+    """The losses taken from the element's law and their criterion, the values left as they were,
+    the system curve's two corrections, the closed trial's record and the duty check's words."""
+    assert METHOD_VERSION == "1.6.8"
+    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.7", "1.6.8"]
+    entry = METHOD_CHANGELOG[-1]
+    assert entry["date"] == "2026-12-28"
+    losses, never_opening, floor, trial, words = entry["changes"]
+    assert "is now reported from the element's own law" in losses
+    assert "exceeds about 1.13e8 m" in losses
+    # the bound, from D7's 1e-7 m and 4 x the machine epsilon of a double, 2^-52
+    assert f"{1.0e-7 / (4 * 2.0**-52):.3g}" == "1.13e+08"
+    assert "the difference stands everywhere else, bit for bit" in losses
+    for kept in ("pressures at the ports", "active control valve", "holding its flow setpoint"):
+        assert kept in losses.partition("Not changed")[2]
+    assert "no way through" in never_opening
+    assert "exact sum of its cut is above zero" in floor
+    assert "that state is hypothetical" in trial
+    assert words.startswith("Words only:")
+    assert "not shown to hold" in words

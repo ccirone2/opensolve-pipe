@@ -56,6 +56,16 @@ and for a viscous liquid (CORRELATION_OUT_OF_RANGE, viscosity: API 520's Kv not 
 check valve, it has no result with a closed-off or floating side, and an active one closed there
 raises RELIEF_VALVE_CLOSED (info) saying why.
 
+A head loss (a pump's head, minus it) is the difference of the EGLs at the element's ends. Where
+those are so large that the stop test holds the difference to the element's law only by its
+round-off term, and the law gives the loss more closely at the solved flow, it is the law's
+(``_Mapper.loss_by_law``; CLAUDE.md D7, method 1.6.8), and so are the values worked out from it:
+the pressure loss, the static drop, a relief valve's total-pressure difference and a pump's
+powers. An element with no law for its loss keeps the difference: an active control valve, a
+speed-controlled pump holding its setpoint (whose speed comes from the difference) and anything
+closed. EGLs, HGLs, port pressures and NPSH available are the heads themselves, to their own
+resolution.
+
 Flashing (design §8, GOALS §4.6): every port node and every reservoir's liquid surface is
 checked against the vapor pressure, in absolute pressure. Without a vapor pressure the bound is
 0 Pa absolute: no liquid exists at or below it, since every liquid's vapor pressure is positive,
@@ -128,11 +138,14 @@ from .builder import (
     node_key,
     port_elevation,
 )
-from .elements import segment_state
+from .elements import HeadOffsetLaw, segment_state
 from .flags import make_flag
 from .friction import RE_LAMINAR_MAX, RE_TURBULENT_MIN, FlowRegime, range_warning
 from .gga import (
     CONTINUITY_ATOL,
+    CONTINUITY_RTOL,
+    ENERGY_ROUNDOFF,
+    ENERGY_TOL,
     ZERO_FLOW_RTOL,
     FloatArray,
     assigned_flow_list,
@@ -140,7 +153,7 @@ from .gga import (
 )
 from .labels import fitting_name, pipe_name
 from .methods import methods_summary
-from .network import LinkMode, LinkState, SolverNetwork
+from .network import LinkMode, LinkState, SolverNetwork, law_of
 from .npsh import npsh_available
 from .orifice import TAP_NAMES
 from .pumps import CURVE_SAMPLES, operating_speed
@@ -154,7 +167,7 @@ from .status import (
     cracking_head_overflow_words,
     cracking_head_overflows,
 )
-from .trace import TraceInputs, element_traces
+from .trace import LossByLaw, TraceInputs, element_traces
 from .version import METHOD_VERSION
 
 SETPOINT_NOT_MET: dict[tuple[str, str], str] = {
@@ -355,6 +368,9 @@ class _Mapper:
         self.orifices_from_head: dict[str, float] = {}
         """Plate id -> the energy stop test's tolerance on its link, for each plate whose
         reading and vena contracta drop come from its solved head loss (``orifice_result``)."""
+        self.losses_by_law: dict[str, LossByLaw] = {}
+        """Element id (a branch path: 'componentId:portId') -> why its loss is its own law's
+        (``loss_by_law``)."""
 
     # ------------------------------------------------------------------ helpers
     def head(self, key: str) -> float:
@@ -376,6 +392,70 @@ class _Mapper:
 
     def connection_flow(self, conn_id: str) -> float:
         return float(self.flows[self.built.connections[conn_id].link_index])
+
+    def loss_by_law(
+        self, key: str, h1: float, h2: float, *links: tuple[int, float]
+    ) -> float | None:
+        """The loss h1 − h2 of the element ``key`` by its own law at the reported flows, where the
+        EGLs h1 and h2 at its ends cannot resolve it; None where their difference stands (every
+        ordinary result). ``links``: its solver links, each with its sign in h1 − h2.
+
+        The energy stop test holds h1 − h2 to the law's h(Q) within ENERGY_TOL + r, r =
+        ENERGY_ROUNDOFF × max(|h1|, |h2|), and the flows to δ = CONTINUITY_RTOL × the largest flow
+        + CONTINUITY_ATOL (CLAUDE.md D7). The law's loss is reported where
+
+        - r > ENERGY_TOL (heads above about 1.13e8 m): the difference is held to the law only by
+          the allowance for its own round-off;
+        - the law's loss changes by less than r over Q ± δ, so the flow gives the loss more
+          closely than the heads do (a nearly closed valve, whose loss is as large as the heads,
+          fails this and keeps the difference);
+        - the two agree within the stop test's tolerance. A flow reported as exactly zero can
+          leave a loss the heads do resolve (``orifice_result``), and the difference then stands.
+
+        None too where a link has no law for its loss (closed, or held at a flow or a head) or its
+        law no value there."""
+        roundoff = ENERGY_ROUNDOFF * max(abs(h1), abs(h2))
+        if not roundoff > ENERGY_TOL:  # NaN (closed off) included
+            return None
+        network, states = self.built.network, self.outer.states
+        if any(states[k].mode is not LinkMode.NORMAL for k, _ in links):
+            return None
+
+        def loss(flows: FloatArray) -> float:
+            total = 0.0
+            for k, sign in links:
+                law = law_of(network.links[k], states[k])
+                if isinstance(law, HeadOffsetLaw):
+                    total += sign * law.head(flows)
+                else:
+                    total += sign * law.evaluate(float(flows[k]))[0]
+            return total
+
+        delta = CONTINUITY_RTOL * self.q_scale + CONTINUITY_ATOL
+        try:
+            own = loss(self.flows)
+            spread = max(abs(loss(self.flows + d) - own) for d in (delta, -delta))
+        except (ArithmeticError, ValueError):  # as the GGA takes a law with no value there
+            return None
+        tolerance = energy_tolerances(np.array([h1]), np.array([h2]), np.array([own]))[0]
+        if not (spread < roundoff and abs(own - (h1 - h2)) <= tolerance):
+            return None
+        self.losses_by_law[key] = LossByLaw(
+            difference=h1 - h2, largest_head=max(abs(h1), abs(h2)), roundoff=roundoff, spread=spread
+        )
+        return own
+
+    def static_drop(self, inlet: str, outlet: str, loss: float | None) -> float:
+        """p_in − p_out, static, Pa: the difference of the port pressures, or, where the loss is
+        the element's law's (``loss_by_law``; None otherwise), ρ g (h − (z_in − z_out) −
+        (v_in² − v_out²)/(2g)), the same drop without subtracting the EGLs."""
+        if loss is None:
+            return self.static_pressure(inlet) - self.static_pressure(outlet)
+        net = self.built.network
+        z_in, z_out = (net.nodes[net.node_index[k]].elevation for k in (inlet, outlet))
+        v_in, v_out = self.port_speed(inlet), self.port_speed(outlet)
+        velocity_heads = (v_in * v_in - v_out * v_out) / (2.0 * self.g)
+        return self.rho * self.g * (loss - (z_in - z_out) - velocity_heads)
 
     def port_speed(self, key: str) -> float:
         """|v| in the connected pipe's end segment at this port, m/s."""
@@ -584,13 +664,17 @@ class _Mapper:
             node_key(conn.to_component_id, conn.to_port_id),
         )
         head_loss = h_from - h_to if not (math.isnan(h_from) or math.isnan(h_to)) else 0.0
+        friction_loss = sum(s.head_loss for s in segments)
+        fittings_loss = sum(f.head_loss for f in fittings)
+        if self.loss_by_law(conn.id, h_from, h_to, (data.link_index, 1.0)) is not None:
+            head_loss = friction_loss + fittings_loss  # the law's terms, as listed
         first = segments[0]
         return LinkResult(
             flow=q,
             velocity=first.velocity,
             head_loss=head_loss,
-            friction_head_loss=sum(s.head_loss for s in segments),
-            fittings_head_loss=sum(f.head_loss for f in fittings),
+            friction_head_loss=friction_loss,
+            fittings_head_loss=fittings_loss,
             reynolds_number=first.reynolds_number,
             friction_factor=first.friction_factor,
             flow_regime=first.flow_regime,
@@ -667,7 +751,17 @@ class _Mapper:
                 for pid in keys:
                     if pid != combined:
                         k_factors.setdefault(pid, 0.0)
-                        path_losses[pid] = sign * (h_c - self.head(keys[pid]))
+                        h_p = self.head(keys[pid])
+                        path_losses[pid] = sign * (h_c - h_p)
+                        if tracker is None:
+                            continue  # an ideal junction's legs lose nothing: one EGL
+                        # H_c − H_p along the legs, each from the center to its port.
+                        legs = geometry.legs
+                        along = self.loss_by_law(
+                            f"{comp.id}:{pid}", h_c, h_p, (legs[pid], 1.0), (legs[combined], -1.0)
+                        )
+                        if along is not None:
+                            path_losses[pid] = sign * along
                 v_ref = abs(inflow[combined]) / geometry.area[combined]
             if (
                 tracker is not None
@@ -957,6 +1051,10 @@ class _Mapper:
             h_s = h_d - curve.shutoff_head(s)
         q = float(self.flows[pump.link_index]) if running else 0.0
         head = curve.shutoff_head(s) if dead_headed else h_d - h_s
+        if running:
+            loss = self.loss_by_law(comp.id, h_s, h_d, (pump.link_index, 1.0))
+            if loss is not None:
+                head = -loss  # its curve's head at Q and s
         in_range = True
         efficiency: float | None = None
         npshr: float | None = None
@@ -1170,6 +1268,7 @@ class _Mapper:
             * data.reference_diameter
             / (data.reference_area * self.built.fluid.kinematic_viscosity)
         )
+        own = self.loss_by_law(valve.id, h1, h2, (data.link_index, 1.0))
         coefficient = data.resistance.coefficient  # as entered, or a library entry's
         if data.resistance.crane and 0.0 < re < RE_LAMINAR_MAX:
             self.flags.append(
@@ -1199,8 +1298,8 @@ class _Mapper:
             valve_type=valve.valve_type,
             state=state,
             flow=q,
-            head_loss=h1 - h2,
-            pressure_drop=p_in - p_out,
+            head_loss=h1 - h2 if own is None else own,
+            pressure_drop=self.static_drop(data.inlet, data.outlet, own),
             k_open=data.resistance.k,
             reference_diameter=data.reference_diameter,
             k_effective=k_eff,
@@ -1247,13 +1346,14 @@ class _Mapper:
                     details={"reynoldsNumber": re},
                 )
             )
-        head_loss = h1 - h2
+        own = self.loss_by_law(comp.id, h1, h2, (data.link_index, 1.0))
+        head_loss = h1 - h2 if own is None else own
         return EquipmentResult(
             flow=q,
             flow_ratio=q / rated_flow if rated_flow is not None else None,
             head_loss=head_loss,
             pressure_loss=self.rho * self.g * head_loss,
-            pressure_drop=self.static_pressure(data.inlet) - self.static_pressure(data.outlet),
+            pressure_drop=self.static_drop(data.inlet, data.outlet, own),
             rating=rating,
         )
 
@@ -1269,7 +1369,8 @@ class _Mapper:
         q = float(self.flows[data.link_index])
         st = law.state(q)
         re = st.reynolds
-        head_loss = h1 - h2
+        own = self.loss_by_law(comp.id, h1, h2, (data.link_index, 1.0))
+        head_loss = h1 - h2 if own is None else own
         # A reported flow of 0 with a head loss the solve resolves (proposals/solver-limits.md
         # §5 OP-1/OP-2): a round-off flow, below the zero report, at which a plate with a tiny
         # C takes the head, so the reading and the vena contracta drop come from h
@@ -1402,7 +1503,7 @@ class _Mapper:
             flow=q,
             head_loss=head_loss,
             pressure_loss=self.rho * self.g * head_loss,
-            pressure_drop=self.static_pressure(data.inlet) - self.static_pressure(data.outlet),
+            pressure_drop=self.static_drop(data.inlet, data.outlet, own),
             differential_pressure=differential,
             vena_contracta_pressure=p_vc,
             beta=law.beta,
@@ -1432,7 +1533,8 @@ class _Mapper:
             return None  # closed off, or beside a floating section
         floating = self.is_floating(data.inlet)
         q = float(self.flows[data.link_index])
-        head_loss = h1 - h2
+        own = self.loss_by_law(comp.id, h1, h2, (data.link_index, 1.0))
+        head_loss = h1 - h2 if own is None else own
         rho_g = self.rho * self.g
         dp_t = rho_g * (head_loss - law.dz)
         p_in, p_out = self.static_pressure(data.inlet), self.static_pressure(data.outlet)
@@ -1540,7 +1642,7 @@ class _Mapper:
             lift=lift,
             head_loss=head_loss,
             total_pressure_difference=dp_t,
-            pressure_drop=p_in - p_out,
+            pressure_drop=self.static_drop(data.inlet, data.outlet, own),
             inlet_pressure=None if floating else p_in,
             back_pressure=None if floating else p_out,
             set_pressure=law.set_pressure,
@@ -1953,6 +2055,9 @@ def build_solved_state(
     mapper.isolated_flags()
     mapper.floating_flags()
     balance, balance_node = mapper.mass_balance()
+    if mapper.losses_by_law:
+        by_law = {key.partition(":")[0] for key in mapper.losses_by_law}  # 'branch:port' -> branch
+        methods = methods_summary(built, p_atm_source, outer, by_law)
     traces = element_traces(
         TraceInputs(
             built,
@@ -1972,6 +2077,7 @@ def build_solved_state(
             flags=mapper.flags,
             dead_links=mapper.dead_links,
             orifices_from_head=mapper.orifices_from_head,
+            losses_by_law=mapper.losses_by_law,
         )
     )
     return SolvedState(

@@ -8,7 +8,7 @@ assumptions; and the software versions, with the calculation-method version. Eve
 is a constant the solver uses or a value of this solve.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 import CoolProp
 import fluids
@@ -87,6 +87,7 @@ from .status import (
     OuterLoopResult,
     SearchMiss,
     SearchTrigger,
+    _id_list,
     cracking_head_overflows,
     rerun_bound_reason,
 )
@@ -194,6 +195,22 @@ def _energy_roundoff_sentence() -> str:
         f"than {ENERGY_TOL:g} m only where that magnitude exceeds {ENERGY_TOL:g} m divided by "
         f"that factor, about {ENERGY_TOL / ENERGY_ROUNDOFF:g} m."
     )
+
+
+def _losses_by_law_items(elements: Collection[str]) -> list[str]:
+    """The item naming the elements whose loss is their own law's (method 1.6.8; CLAUDE.md D7),
+    or none."""
+    if not elements:
+        return []
+    named = _id_list([f"'{element}'" for element in sorted(elements)])
+    return [
+        "An element's head loss (a pump's head) is the difference of the energy grade lines at its "
+        "ends, but where that round-off allowance exceeds "
+        f"{ENERGY_TOL:g} m, the element's own law gives the loss more closely at the solved flow "
+        "than the two lines do, and both agree within the tolerance, it is the law's. Here: "
+        f"{named}; the trace of each gives both values. Pressures and energy grade lines keep the "
+        "resolution of the heads."
+    ]
 
 
 EQUIPMENT_ASSUMPTION = (
@@ -822,9 +839,13 @@ def _anchor_probe_words() -> str:
 
 
 def methods_summary(
-    built: BuiltNetwork, p_atm_source: str, outer: OuterLoopResult | None = None
+    built: BuiltNetwork,
+    p_atm_source: str,
+    outer: OuterLoopResult | None = None,
+    losses_by_law: Collection[str] = (),
 ) -> MethodsSummary:
-    """The methods summary of one solve (module docstring)."""
+    """The methods summary of one solve (module docstring). ``losses_by_law``: the elements whose
+    reported loss is their own law's (``results._Mapper.loss_by_law``), named in an item."""
     method = built.friction_method
     turbulent = (
         "the Colebrook (1939) equation, solved exactly with fluids.friction.Clamond (Clamond 2009)"
@@ -1008,6 +1029,7 @@ def methods_summary(
                     f"at every node and over every component to {CONTINUITY_RTOL:g} x the "
                     f"largest flow + {CONTINUITY_ATOL:g} m³/s, and the energy equation holds on "
                     f"every link to {ENERGY_TOL:g} m. {_energy_roundoff_sentence()}",
+                    *_losses_by_law_items(losses_by_law),
                     "An active PRV or PSV holds its port's head and passes the flow of the pipe "
                     "on that port, coupled exactly in Newton's step (EPANET 2.2 lags it by one "
                     "iteration, which converges the same answer more slowly).",

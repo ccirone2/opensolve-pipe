@@ -101,7 +101,25 @@ def test_connection_intermediates_match_the_link_results(
         link = state.link_results[conn.id]
         values = _values(state.trace.elements[conn.id])
         assert values["Flow Q"] == link.flow
-        assert values["Head loss Δh = EGL_from − EGL_to"] == link.head_loss
+        ends = [
+            state.node_results.get(f"{c}:{p}")
+            for c, p in (
+                (conn.from_component_id, conn.from_port_id),
+                (conn.to_component_id, conn.to_port_id),
+            )
+        ]
+        by_law = "Head loss Δh = Σ h_f + Σ h_j"
+        if by_law in values:
+            # only where the EGLs cannot resolve it (CLAUDE.md D7; test_loss_by_law.py): the
+            # law's, with the difference beside it
+            egl = [node.egl for node in ends if node is not None]
+            assert 4 * 2.0**-52 * max(map(abs, egl)) > 1.0e-7
+            assert values[by_law] == link.head_loss
+            assert link.head_loss == link.friction_head_loss + link.fittings_head_loss
+            assert values["EGL_from − EGL_to as solved (not resolved)"] == egl[0] - egl[1]
+            assert "Head loss Δh = EGL_from − EGL_to" not in values
+        else:
+            assert values["Head loss Δh = EGL_from − EGL_to"] == link.head_loss
         assert values["Friction head loss Σh_f"] == link.friction_head_loss
         assert values["Fittings head loss Σh_j"] == link.fittings_head_loss
         for seg in link.segments:

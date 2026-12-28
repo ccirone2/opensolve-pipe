@@ -176,7 +176,9 @@ class LinkResult(OutputModel):
 
     flow: float = Field(description="m³/s, positive from -> to")
     velocity: float = Field(description="m/s in the first segment")
-    head_loss: float = Field(description="EGL(from) - EGL(to), m")
+    head_loss: float = Field(
+        description="EGL(from) - EGL(to), m; its law's where these cannot resolve it"
+    )
     friction_head_loss: float = Field(description="m")
     fittings_head_loss: float = Field(description="m")
     reynolds_number: float
@@ -224,7 +226,9 @@ class PumpResult(OutputModel):
         description="The speed control's state; None for a fixed-speed pump"
     )
     operating_flow: float = Field(description="m³/s")
-    operating_head: float = Field(description="Total dynamic head, EGL rise, m")
+    operating_head: float = Field(
+        description="Total dynamic head, EGL rise, m; its curve's where the EGLs cannot resolve it"
+    )
     in_curve_range: bool = Field(description="False when the operating flow is extrapolated")
     hydraulic_power: float = Field(description="ρgQH, W")
     efficiency: float | None = Field(description="Fraction, if a curve is given")
@@ -305,7 +309,9 @@ class ValveResult(OutputModel):
         description="Solved state; 'active' = a control valve throttling to its setpoint"
     )
     flow: float = Field(description="m³/s, positive inlet -> outlet")
-    head_loss: float = Field(description="EGL(inlet) - EGL(outlet), m")
+    head_loss: float = Field(
+        description="EGL(inlet) - EGL(outlet), m; its law's where these cannot resolve it"
+    )
     pressure_drop: float = Field(description="Static pressure drop inlet -> outlet, Pa")
     k_open: float = Field(description="Fully open K at the reference diameter")
     reference_diameter: float = Field(description="m")
@@ -324,7 +330,9 @@ class EquipmentResult(OutputModel):
     flow_ratio: float | None = Field(
         description="Q/Q_r, signed; null for a Cv or Kv rating, which has no rated flow"
     )
-    head_loss: float = Field(description="EGL(inlet) - EGL(outlet), m")
+    head_loss: float = Field(
+        description="EGL(inlet) - EGL(outlet), m; its law's where these cannot resolve it"
+    )
     pressure_loss: float = Field(
         description=(
             "ρg × headLoss, Pa (a difference): the rating scaled to the solved flow and density"
@@ -348,7 +356,12 @@ class OrificeResult(OutputModel):
     orifice-plate.md §2.2)."""
 
     flow: float = Field(description="m³/s, positive inlet -> outlet")
-    head_loss: float = Field(description="EGL(inlet) - EGL(outlet), m, from the solved heads")
+    head_loss: float = Field(
+        description=(
+            "EGL(inlet) - EGL(outlet), m, from the solved heads; its law's where these cannot "
+            "resolve it"
+        )
+    )
     pressure_loss: float = Field(
         description=(
             "ρg × headLoss, Pa (a difference): ISO 5167-2's permanent pressure loss, the part of "
@@ -503,7 +516,9 @@ class ReliefValveResult(OutputModel):
     lift: float = Field(
         description="x, a fraction from 0 (closed) to 1 (full lift): flow / (Kd·A·√(2Δp_t/ρ))"
     )
-    head_loss: float = Field(description="EGL(inlet) - EGL(outlet), m")
+    head_loss: float = Field(
+        description="EGL(inlet) - EGL(outlet), m; its law's where these cannot resolve it"
+    )
     total_pressure_difference: float = Field(
         description=(
             "Δp_t = ρg(headLoss - (z_inlet - z_outlet)), Pa (a difference): the total-pressure "
@@ -581,7 +596,9 @@ class BranchResult(OutputModel):
             "velocity: K v_ref²/(2g) is the path's loss"
         )
     )
-    path_head_losses: dict[str, float] = Field(description="EGL loss per path, m")
+    path_head_losses: dict[str, float] = Field(
+        description="EGL loss per path, m; its law's where the EGLs cannot resolve it"
+    )
     reference_velocity: float = Field(
         description="Combined-flow velocity, m/s (in the pipe on the combined port)"
     )

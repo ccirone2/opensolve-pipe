@@ -104,7 +104,7 @@ from .friction import (
     FlowRegime,
     range_warning,
 )
-from .gga import CONTINUITY_ATOL, ZERO_FLOW_RTOL
+from .gga import CONTINUITY_ATOL, ENERGY_ROUNDOFF, ENERGY_TOL, ZERO_FLOW_RTOL
 from .labels import fitting_label, fitting_position, pipe_label, pipe_name
 from .library import USER_SOURCE, load_pipe_materials
 from .methods import (
@@ -277,6 +277,39 @@ class _Trace:
         )
 
 
+def _loss_value(
+    t: _Trace,
+    ctx: "TraceInputs",
+    key: str,
+    value: float,
+    *,
+    solved: str,
+    by_law: str,
+    difference: str,
+    sign: float = 1.0,
+) -> None:
+    """An element's reported head loss (or head): the value ``solved`` where it is the difference
+    of the EGLs at its ends, or, where it is its law's (``TraceInputs.losses_by_law``, by
+    ``key``), the value ``by_law``, that ``difference`` as solved (``sign`` × the entry's) and a
+    note that says why (CLAUDE.md D7, D10)."""
+    why = ctx.losses_by_law.get(key)
+    if why is None:
+        t.value(solved, value, M)
+        return
+    t.value(by_law, value, M)
+    t.value(f"{difference} as solved (not resolved)", sign * why.difference, M)
+    t.note(
+        f"{by_law} is from its own law at the solved flow, not the difference of the EGLs at its "
+        f"ends: those reach {why.largest_head:.6g} m, where the energy stop test holds a "
+        f"difference to the law only within the round-off of the heads, {ENERGY_ROUNDOFF:.3g} × "
+        f"that = {why.roundoff:.6g} m (more than its {ENERGY_TOL:g} m), while over the flow's "
+        f"tolerance the law's loss changes by at most {why.spread:.3g} m. The difference as "
+        f"solved, {_num(sign * why.difference)} m, agrees with it within the stop test's "
+        "tolerance; a status rule reads that difference, and the EGLs and the pressures at the "
+        "ports keep the heads' own resolution."
+    )
+
+
 def _given(model: BaseModel, name: str) -> Source:
     """'default' if the field holds its declared default, whether left out of the request
     (pydantic's model_fields_set) or sent with the default value (the frontend sends every
@@ -287,6 +320,21 @@ def _given(model: BaseModel, name: str) -> Source:
     if default is not PydanticUndefined and getattr(model, name) == default:
         return "default"
     return "user"
+
+
+@dataclass(frozen=True)
+class LossByLaw:
+    """Why an element's head loss is its own law's and not the difference of the EGLs at its ends
+    (``results._Mapper.loss_by_law``; CLAUDE.md D7, method 1.6.8)."""
+
+    difference: float
+    """EGL_from − EGL_to as solved, m."""
+    largest_head: float
+    """The larger magnitude of the two EGLs, m."""
+    roundoff: float
+    """The energy stop test's round-off allowance at that EGL, m (``gga.ENERGY_ROUNDOFF``)."""
+    spread: float
+    """The most the law's loss changes over the flow's own tolerance, m."""
 
 
 @dataclass
@@ -314,6 +362,14 @@ class TraceInputs:
     """Plate id -> the energy stop test's tolerance on its link, for each plate at a reported
     flow of 0 whose reading and vena contracta drop come from its solved head loss
     (``results._Mapper.orifice_result``; proposals/solver-limits.md §5 OP-1/OP-2)."""
+    losses_by_law: dict[str, LossByLaw] = field(default_factory=dict)
+    """Element id (a branch path: 'componentId:portId') -> why its loss is its own law's."""
+
+    def solved_difference(self, element_id: str, loss: float) -> float:
+        """EGL_from − EGL_to of an element as solved, which its status rule read: its reported
+        ``loss``, unless that is its law's."""
+        by_law = self.losses_by_law.get(element_id)
+        return loss if by_law is None else by_law.difference
 
     @property
     def converged(self) -> bool:
@@ -727,7 +783,15 @@ def _connection_trace(ctx: TraceInputs, data: ConnectionData) -> ElementTrace:
             t.value(f"{label} head loss h_j", fr.head_loss, M)
         t.value("Friction head loss Σh_f", link.friction_head_loss, M)
         t.value("Fittings head loss Σh_j", link.fittings_head_loss, M)
-        t.value("Head loss Δh = EGL_from − EGL_to", link.head_loss, M)
+        _loss_value(
+            t,
+            ctx,
+            conn.id,
+            link.head_loss,
+            solved="Head loss Δh = EGL_from − EGL_to",
+            by_law="Head loss Δh = Σ h_f + Σ h_j",
+            difference="EGL_from − EGL_to",
+        )
         t.value(
             "EGL at the from port", ctx.egl(node_key(conn.from_component_id, conn.from_port_id)), M
         )
@@ -1103,7 +1167,16 @@ def _branch_trace(ctx: TraceInputs, comp: TeeBranch | WyeBranch) -> ElementTrace
             for pid, k in result.k_factors.items():
                 t.value(f"K, path {combined} {arrow} {pid}", k, NO_UNIT)
             for pid, h in result.path_head_losses.items():
-                t.value(f"Path head loss, {combined} {arrow} {pid}", h, M)
+                _loss_value(
+                    t,
+                    ctx,
+                    f"{comp.id}:{pid}",
+                    h,
+                    solved=f"Path head loss, {combined} {arrow} {pid}",
+                    by_law=f"Path head loss K v_c²/(2g), {combined} {arrow} {pid}",
+                    difference=f"EGL difference, {combined} {arrow} {pid},",
+                    sign=1.0 if result.pattern.startswith("diverging") else -1.0,
+                )
             held = tracker.held_step if tracker is not None else None
             if held is not None:
                 (qa, qb), (ka, kb) = held.splits, held.k_at_splits
@@ -1276,7 +1349,17 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
         q_min, q_max = data.curve.flow_range
         t.value("Operating flow Q", result.operating_flow, M3S)
         t.value("Flow at rated speed Q/s", result.operating_flow / s, M3S)
-        t.value("Pump head H (EGL rise)", result.operating_head, M)
+        rise = -ctx.solved_difference(comp.id, -result.operating_head)  # as its rule read it
+        _loss_value(
+            t,
+            ctx,
+            comp.id,
+            result.operating_head,
+            solved="Pump head H (EGL rise)",
+            by_law="Pump head H = s² H₀(Q/s)",
+            difference="EGL_d − EGL_s",
+            sign=-1.0,
+        )
         t.value("Shutoff head s² H₀(0)", data.curve.shutoff_head(s), M)
         t.value("Curve flow range at speed, lowest s Q₀,min", q_min * s, M3S)
         t.value("Curve flow range at speed, highest s Q₀,max", q_max * s, M3S)
@@ -1333,17 +1416,15 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
                 "curve more than once there."
             )
         if control is not None:
-            _speed_control_values(t, data, result)
+            _speed_control_values(t, data, result, rise)
         if result.status == "running":
             held_running = ctx.outer.held_pumps.get(comp.id)
             if held_running is not None:
                 _held_running_note(
-                    t, data, result, s, held_running, comp.id in ctx.outer.closed_ties
+                    t, data, result, s, held_running, comp.id in ctx.outer.closed_ties, rise
                 )
             elif control is None:  # a speed-controlled pump's state note says why it runs
-                within = _ineq(
-                    "EGL_d − EGL_s", result.operating_head, "≤", "s² H₀(0) + Htol", shutoff + HTOL
-                )
+                within = _ineq("EGL_d − EGL_s", rise, "≤", "s² H₀(0) + Htol", shutoff + HTOL)
                 t.note(
                     f"Running: the head across the pump stays within its shutoff head, "
                     f"{within}, and the flow is forward, {_forward(result.operating_flow)} "
@@ -1394,11 +1475,11 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
                 ctx.outer.closed_ties.get(comp.id),
                 shutoff,
                 running=result.status == "running",
-                final_head=result.operating_head,
+                final_head=rise,
             )
         _search_record_notes(t, comp.id, ctx.outer, data.curve.highest_point(s))
         if control is not None:
-            _speed_control_state_note(t, data, result)
+            _speed_control_state_note(t, data, result, rise)
         if result.npsh_available is None:
             reasons = []
             if ctx.fluid.vapor_pressure is None:
@@ -1435,18 +1516,25 @@ def _pump_trace(ctx: TraceInputs, data: PumpData) -> ElementTrace:
 
 
 def _held_running_note(
-    t: _Trace, data: PumpData, result: PumpResult, s: float, held: HeldPump, tied: bool
+    t: _Trace,
+    data: PumpData,
+    result: PumpResult,
+    s: float,
+    held: HeldPump,
+    tied: bool,
+    rise: float,
 ) -> None:
     """Values and state note of a fixed-speed pump held running above its shutoff head
     (``status._no_fixed_point``; CLAUDE.md D9, a deliberate departure from EPANET 2.2): the
     inequalities that hold at the solved state, in place of the running note's, which would be
     false there (CLAUDE.md D10). ``tied``: re-opened at the closed tie, whose rule re-opens it
     within the closed tie's band (``status._update_controls``' ``tied``): its closed state's head
-    may lie above its shutoff head, within that band (the review of slice A, CORRECTNESS-1)."""
+    may lie above its shutoff head, within that band (the review of slice A, CORRECTNESS-1).
+    ``rise``: EGL_d − EGL_s as solved, which its rule read."""
     shutoff = data.curve.shutoff_head(s)
     peak = data.curve.highest_point(s)
     assert peak is not None  # a pump is held only on a curve that rises above its shutoff head
-    head = result.operating_head
+    head = rise
     t.value("Curve's highest head s² H₀,max", peak.head, M)
     t.value("Flow at the curve's highest head s Q₀,peak", peak.flow, M3S)
     t.value(
@@ -1798,8 +1886,9 @@ def _speed_control_method(t: _Trace, ctx: TraceInputs, data: PumpData) -> None:
     t.data("Speed-controlled pump model", SPEED_CONTROL_DECISION)
 
 
-def _speed_control_values(t: _Trace, data: PumpData, result: PumpResult) -> None:
-    """The values a speed-controlled pump's state and speed follow from."""
+def _speed_control_values(t: _Trace, data: PumpData, result: PumpResult, rise: float) -> None:
+    """The values a speed-controlled pump's state and speed follow from; ``rise``: EGL_d − EGL_s
+    as solved."""
     control = data.control
     assert control is not None
     curve = data.curve
@@ -1827,16 +1916,17 @@ def _speed_control_values(t: _Trace, data: PumpData, result: PumpResult) -> None
             speed_derivative_factor(curve, q / s),
             M,
         )
-        t.value("Residual F(s, Q) − H", curve.head(q, s)[0] - result.operating_head, M)
+        t.value("Residual F(s, Q) − H", curve.head(q, s)[0] - rise, M)
 
 
-def _speed_control_state_note(t: _Trace, data: PumpData, result: PumpResult) -> None:
-    """The inequality that set a speed-controlled pump's state, with its values."""
+def _speed_control_state_note(t: _Trace, data: PumpData, result: PumpResult, rise: float) -> None:
+    """The inequality that set a speed-controlled pump's state, with its values; ``rise``:
+    EGL_d − EGL_s as solved, which its rule read."""
     control = data.control
     assert control is not None
     assert result.control is not None
     state = result.control.state
-    head, q, s = result.operating_head, result.operating_flow, result.speed
+    head, q, s = rise, result.operating_flow, result.speed
     q_set = control.setpoint
     if state == "active":
         low = _ineq("F(s_lo, Q_set) − Htol", control.head_at_low - HTOL, "≤", "H", head)
@@ -2293,7 +2383,15 @@ def _valve_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
             t.value("Cracking head h_c", data.cracking_head, M)
         t.value("EGL at the inlet H1", ctx.egl(data.inlet), M)
         t.value("EGL at the outlet H2", ctx.egl(data.outlet), M)
-        t.value("Head loss EGL_in − EGL_out", result.head_loss, M)
+        _loss_value(
+            t,
+            ctx,
+            valve.id,
+            result.head_loss,
+            solved="Head loss EGL_in − EGL_out",
+            by_law="Head loss by its law h(Q)",
+            difference="EGL_in − EGL_out",
+        )
         _port_state_values(t, ctx, valve, {"inlet": ("Inlet", "_in"), "outlet": ("Outlet", "_out")})
         t.value("Static pressure drop Δp", result.pressure_drop, PA_D)
         if isinstance(valve, ControlValve):
@@ -2374,14 +2472,14 @@ def _valve_state_notes(
                 f"closes on reverse flow (Q < −{QTOL:g} m³/s)."
             )
         elif state == "open":
-            dh = result.head_loss
+            dh = ctx.solved_difference(valve.id, result.head_loss)
             t.note(
                 "Open: the head across it has not fallen below its cracking head by more than "
                 f"Htol, {_ineq('EGL_in − EGL_out', dh, '≥', 'h_c − Htol', h_c - HTOL)}, and "
                 f"{_forward(result.flow)} (EPANET 2.2 cvstatus)."
             )
         else:
-            dh = result.head_loss
+            dh = ctx.solved_difference(valve.id, result.head_loss)
             t.note(
                 "Closed: the head across it does not exceed its cracking head by more than "
                 f"Htol in the forward direction, "
@@ -2581,7 +2679,15 @@ def _equipment_trace(ctx: TraceInputs, data: EquipmentData) -> ElementTrace:
         t.value("Outlet pipe Reynolds number Re_out", re_out, NO_UNIT)
         t.value("EGL at the inlet EGL_in", ctx.egl(data.inlet), M)
         t.value("EGL at the outlet EGL_out", ctx.egl(data.outlet), M)
-        t.value("Head loss h = EGL_in − EGL_out (solved)", result.head_loss, M)
+        _loss_value(
+            t,
+            ctx,
+            comp.id,
+            result.head_loss,
+            solved="Head loss h = EGL_in − EGL_out (solved)",
+            by_law="Head loss h, its law's at Q",
+            difference="EGL_in − EGL_out",
+        )
         t.value("Head loss by the law c Q|Q|", law.head(q), M)
         t.value(f"Density ratio ρ/{symbol}", rho / law.rating_density, NO_UNIT)
         t.value("Pressure loss ρ g h", result.pressure_loss, PA_D)
@@ -2926,7 +3032,15 @@ def _orifice_trace(ctx: TraceInputs, data: OrificeData) -> ElementTrace:
         )
         t.value("EGL at the inlet EGL_in", ctx.egl(data.inlet), M)
         t.value("EGL at the outlet EGL_out", ctx.egl(data.outlet), M)
-        t.value("Head loss h = EGL_in − EGL_out (solved)", result.head_loss, M)
+        _loss_value(
+            t,
+            ctx,
+            comp.id,
+            result.head_loss,
+            solved="Head loss h = EGL_in − EGL_out (solved)",
+            by_law="Head loss h, its law's at Q",
+            difference="EGL_in − EGL_out",
+        )
         t.value("Head loss by the law K v|v|/(2g)", st.head, M)
         t.value("Permanent pressure loss Δϖ = ρ g h", result.pressure_loss, PA_D)
         t.value(
@@ -3303,7 +3417,15 @@ def _relief_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
             t.value("Slope dh/dQ at Q", law.evaluate(q)[1], "s/m²")
         t.value("EGL at the inlet EGL_in", ctx.egl(data.inlet), M)
         t.value("EGL at the outlet EGL_out", ctx.egl(data.outlet), M)
-        t.value("Head loss h = EGL_in − EGL_out (solved)", result.head_loss, M)
+        _loss_value(
+            t,
+            ctx,
+            comp.id,
+            result.head_loss,
+            solved="Head loss h = EGL_in − EGL_out (solved)",
+            by_law="Head loss h, its law's at Q",
+            difference="EGL_in − EGL_out",
+        )
         if q > 0.0:  # closed, the link is out of the network and its law does not apply
             t.value("Head loss by the law h(Q)", law.head(q), M)
         t.value("Inlet pipe velocity v_in = Q/A_in", v_in, MS)
@@ -3417,7 +3539,7 @@ def _relief_state_note(
             "it has no head here, so the difference is not known."
         )
         return
-    dh = result.head_loss
+    dh = ctx.solved_difference(comp.id, result.head_loss)
     rho_g = ctx.rho_g
     if control is not None and control.status is Status.CLOSED:
         t.note(

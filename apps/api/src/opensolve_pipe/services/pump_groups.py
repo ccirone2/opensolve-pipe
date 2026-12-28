@@ -90,7 +90,7 @@ duty's rise lies on that side (open-defects-2.md §3 C2), or on any rise where e
 engine refuses that claim (something may bound the pressure the valve frees, so that only a
 segment of rises may hold, or the engine cannot show the move), the point keeps its rise with
 the valve kept (``SystemCurvePointResult.kept_switch``), and a duty beyond it on the valve's side
-is worded as evidence of the segment, not agreeing (solver-limits.md §6.1 B2-5,
+is worded as another steady state, not agreeing (solver-limits.md §6.1 B2-5,
 ``_system_duty_check``).
 After the grid come the limit points, as each pump's system curve has them
 (``system_curve.limit_flows`` with the station's forced link, open-defects-2.md §3 C3;
@@ -1776,11 +1776,12 @@ def _system_duty_check(
     Where the point keeps its rise with a control valve at its switch whose claim the move
     engine refused (``SystemCurvePointResult.kept_switch``: the valve, throttled, could hold
     other rises on one side of the point's, but something may bound them), a duty on that side
-    is evidence of the segment, not of a disagreement (docs/proposals/solver-limits.md §6.1
-    B2-5): the case's own solve is a steady state at this flow with the duty's rise, beyond the
-    point's on the side the valve could hold, so heads from the curve's to at least the duty's
-    hold. The check says so, and does not agree, the curve's point being the one with the valve
-    open."""
+    is another steady state, not a disagreement (docs/proposals/solver-limits.md §6.1 B2-5): the
+    case's own solve is one at this flow with the duty's rise, beyond the point's on the side the
+    valve could hold. The check says that these two hold and that the rises between them are not
+    shown to: two steady states show nothing of what lies between, which the move engine refused
+    to claim (to 1.6.7 it said that heads from the curve's to at least the duty's hold; CLAUDE.md
+    D10). It does not agree, the curve's point being the one with the valve open."""
     forced = f"with the station's flow {duty.flow:.6g} m³/s forced from S to D"
     vertical = _on_vertical(duty, point, forced)
     if vertical is not None:
@@ -1808,13 +1809,13 @@ def _system_duty_check(
         )
     elif (kept := _kept_beyond(duty, point)) is not None:
         name = f"{KIND_NAMES[kept.kind]} '{kept.component_id}'"
-        way = "up" if kept.side == "above" else "down"
         message = (
             f"the rest of the network {forced} needs a rise of {point.head:.6g} m with {name} "
             f"open at its switch, against the solve's {duty.head:.6g} m (more than 0.5 % or 0.01 m "
-            f"apart): a control at its switch: heads from the curve's {way} to at least the "
-            "duty's hold, so the rest of the network has more than one steady state at this "
-            "flow; the group system curve shows the one with the valve open"
+            f"apart): a control at its switch: the solve's rise lies {kept.side} the curve's, "
+            "where the valve, throttled, could hold others, so the rest of the network has more "
+            "than one steady state at this flow, these two shown and the rises between them not; "
+            "the group system curve shows the one with the valve open"
         )
     elif first is not None:
         message = (
@@ -1837,7 +1838,7 @@ def _system_duty_check(
 def _kept_beyond(duty: PumpGroupDuty, point: SystemCurvePointResult) -> KeptSwitch | None:
     """The valve the point keeps at its switch (``SystemCurvePointResult.kept_switch``) where the
     duty's rise lies beyond the point's on the side that valve could hold, so that the check is
-    worded as evidence of the segment (``_system_duty_check``), else None."""
+    worded as another steady state (``_system_duty_check``), else None."""
     kept = point.kept_switch
     if kept is None or point.head is None:
         return None

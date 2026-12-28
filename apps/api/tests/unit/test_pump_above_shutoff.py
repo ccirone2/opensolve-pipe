@@ -59,6 +59,8 @@ from tests.reference.derivations_messages_a2 import (
 )
 from tests.reference.line import ROUGHNESS, Line
 
+from .helpers import beside_plugged_gate
+
 D = 0.1
 """m: the bore of both pipes of the line (``PumpLine``)."""
 L1, L2 = 10.0, 20.0
@@ -751,3 +753,60 @@ def test_the_newton_count_includes_every_solve_of_the_closed_trial(
     assert max(trials) >= 2  # a trial of several solves: the premise
     assert state.convergence.inner_iterations == sum(ran)
     assert f"converged: {sum(ran)} Newton iterations" in state.convergence.message
+
+
+def test_a_closed_trial_s_round_off_decisions_are_not_the_answer_s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a run again with bridge steps, a status rule decided within the round-off of the EGLs
+    keeps the run's answer from standing (``status._note_unresolved``). A closed trial's state is
+    hypothetical: where it does not hold, the answer is the running state, whose own rules the run
+    has recorded; where it holds, the loop goes on from it and applies every rule again. So the
+    trial keeps a record of its own, as a search's solves at fixed flows do, and only its counts
+    join the run's (method 1.6.8; to 1.6.7 it shared the run's record, and its decisions turned
+    the converged answer away).
+
+    The drooping line beside a plugged gate (``beside_plugged_gate``), whose first run stops at
+    the gate's singular step. No network was found whose trial alone decides within round-off, so
+    each rule of the trial is made to read as one that does, and nothing outside it."""
+    project = beside_plugged_gate(PumpLine(DROOPING, 31.5).project())
+    plain = solve_project(project)
+    assert plain.converged  # by its run again: the premise
+    check, decided = solver_status._closed_state_holds, solver_status._decided_within_roundoff
+    real = solver_status.solve_gga
+    inside, trials, solves = [False], [0], [0]
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        if inside[0]:  # a trial's inner solve that meets one step taken and one not
+            solves[0] += 1
+            kwargs["bridges"].taken += 1
+            kwargs["bridges"].available += 1
+        return real(*args, **kwargs)
+
+    def trial(*args: Any, **kwargs: Any) -> solver_status.ClosedTrial:
+        bridges = kwargs["bridges"]
+        before = list(bridges.unresolved), set(bridges.at_tie)
+        counts, solves[0] = (bridges.taken, bridges.available), 0
+        inside[0] = bridges.take
+        trials[0] += bridges.take
+        try:
+            out = check(*args, **kwargs)
+        finally:
+            inside[0] = False
+        assert (bridges.unresolved, bridges.at_tie) == before
+        if bridges.take:  # its counts join the run's
+            assert solves[0] >= 1
+            assert (bridges.taken, bridges.available) == tuple(c + solves[0] for c in counts)
+        return out
+
+    monkeypatch.setattr(solver_status, "solve_gga", counted)
+    monkeypatch.setattr(solver_status, "_closed_state_holds", trial)
+    monkeypatch.setattr(
+        solver_status,
+        "_decided_within_roundoff",
+        lambda h1, h2, rule: 1.0 if inside[0] else decided(h1, h2, rule),
+    )
+    state = solve_project(project)
+    assert trials[0] >= 1  # a trial in the run again: the premise
+    assert state.converged, state.convergence.message
+    assert state.pump_results["PU"] == plain.pump_results["PU"]

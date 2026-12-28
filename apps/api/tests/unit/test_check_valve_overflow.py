@@ -27,10 +27,14 @@ from fluids.constants import g
 
 from opensolve_pipe.models.project import Project
 from opensolve_pipe.models.results import SolvedState
-from opensolve_pipe.services.solver import solve_project
+from opensolve_pipe.services.fluids import fluid_properties
+from opensolve_pipe.services.solver import solve_project, system_curve
+from opensolve_pipe.services.solver.builder import build_network
+from opensolve_pipe.services.solver.system_curve import flow_limit, has_way_through
 
-from .helpers import assigned_flow, custom_fluid, plug, reservoir
+from .helpers import assigned_flow, connection, custom_fluid, make_project, plug, reservoir, tee
 from .test_boundary_head import edge, line
+from .test_system_curve_reasons import CURVE, NO_WAY, assert_no_head, pump
 
 MAX = sys.float_info.max
 RHO = 5.0e-305
@@ -219,3 +223,77 @@ def test_a_demand_beyond_it_has_no_steady_state_and_no_inf_in_the_words() -> Non
     assert "'V1'" in message
     assert "not a finite number" not in message
     assert NOT_FINITE_TEXT.search(texts(state)) is None
+
+
+# --------------------------------------------------------------------------- the system curve
+
+
+def curve_network(rho: float, beside: dict[str, Any] | None = None) -> Project:
+    """R1 (2 m) -> PU -> V1 (the check valve, facing the flow) -> R2 (10 m); with ``beside``,
+    another valve on a way of its own from the pump's discharge to R2's second nozzle."""
+    comps = [reservoir("R1", level=2.0), pump(), check(), tee("T1")]
+    nozzles = ("port_1",) if beside is None else ("port_1", "port_2")
+    comps.append(reservoir("R2", level=10.0, ports=nozzles))
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("T1", "run_inlet"), length=10.0),
+        connection("L3", ("T1", "run_outlet"), ("V1", "inlet"), length=10.0),
+        connection("L4", ("V1", "outlet"), ("R2", "port_1"), length=200.0),
+    ]
+    if beside is None:
+        comps.append(plug("ZP"))
+        conns.append(connection("L5", ("T1", "branch"), ("ZP", "port_1"), length=10.0))
+    else:
+        comps.append(beside)
+        conns += [
+            connection("L5", ("T1", "branch"), (beside["id"], "inlet"), length=10.0),
+            connection("L6", (beside["id"], "outlet"), ("R2", "port_2"), length=10.0),
+        ]
+    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in CURVE]}]
+    return make_project(comps, conns, pump_library=library, fluid=custom_fluid(rho))
+
+
+def test_the_system_curve_takes_it_as_passing_no_flow() -> None:
+    """The only way out of the pump passes a valve no head opens: no way through, as with one
+    the user locks closed, and the words name it and why. To 1.6.7 the bounds took it to pass any
+    forward flow, and each point read 'no steady state found', blaming the rule that a check
+    valve passes no reverse flow, where the flow would be forward."""
+    net = curve_network(RHO)
+    built = build_network(net, fluid_properties(net.fluid))
+    assert not has_way_through(built, "PU")
+    zero, flowing = system_curve(net, "PU", flow_min=0.0, flow_max=0.01, num_points=2).points
+    why = (
+        "by a status the user set and check valve 'V1', whose cracking head is above the largest "
+        "floating-point number, so that no head opens it)"
+    )
+    no_way = NO_WAY.replace("by a status the user set)", why)
+    assert zero.message == no_way + "; at zero flow the head across the pump is undetermined"
+    assert flowing.message == no_way + ", so no steady state carries it"
+    for p in (zero, flowing):
+        assert_no_head(p, "no_way_through", ("V1",))
+
+
+def test_the_flow_limit_and_the_rules_named_leave_it_out() -> None:
+    """Beside it an FCV set to 0.004 m³/s: the most the pump can pass is the FCV's setpoint, not
+    unlimited; beside it a PRV (0 Pa) that closes against R2's 10 m: the words name the PRV and
+    its rule only, never this valve's rule on reverse flow."""
+    net = curve_network(RHO, valve("V2", "fcv", setpoint=0.004))
+    limit = flow_limit(build_network(net, fluid_properties(net.fluid)), "PU")
+    assert (limit.flow, [c.component_id for c, _ in limit.elements]) == (0.004, ["V2"])
+    [_, beyond] = system_curve(net, "PU", flow_min=0.0, flow_max=0.01, num_points=2).points
+    assert_no_head(beyond, "beyond_limit", ("V2",), limit_flow=0.004, passed_flow=0.004)
+
+    net = curve_network(RHO, valve("V2", "prv", setpoint=0.0))
+    [_, shut] = system_curve(net, "PU", flow_min=0.0, flow_max=0.01, num_points=2).points
+    assert shut.reason is not None
+    assert shut.reason.code == "no_steady_state_found"
+    assert shut.reason.component_ids == ("V2",)
+    assert "a check valve passes no reverse flow" not in shut.message
+
+
+def test_on_the_finite_side_of_the_edge_the_curve_is_as_before() -> None:
+    """At water's density the same valve opens at its cracking head: a way through, no limit."""
+    net = curve_network(998.0)
+    built = build_network(net, fluid_properties(net.fluid))
+    assert has_way_through(built, "PU")
+    assert flow_limit(built, "PU").flow == math.inf

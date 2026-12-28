@@ -690,18 +690,32 @@ lengths, the pump at speed 0.8. The two-maxima line on 50 m + 100 m pipes
 def recording(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float, Any, bool]]:
     """Every record the round-off check makes in a run taking bridge steps (``_note_unresolved``):
     the element, the head difference its rule read (h1 − h2), the rule, and whether it was made as
-    a closed tie's (``gga.BridgeSteps.at_tie``)."""
-    real = solver_status._note_unresolved
+    a closed tie's (``gga.BridgeSteps.at_tie``). Not those a held pump's closed trial makes in the
+    record of its own (method 1.6.8), which must leave the run's as it was."""
+    real, trial = solver_status._note_unresolved, solver_status._closed_state_holds
     made: list[tuple[str, float, Any, bool]] = []
+    of_trials: list[Any] = []
 
     def noted(bridges: Any, control: Any, h1: float, h2: float, rule: Any, *rest: Any) -> Any:
         before = len(bridges.unresolved) if bridges is not None else 0
         record = real(bridges, control, h1, h2, rule, *rest)
         if bridges is not None and len(bridges.unresolved) > before:
             at_tie = control.component_id in getattr(bridges, "at_tie", ())
-            made.append((control.component_id, h1 - h2, rule, at_tie))
+            if not of_trials:
+                made.append((control.component_id, h1 - h2, rule, at_tie))
         return record
 
+    def tried(*args: Any, **kwargs: Any) -> Any:
+        run = kwargs["bridges"]
+        before = list(run.unresolved), set(run.at_tie)
+        of_trials.append(run)
+        try:
+            return trial(*args, **kwargs)
+        finally:
+            of_trials.pop()
+            assert (run.unresolved, run.at_tie) == before
+
+    monkeypatch.setattr(solver_status, "_closed_state_holds", tried)
     monkeypatch.setattr(solver_status, "_note_unresolved", noted)
     return made
 

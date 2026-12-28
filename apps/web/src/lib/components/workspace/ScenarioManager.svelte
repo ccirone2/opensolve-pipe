@@ -288,14 +288,7 @@
 	async function showChange(scenarioId: string, override: Override) {
 		onclose();
 		ws.setCase(scenarioId);
-		if (override.kind === 'pipeSpec' || override.kind === 'resistanceEntry') {
-			ws.openLibrary(
-				override.kind === 'pipeSpec'
-					? { list: 'pipe', show: override.specId }
-					: { list: 'resistance', show: override.resistanceId }
-			);
-			return;
-		}
+		if (ws.showEntry(override)) return;
 		const element = changeElement(store.project, override);
 		if (!element) {
 			ws.settingsOpen = true;

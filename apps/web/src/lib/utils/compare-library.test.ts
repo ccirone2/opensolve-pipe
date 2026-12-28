@@ -5,11 +5,12 @@
  * change form with the library (proposal project-library.md §5.3). Made-up test inputs.
  */
 import { describe, expect, it } from 'vitest';
-import type { Project } from '../api/types';
+import type { Override, Project } from '../api/types';
 import { libraryProject } from '../testing/helpers';
 import { link, pumpTransferSolved } from '../testing/results';
 import { testWorkspace } from '../testing/workspace';
 import { applyPipeSpec, setPipeSpec } from './project-library';
+import { defaultRows } from './compare';
 import { linkReading, outOfDateProject, readsAsSolved } from './results';
 
 function solvedWorkspace() {
@@ -60,5 +61,56 @@ describe('a connection with spec pipes, read on it as it is now', () => {
 		expect(ws.store.results.stale).toBe(true);
 		expect(readsAsSolved(read())).toBe(true);
 		ws.store.dispose();
+	});
+});
+
+describe("Compare's default rows of a project library entry's change", () => {
+	const quantities = (overrides: Override[]) => {
+		const project = libraryProject();
+		project.scenarios = [{ id: 'S1', name: 'Winter', overrides }];
+		return defaultRows(project, []).map((r) => [r.quantity, r.elementId]);
+	};
+	const ends = [
+		['lowestPressure', undefined],
+		['highestVelocity', undefined]
+	];
+
+	it('are those of the elements that use the entry in that case, and no fluid row', () => {
+		const value: Override = {
+			kind: 'resistanceEntry',
+			resistanceId: 'RS1',
+			field: 'value',
+			value: 750
+		};
+		const used = [
+			['status', undefined],
+			['valveFlow', 'V1'],
+			['valveState', 'V1'],
+			['linkFlow', 'L1'],
+			['linkHeadLoss', 'L1'],
+			...ends
+		];
+		expect(quantities([value])).toEqual(used);
+		// The scenario gives the valve a Cv of its own: its row is that change's, once.
+		const own: Override = {
+			kind: 'component',
+			componentId: 'V1',
+			field: 'resistance',
+			value: { kind: 'Cv', value: 80 }
+		};
+		expect(quantities([value, own])).toEqual([
+			used[0],
+			used[3],
+			used[4],
+			used[1],
+			used[2],
+			...ends
+		]);
+		expect(quantities([{ kind: 'project', field: 'fluid.temperature', value: 290 }])).toEqual([
+			used[0],
+			['fluidDensity', undefined],
+			['fluidVaporPressure', undefined],
+			...ends
+		]);
 	});
 });

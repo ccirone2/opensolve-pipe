@@ -84,6 +84,8 @@
 	import { modelRuleIssues } from '$lib/utils/validate';
 	import {
 		caseProject,
+		changes,
+		changeTarget,
 		lapsedChanges,
 		overridesOf,
 		changeFieldLabel,
@@ -347,23 +349,12 @@
 	function resetChange(override: Override) {
 		const scenario = ws.activeScenario;
 		if (!scenario) return;
-		const same = (o: Override) =>
-			o.field === override.field &&
-			o.kind === override.kind &&
-			JSON.stringify([
-				(o as { componentId?: string }).componentId,
-				(o as { connectionId?: string }).connectionId,
-				(o as { pipeIndex?: number }).pipeIndex
-			]) ===
-				JSON.stringify([
-					(override as { componentId?: string }).componentId,
-					(override as { connectionId?: string }).connectionId,
-					(override as { pipeIndex?: number }).pipeIndex
-				]);
+		const target = changeTarget(override);
 		ws.updateStored(
 			(draft) => {
 				const own = draft.scenarios?.find((s) => s.id === scenario.id);
-				if (own) own.overrides = overridesOf(own).filter((o) => !same(o));
+				if (own)
+					own.overrides = overridesOf(own).filter((o) => !changes(o, target, override.field));
 			},
 			// Named as the step leaves it: an app-made name follows its pumps (CLAUDE.md D24).
 			(after) =>
@@ -371,7 +362,10 @@
 		);
 	}
 
-	/** The scenario's changes of the elements a topology issue names (Set by this scenario). */
+	/**
+	 * The scenario's changes of the elements a topology issue names (Set by this scenario), and of
+	 * the project library entries they use in the case.
+	 */
 	function issueChanges(index: number): Override[] {
 		const scenario = ws.activeScenario;
 		const error = results.error;
@@ -382,7 +376,8 @@
 		return overridesOf(scenario).filter(
 			(o) =>
 				(o.kind === 'component' && ids.has(o.componentId)) ||
-				(o.kind === 'pipe' && ids.has(o.connectionId))
+				(o.kind === 'pipe' && ids.has(o.connectionId)) ||
+				entryChangeElements(ws.project, o).some((id) => ids.has(id))
 		);
 	}
 
@@ -886,6 +881,12 @@
 															type="button"
 															class="btn btn-quiet px-2 text-blue-800"
 															onclick={() => ws.show(o.componentId)}>Show</button
+														>
+													{:else if isEntryChange(o)}
+														<button
+															type="button"
+															class="btn btn-quiet px-2 text-blue-800"
+															onclick={() => ws.showEntry(o)}>Show</button
 														>
 													{/if}
 													<button

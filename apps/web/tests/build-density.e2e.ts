@@ -512,7 +512,7 @@ async function expectReadable(page: Page, root: Locator, at: string): Promise<st
  * value of "1200 gpm" the room of "120".
  */
 const paneWidths = (project: string) =>
-	project === 'mobile' ? [320, 360, 375, 390, 412] : [640, 800, 1024, 1280, 1920];
+	project === 'mobile' ? [320, 360, 368, 375, 390, 412] : [640, 800, 1024, 1280, 1920];
 
 test("a pump's manufacturer data is readable at every pane width", async ({ page }, info) => {
 	const project = everyKind();
@@ -598,6 +598,10 @@ test("the project library's and the design checks' values are readable at every 
 		const library = page.getByRole('dialog', { name: 'Project library' });
 		await library.getByRole('button', { name: /^Edit/ }).click();
 		expect(await expectReadable(page, library, `${width} px, pipe spec`)).toHaveLength(4);
+		// The same value changed in a scenario, whose 2 px edge takes room of its own.
+		const bore = library.getByRole('textbox', { name: /^Roughness/ });
+		await bore.evaluate((i) => i.classList.add('border-2'));
+		await expectReadable(page, library, `${width} px, pipe spec changed in a scenario`);
 		await library.getByRole('button', { name: 'Cancel' }).click();
 		await library.getByRole('tab', { name: /^Resistances/ }).click();
 		await library.getByRole('button', { name: /^Edit/ }).click();

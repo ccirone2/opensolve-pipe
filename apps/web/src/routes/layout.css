@@ -222,7 +222,7 @@
 	}
 
 	/*
-	 * A phone's form (a 375 to 411 px screen): the prompt and the padding give the value the room of
+	 * A phone's form (a 368 to 411 px screen): the prompt and the padding give the value the room of
 	 * "0.000486047", a roughness of six figures in inches, beside its unit box.
 	 */
 	@container (min-width: 21rem) and (max-width: 23.7rem) {
@@ -236,6 +236,10 @@
 
 		.field:not(:has(> [role='group'])) > .label {
 			@apply px-1.5;
+		}
+
+		.field [data-unit] {
+			@apply min-w-16! px-1.5!;
 		}
 	}
 

@@ -252,10 +252,16 @@ describe('setting up a goal seek', () => {
 		ws.varyEntryInGoalSeek('pipeSpec:PS1');
 		const d = within(await screen.findByRole('dialog', { name: 'Goal seek' }));
 		const why = /^The library entry was not added: a goal seek takes at most 4 variables\./;
-		expect(d.getByText(why)).toBeInTheDocument();
+		expect(d.getByText(why, { selector: 'p:not([role])' })).toBeInTheDocument();
 		expect(d.queryByRole('group', { name: 'New variable' })).toBeNull();
+		// Said to a screen reader too, which starts on the dialog's Close.
+		await waitFor(() =>
+			expect(d.getAllByRole('status').map((s) => s.textContent)).toContainEqual(
+				expect.stringMatching(why)
+			)
+		);
 		await fireEvent.click(d.getAllByRole('button', { name: /^Remove/ })[0]!);
-		expect(d.queryByText(why)).toBeNull();
+		expect(d.queryByText(why, { selector: 'p:not([role])' })).toBeNull();
 		// Add variable then opens as it always does, not on that entry.
 		await fireEvent.click(d.getByRole('button', { name: 'Add variable' }));
 		const element = within(d.getByRole('group', { name: 'New variable' })).getByRole('combobox', {

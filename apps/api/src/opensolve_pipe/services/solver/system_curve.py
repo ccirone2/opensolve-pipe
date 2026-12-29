@@ -232,7 +232,7 @@ class SystemCurvePointResult:
     """Where the point has a head with a control valve in series at its switch whose claim the
     move engine refused, that valve (``KeptSwitch``); None otherwise. Not in the API, where a
     point with a head has no message: a pump group's system duty check reads it, where a duty
-    that holds above the kept head is evidence of the segment, not of a disagreement
+    that holds above the kept head is another steady state, not a disagreement
     (``pump_groups._system_duty_check``)."""
 
 
@@ -334,9 +334,32 @@ def has_way_through(built: BuiltNetwork, element: "str | Forced") -> bool:
     could take, and no steady state at any other. For a pump station (``Forced``), the links inside
     it are held closed (``BuiltNetwork.held_closed``) and never open, and its sides are its inlet's
     and outlet's."""
+    return _passes(built, _forced(built, element), never_opening(built))
+
+
+def never_in_the_way(built: BuiltNetwork, element: "str | Forced") -> list[str]:
+    """Of the check valves no head opens (``never_opening``), those that leave a forced flow
+    without a way through (``has_way_through``), in id order: each that alone, able to open, would
+    give one; where none alone would, a least set that together would, the others left out in id
+    order, last first. Empty where there is a way, and where there would be none with all of them
+    able to open: what closes it is then a status the user set."""
+    forced, never = _forced(built, element), never_opening(built)
+    if not never or _passes(built, forced, never) or not _passes(built, forced, ()):
+        return []
+    alone = [cid for cid in never if _passes(built, forced, [n for n in never if n != cid])]
+    if alone:
+        return alone
+    needed = list(never)
+    for cid in reversed(never):
+        rest = [n for n in needed if n != cid]
+        if _passes(built, forced, [n for n in never if n not in rest]):
+            needed = rest
+    return needed
+
+
+def _passes(built: BuiltNetwork, forced: Forced, never: Collection[str]) -> bool:
+    """``has_way_through``, with the valves of ``never`` alone taken as ones no head opens."""
     net = built.network
-    forced = _forced(built, element)
-    never = never_opening(built)
     blocked = (
         {
             control.link
@@ -2940,7 +2963,7 @@ class AnchorProbes:
 
 
 def _never_words(never: Sequence[str]) -> str:
-    """'' or the check valves no head opens (``never_opening``), and why."""
+    """'' or the check valves no head opens that are in the way (``never_in_the_way``), and why."""
     if not never:
         return ""
     if len(never) == 1:
@@ -2966,7 +2989,8 @@ def _message(
     """Why a point has no head, in words and as data (module docstring). ``warm``: the solution
     the point was first solved from, if any (it was always solved from the initial state too,
     unless its flow has no way through); ``opened``: also from the initial state with the
-    control valves open; ``never``: the check valves no head opens (``never_opening``)."""
+    control valves open; ``never``: the check valves no head opens that leave the flow no way
+    through (``never_in_the_way``)."""
     if solved.kind in ("switch", "not_converged"):
         assert solved.reason is not None  # built with the detail (``_read``)
         if solved.kind == "switch":
@@ -3134,6 +3158,7 @@ def system_curve_points(
         )
 
     way_through = has_way_through(built, forced)
+    never = never_in_the_way(built, forced)
     try:  # a curve reached after the request's budget ran out computes nothing, its bounds too
         check_budget()
         limit = flow_limit(built, forced) if way_through else FlowLimit(math.inf, (), 0)
@@ -3280,7 +3305,7 @@ def system_curve_points(
         else:
             words = forced.words
             message, reason = (
-                _message(q, solved, way_through, warm_start, opened, words, never_opening(built))
+                _message(q, solved, way_through, warm_start, opened, words, never)
                 if not beyond or solved.kind == "switch"
                 else _below_message(limit.floor, words)
                 if below and limit.floor is not None

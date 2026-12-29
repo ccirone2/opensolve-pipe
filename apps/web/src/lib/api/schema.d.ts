@@ -3093,7 +3093,7 @@ export interface components {
             inletEgl: number;
             /**
              * Interstageheadloss
-             * @description series, every pump running: the sum of the heads - the rise, m (the head across the elements between the pumps: their pipes' and valves' losses, or the head a closed valve holds); null otherwise
+             * @description series, every pump running: the sum of the heads - the rise, m (the head across the elements between the pumps: their pipes' and valves' losses, or the head a closed valve holds), no closer than the EGLs resolve the rise (heads above about 1e8 m); null otherwise
              */
             interstageHeadLoss: number | null;
             /**
@@ -3138,7 +3138,7 @@ export interface components {
             pumpId: string;
             /**
              * Routeheadloss
-             * @description parallel, running pumps: head - the station's rise, m: every loss on the pump's way from S to D (its legs, tee paths, and header pipes it shares); null otherwise
+             * @description parallel, running pumps: head - the station's rise, m: every loss on the pump's way from S to D (its legs, tee paths, and header pipes it shares), no closer than the EGLs resolve the rise (heads above about 1e8 m); null otherwise
              */
             routeHeadLoss: number | null;
             /**

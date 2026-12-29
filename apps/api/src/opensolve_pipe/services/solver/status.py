@@ -4153,9 +4153,12 @@ def _closed_state_holds(
     in the trial as in the loop. ``bridges``: the calling run's record; the trial takes bridge steps
     as the run does, with a record of its own whose counts alone join it, as
     ``_first_running_point``'s solves do (method 1.6.8): a rule decided within round-off in the
-    trial is a hypothetical state's. Where closed does not hold the answer is the running state,
-    whose rules the run has recorded itself, and where it holds the loop goes on from it and
-    applies every rule again, in the run's record.
+    trial is a hypothetical state's. Where closed holds the loop goes on from it and applies every
+    rule again, in the run's record. Where it does not, the answer is the running state, whose own
+    rules the run has recorded; if what turned closed away was itself decided within round-off,
+    closed is only not shown to hold, as where its solve fails, and the held state, a steady state
+    by its own rules, is kept in the same way (no network was found where the trial alone decides
+    so: 246 stations tried in the slice's review).
 
     Returns the outcome (``ClosedTrial``), with the Newton iterations of all its solves. The
     trial updates only copies of the trackers, but the branch laws it solves with are the

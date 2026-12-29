@@ -297,3 +297,95 @@ def test_on_the_finite_side_of_the_edge_the_curve_is_as_before() -> None:
     built = build_network(net, fluid_properties(net.fluid))
     assert has_way_through(built, "PU")
     assert flow_limit(built, "PU").flow == math.inf
+
+
+def test_a_valve_not_in_the_way_is_not_blamed() -> None:
+    """PU's only way out passes an isolated gate; the valve no head opens lies on a line of its
+    own between two other reservoirs. Were it to open, nothing would change for PU, so the words
+    and the ids leave it out (they are those of the same network without that line)."""
+    comps = [reservoir("R1", level=2.0), pump(), gate("G"), reservoir("R2", level=10.0)]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("G", "inlet"), length=10.0),
+        connection("L3", ("G", "outlet"), ("R2", "port_1"), length=10.0),
+        connection("L4", ("R3", "port_1"), ("V1", "inlet"), length=10.0),
+        connection("L5", ("V1", "outlet"), ("R4", "port_1"), length=10.0),
+    ]
+    comps += [reservoir("R3", level=5.0), check(), reservoir("R4", level=3.0)]
+    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in CURVE]}]
+    net = make_project(comps, conns, pump_library=library, fluid=custom_fluid(RHO))
+    zero, flowing = system_curve(net, "PU", flow_min=0.0, flow_max=0.01, num_points=2).points
+    assert zero.message == NO_WAY + "; at zero flow the head across the pump is undetermined"
+    assert flowing.message == NO_WAY + ", so no steady state carries it"
+    for p in (zero, flowing):
+        assert_no_head(p, "no_way_through")
+
+
+@pytest.mark.parametrize("in_series", [False, True])
+def test_every_valve_that_blocks_the_way_is_named(in_series: bool) -> None:
+    """Two such valves: side by side, either one opening would give a way; in series, only both.
+    The words name both either way, and not a third on a dead end."""
+    comps = [reservoir("R1", level=2.0), pump(), check("V1"), check("V2"), check("V3"), tee("T1")]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("T1", "run_inlet"), length=10.0),
+        connection("L3", ("T1", "run_outlet"), ("V1", "inlet"), length=10.0),
+    ]
+    if in_series:
+        comps += [reservoir("R2", level=10.0), plug("ZP")]
+        conns += [
+            connection("L4", ("V1", "outlet"), ("V2", "inlet"), length=10.0),
+            connection("L5", ("V2", "outlet"), ("R2", "port_1"), length=10.0),
+            connection("L6", ("T1", "branch"), ("V3", "inlet"), length=10.0),
+            connection("L7", ("V3", "outlet"), ("ZP", "port_1"), length=10.0),
+        ]
+    else:
+        comps += [reservoir("R2", level=10.0, ports=("port_1", "port_2")), tee("T2"), plug("ZP")]
+        conns += [
+            connection("L4", ("V1", "outlet"), ("R2", "port_1"), length=10.0),
+            connection("L5", ("T1", "branch"), ("T2", "run_inlet"), length=10.0),
+            connection("L6", ("T2", "run_outlet"), ("V2", "inlet"), length=10.0),
+            connection("L7", ("V2", "outlet"), ("R2", "port_2"), length=10.0),
+            connection("L8", ("T2", "branch"), ("V3", "inlet"), length=10.0),
+            connection("L9", ("V3", "outlet"), ("ZP", "port_1"), length=10.0),
+        ]
+    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in CURVE]}]
+    net = make_project(comps, conns, pump_library=library, fluid=custom_fluid(RHO))
+    [p] = system_curve(net, "PU", flow_min=0.0, flow_max=0.01, num_points=2).points[1:]
+    assert_no_head(p, "no_way_through", ("V1", "V2"))
+    assert "check valves 'V1', 'V2', whose cracking heads are above" in p.message
+
+
+def test_beside_a_demand_it_reads_as_one_locked_closed() -> None:
+    """PU -> T1, from which a demand takes 0.005 m³/s and the valve no head opens leads to R2:
+    the discharge's side reaches no fixed head, so no flow but the demand's has a steady state,
+    and at it nothing fixes the head. No solve converges, and the words are the solve's own (D12),
+    with the reason as where the user locks the valve closed. Only a reverse flow through it could
+    feed the demand, so that the words close it by the check valve's own rule is right."""
+    comps = [reservoir("R1", level=2.0), pump(), tee("T1"), check(), reservoir("R2", level=10.0)]
+    comps.append(assigned_flow("AF", 0.005))
+    conns = [
+        connection("L1", ("R1", "port_1"), ("PU", "suction"), length=10.0),
+        connection("L2", ("PU", "discharge"), ("T1", "run_inlet"), length=10.0),
+        connection("L3", ("T1", "run_outlet"), ("V1", "inlet"), length=10.0),
+        connection("L4", ("V1", "outlet"), ("R2", "port_1"), length=10.0),
+        connection("L5", ("T1", "branch"), ("AF", "port_1"), length=10.0),
+    ]
+    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in CURVE]}]
+
+    def points(status: str) -> list[Any]:
+        items = [check(status=status) if c["id"] == "V1" else c for c in comps]
+        net = make_project(items, conns, pump_library=library, fluid=custom_fluid(RHO))
+        return system_curve(net, "PU", flow_min=0.0, flow_max=0.012, num_points=5).points
+
+    no_state = (  # at no forced flow, and at one the demand does not balance (test inputs)
+        "no reservoir or reference node reaches assigned-flow node 'AF'",
+        "they hold no steady state unless those flows balance",
+    )
+    for p, locked in zip(points("active"), points("locked_closed"), strict=True):
+        assert (p.head, p.reason) == (None, locked.reason)
+        assert p.reason is not None
+        assert p.reason.code == "not_converged"
+        words = no_state[p.flow > 0.0]
+        assert words in p.message
+        assert words in locked.message

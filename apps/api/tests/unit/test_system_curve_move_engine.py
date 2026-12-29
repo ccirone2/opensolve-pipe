@@ -13,7 +13,7 @@ moving part bounds the move. ``_lower_may_hold`` leaves a pocket put unless an e
 switch drags it, restores a PRV (PSV) held at zero flow against an anchored side, reopens relief
 valves (their rule is the check valve's, relative), and starts the cut's elements closed.
 ``_close_cut`` decides with ``_anchored``. A guarded switch keeps its head
-(``KeptSwitch``), and a pump group's duty that holds above it is evidence of the segment.
+(``KeptSwitch``), and a pump group's duty that holds above it is another steady state.
 
 Each new vertical asserts the open head in closed form and is pinned by /solve with the pump on a
 steep curve through the limit flow: 1 m below the foot no steady state carries the flow, 100 m
@@ -1487,7 +1487,7 @@ def test_a_duty_above_a_psv_kept_at_its_switch_is_evidence_of_the_segment() -> N
     VS lets the suction fall, but CV opens once T3 falls below R1's 10 m, so only rises up to
     30 + 2 h(0.02, 10 m) hold: 1.6.6 claimed every rise above the open one (an over-claim, pinned
     10 m past the top), which the guard now refuses. The duty, 15 m, holds above the kept rise:
-    evidence of the segment, and the check says so (the decided words), not that the rest has
+    another steady state, and the check says so (the decided words), not that the rest has
     one steady state."""
     net = psv_loop()
     state = solve_project(net, SolveOptions(include_system_curve=False))

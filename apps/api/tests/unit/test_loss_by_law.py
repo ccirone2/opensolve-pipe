@@ -13,6 +13,7 @@ out here, never the solver's laws; the threshold is written from the machine eps
 """
 
 import math
+import re
 from typing import Any
 
 import fluids.fittings
@@ -80,7 +81,9 @@ ELEMENTS: dict[str, dict[str, Any]] = {
 }
 
 
-def solve(cv: float, kind: str | None = None, loss_model: str = "ideal") -> SolvedState:
+def solve(
+    cv: float, kind: str | None = None, loss_model: str = "ideal", tolerance: float | None = None
+) -> SolvedState:
     comps = [
         reservoir("R1", level=10.0),
         gate("V1", cv),
@@ -109,6 +112,8 @@ def solve(cv: float, kind: str | None = None, loss_model: str = "ideal") -> Solv
     project = make_project(
         comps, conns, fluid=custom_fluid(RHO, MU), pump_library=[CURVE] if kind == "pump" else None
     )
+    if tolerance is not None:
+        project.settings.solver_options.tolerance = tolerance
     state = solve_project(project)
     assert state.converged, state.convergence.message
     return state
@@ -288,3 +293,44 @@ def test_below_the_threshold_every_loss_is_the_difference_bit_for_bit(cv: float)
         same = state.link_results[cid].head_loss == nodes[a].egl - nodes[b].egl
         assert same != above, cid
         assert bool(notes(state, cid)) == above
+
+
+@pytest.mark.parametrize("kind", ["valve", "equipment", "orifice"])
+def test_the_trace_does_not_call_a_drop_by_law_the_pressures_difference(kind: str) -> None:
+    """Behind a gate at Cv 1e-7 both ports read one pressure, and the static drop comes from the
+    law's loss: the trace names it so, and gives the pressures' difference beside it (D10)."""
+    state = solve(1.0e-7, kind)
+    assert state.trace is not None
+    values = {v.name: v.value for v in state.trace.elements["E"].intermediates}
+    drops = {
+        "valve": state.valve_results,
+        "equipment": state.equipment_results,
+        "orifice": state.orifice_results,
+    }[kind]["E"]
+    p_in, p_out = (state.node_results[f"E:{p}"].pressure for p in ("inlet", "outlet"))
+    by_law = [v for name, v in values.items() if name.startswith("Static pressure drop")]
+    assert by_law == [drops.pressure_drop]
+    assert drops.pressure_drop > 0.0
+    [name] = [n for n in values if n.startswith("Static pressure drop")]
+    assert "p_in − p_out" not in name
+    assert "from the law's h" in name
+    assert values["p_in − p_out as solved (not resolved)"] == p_in - p_out
+    assert p_in - p_out != drops.pressure_drop
+
+
+@pytest.mark.parametrize("tolerance", [None, 1.0e-6, 1.0e-3])
+def test_the_change_quoted_is_over_the_solves_own_flow_tolerance(tolerance: float | None) -> None:
+    """The flow stop test stops at Tolerance × the largest flow + 1e-14 m³/s (TSD §5.5), and the
+    continuity test holds 1e-9 × it: the note's bound is the loss's change over the larger. PB's
+    is worked out here from its own Darcy loss."""
+    state = solve(1.0e-6, tolerance=tolerance)
+    q = state.link_results["PB"].flow
+    largest = max(abs(link.flow) for link in state.link_results.values())
+    delta = (tolerance or 1.0e-9) * largest + 1.0e-14
+    length, d = PIPES["PB"]
+    spread = max(abs(darcy(q + s, length, d) - darcy(q, length, d)) for s in (delta, -delta))
+    [note] = notes(state, "PB")
+    quoted = re.search(r"changes by at most ([0-9.e+-]+) m", note)
+    assert quoted is not None
+    assert float(quoted[1]) == pytest.approx(spread, rel=0.02)
+    assert f"±{delta:.3g} m³/s" in note

@@ -1974,7 +1974,7 @@ def _case(
             f"{outer.message}"
         )
     p_atm, p_atm_source = atmospheric_pressure(project)
-    state = build_solved_state(built, outer, p_atm, p_atm_source)
+    state = build_solved_state(built, outer, p_atm, p_atm_source, tol)
     heads = outer.gga.heads
     ends = (_head_at(station.inlet, heads), _head_at(station.outlet, heads))
     if not all(math.isfinite(h) for h in ends):

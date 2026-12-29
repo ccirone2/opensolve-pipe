@@ -351,10 +351,13 @@ def _timestamp() -> str:
 
 
 class _Mapper:
-    def __init__(self, built: BuiltNetwork, outer: OuterLoopResult, p_atm: float) -> None:
+    def __init__(
+        self, built: BuiltNetwork, outer: OuterLoopResult, p_atm: float, tolerance: float
+    ) -> None:
         self.built = built
         self.outer = outer
         self.p_atm = p_atm
+        self.tolerance = tolerance
         self.rho = built.fluid.density
         self.g = built.g
         self.q_scale = float(np.max(np.abs(outer.gga.flows), initial=0.0))
@@ -401,8 +404,9 @@ class _Mapper:
         ordinary result). ``links``: its solver links, each with its sign in h1 − h2.
 
         The energy stop test holds h1 − h2 to the law's h(Q) within ENERGY_TOL + r, r =
-        ENERGY_ROUNDOFF × max(|h1|, |h2|), and the flows to δ = CONTINUITY_RTOL × the largest flow
-        + CONTINUITY_ATOL (CLAUDE.md D7). The law's loss is reported where
+        ENERGY_ROUNDOFF × max(|h1|, |h2|), and the flows to δ = the larger of the solve's Tolerance
+        (its last flow change) and CONTINUITY_RTOL (the balances) × the largest flow +
+        CONTINUITY_ATOL (CLAUDE.md D7). The law's loss is reported where
 
         - r > ENERGY_TOL (heads above about 1.13e8 m): the difference is held to the law only by
           the allowance for its own round-off;
@@ -431,7 +435,7 @@ class _Mapper:
                     total += sign * law.evaluate(float(flows[k]))[0]
             return total
 
-        delta = CONTINUITY_RTOL * self.q_scale + CONTINUITY_ATOL
+        delta = max(self.tolerance, CONTINUITY_RTOL) * self.q_scale + CONTINUITY_ATOL
         try:
             own = loss(self.flows)
             spread = max(abs(loss(self.flows + d) - own) for d in (delta, -delta))
@@ -441,7 +445,11 @@ class _Mapper:
         if not (spread < roundoff and abs(own - (h1 - h2)) <= tolerance):
             return None
         self.losses_by_law[key] = LossByLaw(
-            difference=h1 - h2, largest_head=max(abs(h1), abs(h2)), roundoff=roundoff, spread=spread
+            difference=h1 - h2,
+            largest_head=max(abs(h1), abs(h2)),
+            roundoff=roundoff,
+            flow_tolerance=delta,
+            spread=spread,
         )
         return own
 
@@ -1927,9 +1935,14 @@ def _finite(value: float) -> float | None:
 
 
 def build_solved_state(
-    built: BuiltNetwork, outer: OuterLoopResult, p_atm: float, p_atm_source: str
+    built: BuiltNetwork,
+    outer: OuterLoopResult,
+    p_atm: float,
+    p_atm_source: str,
+    tolerance: float = CONTINUITY_RTOL,
 ) -> SolvedState:
-    mapper = _Mapper(built, outer, p_atm)
+    """``tolerance``: the solve's own (``solverOptions.tolerance``), the default's by default."""
+    mapper = _Mapper(built, outer, p_atm, tolerance)
     mapper.input_flags()
     mapper.flags.extend(outer.flags)
     gga = outer.gga

@@ -302,8 +302,9 @@ def _loss_value(
         f"{by_law} is from its own law at the solved flow, not the difference of the EGLs at its "
         f"ends: those reach {why.largest_head:.6g} m, where the energy stop test holds a "
         f"difference to the law only within the round-off of the heads, {ENERGY_ROUNDOFF:.3g} × "
-        f"that = {why.roundoff:.6g} m (more than its {ENERGY_TOL:g} m), while over the flow's "
-        f"tolerance the law's loss changes by at most {why.spread:.3g} m. The difference as "
+        f"that = {why.roundoff:.6g} m (more than its {ENERGY_TOL:g} m), while over the flow "
+        f"tolerance of the stop tests, ±{why.flow_tolerance:.3g} m³/s, the law's loss changes by "
+        f"at most {why.spread:.3g} m. The difference as "
         f"solved, {_num(sign * why.difference)} m, agrees with it within the stop test's "
         "tolerance; a status rule reads that difference, and the EGLs and the pressures at the "
         "ports keep the heads' own resolution."
@@ -322,6 +323,29 @@ def _given(model: BaseModel, name: str) -> Source:
     return "user"
 
 
+def _drop_value(
+    t: _Trace,
+    ctx: "TraceInputs",
+    eid: str,
+    inlet: str,
+    outlet: str,
+    drop: float,
+    solved: str,
+) -> None:
+    """An element's static pressure drop: the value ``solved`` where it is the difference of its
+    ports' pressures, or, where its head loss is its law's (``TraceInputs.losses_by_law``), one
+    that says it comes from that loss, and the pressures' difference as solved, which the pressures
+    listed give (``results._Mapper.static_drop``; CLAUDE.md D7, D10)."""
+    if eid not in ctx.losses_by_law:
+        t.value(solved, drop, PA_D)
+        return
+    name = solved.partition(" = ")[0]
+    formula = "ρ g (h + z_out − z_in) + ρ (v_out² − v_in²)/2"
+    t.value(f"{name} = {formula}, from the law's h", drop, PA_D)
+    p_in, p_out = ctx.nodes[inlet].pressure, ctx.nodes[outlet].pressure
+    t.value("p_in − p_out as solved (not resolved)", p_in - p_out, PA_D)
+
+
 @dataclass(frozen=True)
 class LossByLaw:
     """Why an element's head loss is its own law's and not the difference of the EGLs at its ends
@@ -333,8 +357,11 @@ class LossByLaw:
     """The larger magnitude of the two EGLs, m."""
     roundoff: float
     """The energy stop test's round-off allowance at that EGL, m (``gga.ENERGY_ROUNDOFF``)."""
+    flow_tolerance: float
+    """What the stop tests hold a flow to, m³/s: the larger of the solve's Tolerance and
+    ``gga.CONTINUITY_RTOL`` × the largest flow + ``gga.CONTINUITY_ATOL``."""
     spread: float
-    """The most the law's loss changes over the flow's own tolerance, m."""
+    """The most the law's loss changes over ± ``flow_tolerance``, m."""
 
 
 @dataclass
@@ -2393,7 +2420,15 @@ def _valve_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
             difference="EGL_in − EGL_out",
         )
         _port_state_values(t, ctx, valve, {"inlet": ("Inlet", "_in"), "outlet": ("Outlet", "_out")})
-        t.value("Static pressure drop Δp", result.pressure_drop, PA_D)
+        _drop_value(
+            t,
+            ctx,
+            valve.id,
+            data.inlet,
+            data.outlet,
+            result.pressure_drop,
+            "Static pressure drop Δp",
+        )
         if isinstance(valve, ControlValve):
             t.value("Fully open loss hml at Q", open_loss(data, q), M)
             if valve.valve_type == "fcv":
@@ -2705,7 +2740,15 @@ def _equipment_trace(ctx: TraceInputs, data: EquipmentData) -> ElementTrace:
             0.5 * rho * (_squared(v_out) - _squared(v_in)),
             PA_D,
         )
-        t.value("Static pressure drop Δp_static = p_in − p_out", result.pressure_drop, PA_D)
+        _drop_value(
+            t,
+            ctx,
+            comp.id,
+            data.inlet,
+            data.outlet,
+            result.pressure_drop,
+            "Static pressure drop Δp_static = p_in − p_out",
+        )
     t.note(EQUIPMENT_RATED_DROP_NOTE)
     if not isinstance(rating, RatedPoint):
         dp_words, unit = COEFFICIENT_POINT[rating.kind][2:]
@@ -3072,7 +3115,15 @@ def _orifice_trace(ctx: TraceInputs, data: OrificeData) -> ElementTrace:
             0.5 * rho * (_squared(v_out) - _squared(v_in)),
             PA_D,
         )
-        t.value("Static pressure drop Δp_static = p_in − p_out", result.pressure_drop, PA_D)
+        _drop_value(
+            t,
+            ctx,
+            comp.id,
+            data.inlet,
+            data.outlet,
+            result.pressure_drop,
+            "Static pressure drop Δp_static = p_in − p_out",
+        )
     t.note(ORIFICE_LOSS_NOTE)
     if law.uses_rhg:
         shown = result is not None and law.state(result.flow).loss_terms is not None
@@ -3442,7 +3493,15 @@ def _relief_trace(ctx: TraceInputs, data: ValveData) -> ElementTrace:
             0.5 * rho * (_squared(v_in) - _squared(v_out)),
             PA_D,
         )
-        t.value("Static pressure drop Δp_static = p_in − p_out", result.pressure_drop, PA_D)
+        _drop_value(
+            t,
+            ctx,
+            comp.id,
+            data.inlet,
+            data.outlet,
+            result.pressure_drop,
+            "Static pressure drop Δp_static = p_in − p_out",
+        )
         t.value("Reynolds number on the orifice Re", result.reynolds_number, NO_UNIT)
         if result.reynolds_number is not None:
             t.value(

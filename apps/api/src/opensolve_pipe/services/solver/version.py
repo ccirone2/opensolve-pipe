@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.8"
+METHOD_VERSION = "1.6.9"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -1111,6 +1111,29 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "control valve open at its switch and the solve's rise lies beyond it, says that "
             "these two are steady states and that the rises between them are not shown to hold, "
             "where 1.6.7 said that the rises from the curve's to at least the duty's hold.",
+        ],
+    },
+    {
+        "version": "1.6.9",
+        "date": "2026-12-29",
+        "changes": [
+            "A closed element beyond a Crane tee's leg held at zero flow is re-tested also where "
+            "the whole tee has no flow: with no flow no leg loses anything, so the held leg's "
+            "port is at the tee's energy grade line. To 1.6.8 such a leg gave the re-test no "
+            "bound, and a solve could converge on a state that a rule does not keep: a pump "
+            "dead-headed at zero flow against a PRV closed beyond the tee, with the pressure at "
+            "its inlet far above both its setting and its outlet. Such a PRV opens now, and the "
+            "pump runs. Answers change only on networks where that happened: of 6,000 random "
+            "networks solved for this change, 4.",
+            "A system curve's point (and a group system curve's) where the elements around the "
+            "pump's side all closed in one pass, with an assigned flow shut in with the forced "
+            "flow, is solved on: the closed elements that their own rules open as that part's "
+            "pressure runs away are re-opened, all together, or each alone where that state was "
+            "already solved, as those around assigned flows shut in without a forced flow "
+            "already were. To 1.6.8 the point ended not converged, the network's own operating "
+            "flow among them. A point after one that now has a head can start from it, and so, "
+            "where a network has more than one steady state at a flow, show another of them than "
+            "before. A solve without a forced flow never takes this step.",
         ],
     },
 ]

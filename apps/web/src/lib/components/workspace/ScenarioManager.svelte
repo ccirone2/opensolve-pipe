@@ -27,6 +27,7 @@
 	import TextField from '$lib/components/ui/TextField.svelte';
 	import { URL_LENGTH_WARNING } from '$lib/utils/encoding';
 	import { connectionById } from '$lib/utils/graph';
+	import { inSentence } from '$lib/utils/labels';
 	import {
 		hasLineupsTab,
 		LINEUP_TABLE_WORDS,
@@ -493,7 +494,7 @@
 										<span class={['min-w-0 flex-1 basis-48 break-words', tabs && 'max-w-prose']}>
 											{#if o}
 												The value {scenario.name} sets for {changeTargetLabel(store.project, o)}
-												{changeFieldLabel(store.project, o).toLowerCase()} is not valid: {problem.text}
+												{inSentence(changeFieldLabel(store.project, o))} is not valid: {problem.text}
 											{:else}
 												{problem.text}
 											{/if}

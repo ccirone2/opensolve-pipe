@@ -497,8 +497,27 @@ const SI_CATEGORY: Readonly<Record<string, UnitCategory>> = {
 	'm³/s': 'flow',
 	'm/s': 'velocity',
 	Pa: 'pressure',
-	m: 'length'
+	m: 'head'
 };
+
+/**
+ * What a number of metres is, by the last of these words before it in its clause: a diameter (a
+ * bore, a nominal size, a table's sizes), a length (a pipe's, an elevation, a liquid surface's),
+ * or else a head, as nearly every "m" in the API's text is: an EGL, a loss, a rise, an NPSH, a
+ * residual, a tolerance. The words of a head are here so that one nearer than a diameter's tells.
+ */
+const METRE_WORDS =
+	/(?<diameter>D_\w|diameters?|bores?|sizes?|roughness)|(?<length>lengths?|elevations?|surfaces?)|(?<head>heads?|EGLs?|HGLs?|loss(?:es)?|rises?|NPSH\w?|residuals?|tolerances?|margin|peak)/gi;
+
+/** How far back siText looks for a METRE_WORDS word, characters. */
+const METRE_REACH = 120;
+
+function metreCategory(text: string, index: number): UnitCategory {
+	const before = text.slice(Math.max(0, index - METRE_REACH), index);
+	const clause = before.slice(before.search(/[^;]*$/));
+	const groups = [...clause.matchAll(METRE_WORDS)].at(-1)?.groups;
+	return groups?.diameter ? 'diameter' : groups?.length ? 'length' : 'head';
+}
 
 /**
  * The most significant figures siText shows of a value converted to a display unit: the decimal
@@ -522,9 +541,9 @@ function shownNumber(text: string): number {
 
 /**
  * Text from the API with SI quantities ("0.0475 m³/s", "-52340.5 Pa", "0.1023 m") shown in the
- * display units. The unit symbol decides the conversion; a length shortly after "D_" or
- * "diameter" is shown in the diameter unit (both are lengths, so the number is right either
- * way). A pressure keeps the gauge or absolute wording of the text: no marker is added. A
+ * display units. The unit symbol decides the conversion; metres are shown in the head unit, or in
+ * the diameter or length unit after a word of either (metreCategory; all are lengths, so the
+ * number is right whichever it is). A pressure keeps the gauge or absolute wording of the text: no marker is added. A
  * quantity whose value in the display unit is not a finite number (a head near the largest
  * double, -1.79769e+308 m, is -5.9e308 ft) is kept as the text quotes it, never shown as "—".
  *
@@ -549,10 +568,8 @@ export function siText(text: string, prefs: UnitPreferences): string {
 	const quantities = [...text.matchAll(SI_QUANTITY)].map((match) => {
 		const [, value = '', unit = ''] = match;
 		const si = Number(value);
-		let category = SI_CATEGORY[unit];
+		const category = unit === 'm' ? metreCategory(text, match.index) : SI_CATEGORY[unit];
 		if (!category || !Number.isFinite(si)) return null;
-		const before = text.slice(Math.max(0, match.index - 40), match.index);
-		if (category === 'length' && /D_\w|diameter/i.test(before)) category = 'diameter';
 		if (!Number.isFinite(fromSI(si, displayUnit(category, prefs)))) return null;
 		return { si, category };
 	});

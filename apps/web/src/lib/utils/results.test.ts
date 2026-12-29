@@ -1959,20 +1959,20 @@ describe("the convergence words' windows in display units (proposal solver-limit
 	// slice D, D-web-2).
 	type Prints = [string, string, string];
 	const windows = windowPrints.windows as Prints[];
-	/** Units to show: every flow unit and every length unit, and the US customary preset. */
+	/** Units to show: every flow unit and every head unit, and the US customary preset. */
 	const shownIn: { prefs: UnitPreferences; symbol: 'm³/s' | 'm' }[] = [
 		...CATEGORY_UNITS.flow.map((flow) => ({
 			prefs: { ...SI_UNITS, flow },
 			symbol: 'm³/s' as const
 		})),
-		...CATEGORY_UNITS.length.map((length) => ({
-			prefs: { ...SI_UNITS, length },
+		...CATEGORY_UNITS.head.map((head) => ({
+			prefs: { ...SI_UNITS, head },
 			symbol: 'm' as const
 		})),
 		{ prefs: IMPERIAL_UNITS, symbol: 'm³/s' },
 		{ prefs: IMPERIAL_UNITS, symbol: 'm' }
 	];
-	const category = (symbol: 'm³/s' | 'm') => (symbol === 'm' ? 'length' : 'flow');
+	const category = (symbol: 'm³/s' | 'm') => (symbol === 'm' ? 'head' : 'flow');
 	/** Significant figures of an API print (%g and repr write no trailing zero after a point). */
 	const written = (print: string) =>
 		print

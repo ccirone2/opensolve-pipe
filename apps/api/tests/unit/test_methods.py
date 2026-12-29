@@ -1572,9 +1572,8 @@ def test_the_pumps_section_says_where_a_search_started_a_pump() -> None:
 def test_method_1_6_8_entry_says_what_changes_and_what_does_not() -> None:
     """The losses taken from the element's law and their criterion, the values left as they were,
     the system curve's two corrections, the closed trial's record and the duty check's words."""
-    assert METHOD_VERSION == "1.6.8"
-    assert [e["version"] for e in METHOD_CHANGELOG][-2:] == ["1.6.7", "1.6.8"]
-    entry = METHOD_CHANGELOG[-1]
+    assert [e["version"] for e in METHOD_CHANGELOG][-3:-1] == ["1.6.7", "1.6.8"]
+    entry = METHOD_CHANGELOG[-2]
     assert entry["date"] == "2026-12-28"
     losses, never_opening, floor, trial, words = entry["changes"]
     assert "is now reported from the element's own law" in losses
@@ -1589,3 +1588,15 @@ def test_method_1_6_8_entry_says_what_changes_and_what_does_not() -> None:
     assert "that state is hypothetical" in trial
     assert words.startswith("Words only:")
     assert "not shown to hold" in words
+
+
+def test_method_1_6_9_entry_says_what_changes_and_what_does_not() -> None:
+    """The held tee leg with no flow, and the forced flow shut in with an assigned flow."""
+    assert METHOD_VERSION == "1.6.9"
+    assert METHOD_CHANGELOG[-1]["version"] == "1.6.9"
+    assert METHOD_CHANGELOG[-1]["date"] == "2026-12-29"
+    held_leg, shut_in = METHOD_CHANGELOG[-1]["changes"]
+    assert "where the whole tee has no flow" in held_leg
+    assert "Answers change only on networks where that happened" in held_leg
+    assert "ended not converged" in shut_in
+    assert "A solve without a forced flow never takes this step." in shut_in

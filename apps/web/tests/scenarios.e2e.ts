@@ -1,5 +1,7 @@
+import { gzipSync } from 'node:zlib';
 import { expect, test, type Locator, type Page, type Request, type Route } from '@playwright/test';
-import type { SolveRequest, SolveResponse } from '../src/lib/api/types';
+import type { Project, SolveRequest, SolveResponse } from '../src/lib/api/types';
+import { pumpTransferExample } from '../src/lib/utils/examples';
 import {
 	buildPane,
 	caseGroup,
@@ -611,4 +613,43 @@ test('a long case name fits: Solve, the Case menu and the case bar during Solve 
 	await expect(bar.getByRole('status', { includeHidden: true })).toHaveText(
 		/^Solve all was cancelled/
 	);
+});
+
+test('Show opens the library or the settings; closing it gives the focus back to Scenarios', async ({
+	page
+}) => {
+	const project: Project = pumpTransferExample();
+	project.resistanceLibrary = [
+		{ id: 'RS1', name: 'Gate, open', source: 'test input: a made-up Cv', kind: 'Cv', value: 250 }
+	];
+	project.scenarios = [
+		{
+			id: 'S1',
+			name: 'Partly closed',
+			overrides: [
+				{ kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value', value: 120 },
+				{
+					kind: 'project',
+					field: 'fluid',
+					value: { kind: 'library', fluidId: 'water', temperature: 333.15 }
+				}
+			]
+		}
+	];
+	await page.goto(`/p#${gzipSync(Buffer.from(JSON.stringify(project))).toString('base64url')}`);
+	for (const [change, opened] of [
+		[/^Show .*Gate, open/, 'Project library'],
+		[/^Show Project/, 'Project settings']
+	] as const) {
+		const manager = await openScenarioManager(page);
+		const show = manager.getByRole('button', { name: change });
+		if (!(await show.isVisible())) await manager.getByText('2 changes').click();
+		await show.focus();
+		await page.keyboard.press('Enter');
+		await expect(page.getByRole('dialog', { name: opened })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(page.locator(':focus')).toHaveCount(1);
+		await expect(scenariosButton(page)).toBeFocused();
+	}
 });

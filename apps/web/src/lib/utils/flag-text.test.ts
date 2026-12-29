@@ -621,3 +621,41 @@ describe('a solve that diverged (NOT_CONVERGED, CLAUDE.md D7)', () => {
 		).toEqual([]);
 	});
 });
+
+describe("text from the API in the project's units and names", () => {
+	/** Heads in feet, lengths in metres and diameters in millimetres: three units for one "m". */
+	const mixed = { ...SI_UNITS, head: 'ft' as const };
+	const read = (text: string, project: Project = pumpProject) => readableText(text, project, mixed);
+
+	it('shows a head in the head unit, a length in the length unit, a diameter in its own', () => {
+		expect(read('the system head across it (30.48 m) exceeds its shutoff head (15.24 m)')).toBe(
+			'The system head across it (100 ft) exceeds its shutoff head (50 ft)'
+		);
+		// The worded forms of the convergence report, a system curve's point and a duty check.
+		expect(
+			read('its energy residual fell from 0.6096 m to 0.3048 m, each time to 0.5 of the last')
+		).toBe('Its energy residual fell from 2 ft to 1 ft, each time to 0.5 of the last');
+		expect(read("open at its switch, against the solve's 3.048 m")).toBe(
+			"Open at its switch, against the solve's 10 ft"
+		);
+		expect(read('the port at 12 m is above the liquid surface (12 m > 10 m)')).toBe(
+			'The port at 39.37 ft is above the liquid surface (12 m > 10 m)'
+		);
+		expect(
+			read('an inner diameter of 0.1 m and a length of 30 m give a head loss of 3.048 m')
+		).toBe('An inner diameter of 100 mm and a length of 30 m give a head loss of 10 ft');
+		expect(read('US Standard Atmosphere 1976 at the site elevation 250 m')).toBe(
+			'US Standard Atmosphere 1976 at the site elevation 250 m'
+		);
+	});
+
+	it("leaves a name's own numbers as the user typed them", () => {
+		const project = structuredClone(pumpProject);
+		const pump = project.components.find((c) => c.type === 'pump');
+		if (!pump) throw new Error('the example has a pump');
+		pump.name = 'Riser 3 m, 0.02 m³/s, bore 5 Pa';
+		expect(readableText(`pump '${pump.id}' loses 3.048 m`, project, IMPERIAL_UNITS)).toBe(
+			'Pump “Riser 3 m, 0.02 m³/s, bore 5 Pa” loses 10 ft'
+		);
+	});
+});

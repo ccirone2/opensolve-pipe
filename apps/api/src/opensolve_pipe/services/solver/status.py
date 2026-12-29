@@ -1330,10 +1330,19 @@ def _border_constraints(
             continue
         [y] = levels
         x, c = term(port)
-        band = None if x == y else _dead_band(built, tracker, result.flows, heads)
-        if band is None:
+        if x == y:
             continue
-        low, high = band.limits
+        others = [p for p in tracker.geometry.legs if p != tracker.dead_leg]
+        band = _dead_band(built, tracker, result.flows, heads)
+        if band is not None:
+            low, high = band.limits
+        elif all(float(result.flows[tracker.geometry.legs[p]]) == 0.0 for p in others):
+            # No flow at all through the branch: no leg loses anything, so every port, the held
+            # one too, is at one EGL (method 1.6.9).
+            at = [term(net.node_index[f"{bid}:{p}"])[1] for p in others]
+            low, high = min(at), max(at)
+        else:
+            continue
         edges.append((y, x, high - c, bid))  # H_port <= high, on the flowing ports' level y
         edges.append((x, y, c - low, bid))  # H_port >= low
     return edges, ground
@@ -3293,6 +3302,8 @@ def _outer_loop(
     solved_statuses: list[tuple[Status, ...]] = []
     """The pump and valve statuses of every inner solve so far (``_update_branch``)."""
 
+    forced_at = {built.pumps[cid].link_index for cid in forced} | set(links_forced)
+    """The links that carry a forced flow (``_reopen_shut_in``)."""
     outer = spent[0]
     counted = 0
     """Outer iterations counted against MAX_OUTER_ITERATIONS: every one except those that hold
@@ -3347,6 +3358,16 @@ def _outer_loop(
                 if counted < MAX_OUTER_ITERATIONS
                 else None
             )
+            if (
+                counted < MAX_OUTER_ITERATIONS
+                and (opened is None or not opened[0])
+                and (
+                    ids := _reopen_shut_in(
+                        built, controls, branches, states, history, result, forced_at
+                    )
+                )
+            ):
+                opened = True, ids
             if opened is None:
                 note, named = _over_control_note(built, controls, states, [])
                 # No control is active (below the outer cap, the only reason for None): where
@@ -4354,6 +4375,69 @@ def _fill_held_pairs(
         result.heads[ends] = head
         result.isolated_nodes = [v for v in result.isolated_nodes if v not in ends]
         result.isolated_links = [k for k in result.isolated_links if k != pipe]
+
+
+def _reopen_shut_in(
+    built: BuiltNetwork,
+    controls: dict[str, Control],
+    branches: dict[str, BranchTracker],
+    states: list[LinkState],
+    history: list[StatusVector],
+    result: GgaResult,
+    forced: Collection[int],
+) -> list[str]:
+    """After an inner solve that failed because a forced flow (one of the links ``forced``: a
+    system curve's pump, or a pump station's virtual link) and assigned flows meet in a part that
+    no fixed head reaches and do not balance (``GgaResult.undetermined_nodes``), re-open closed
+    elements around that part; the ids of those re-opened, [] if none can be (method 1.6.9).
+
+    Such a part has no steady state while its elements stay closed: with a net supply its level
+    rises without bound, with a net demand it falls, as a disconnected section's does. Each
+    closed element with one port in it that the rules govern is tested at that level, as
+    ``disconnected_openings`` tests those around a section whose assigned flows alone do not
+    balance (``_runaway_status``): the elements that open are re-opened together, or, where that
+    state was already solved (``history``), each alone. To 1.6.8 the solve ended there, so a
+    system curve's point whose ways all closed in one pass (two FCVs that both ran in reverse)
+    had no head, the network's own operating point among them. A control that holds a flow is no
+    forced flow: it leaves its active state (``_open_bad_valves``), so a solve without a forced
+    flow never comes here."""
+    if not result.undetermined_nodes or abs(result.undetermined_imbalance) <= QTOL:
+        return []
+    if not set(forced) & set(result.undetermined_links):
+        return []
+    net = built.network
+    adjacency: dict[int, list[int]] = {}
+    for link, state in zip(net.links, states, strict=True):
+        if state.mode is LinkMode.NORMAL:
+            adjacency.setdefault(link.start, []).append(link.end)
+            adjacency.setdefault(link.end, []).append(link.start)
+    part = set(result.undetermined_nodes)
+    waiting = list(part)
+    while waiting:
+        for v in adjacency.get(waiting.pop(), ()):
+            if v not in part:
+                part.add(v)
+                waiting.append(v)
+    level = math.inf if result.undetermined_imbalance > 0.0 else -math.inf
+    opening: dict[str, Status] = {}
+    for cid, control in sorted(controls.items()):
+        link = net.links[control.link]
+        if control.fixed or control.status is not Status.CLOSED:
+            continue
+        if (link.start in part) == (link.end in part):
+            continue
+        h1, h2 = (level if v in part else float(result.heads[v]) for v in (link.start, link.end))
+        status = _runaway_status(built, control, h1, h2, result.flows)
+        if status is not Status.CLOSED:
+            opening[cid] = status
+    for ids in [list(opening), *([cid] for cid in opening)] if opening else []:
+        for cid in ids:
+            controls[cid].status = opening[cid]
+        if _vector(controls, branches) not in history:
+            return ids
+        for cid in ids:
+            controls[cid].status = Status.CLOSED
+    return []
 
 
 def _check_changes(

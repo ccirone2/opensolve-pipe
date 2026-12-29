@@ -15,6 +15,7 @@
 	import { tick } from 'svelte';
 	import type { Override } from '$lib/api/types';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { focusCurrentHeading } from '$lib/components/panel/focus';
 	import ResultsTable from '$lib/components/results/ResultsTable.svelte';
 	import type { GoalSeekFinished } from '$lib/state/project.svelte';
 	import { caseNameIn, useWorkspace } from '$lib/state/workspace.svelte';
@@ -33,7 +34,7 @@
 	} from '$lib/utils/goal-seek';
 	import IssueDetail from '$lib/components/results/IssueDetail.svelte';
 	import { issueTextOptions, topologyIssueViews, topologySummary } from '$lib/utils/issue-text';
-	import { componentName, fittingFallbackName } from '$lib/utils/labels';
+	import { componentName, fittingFallbackName, inSentence } from '$lib/utils/labels';
 	import {
 		changeFieldLabel,
 		changeTargetLabel,
@@ -185,7 +186,7 @@
 
 	function resetChange(scenarioId: string, override: Override) {
 		const target = changeTarget(override);
-		const field = changeFieldLabel(store.project, override).toLowerCase();
+		const field = inSentence(changeFieldLabel(store.project, override));
 		ws.updateStored(
 			(draft) => {
 				const own = draft.scenarios?.find((s) => s.id === scenarioId);
@@ -200,6 +201,7 @@
 	function show(componentId: string, portId?: string) {
 		onclose();
 		ws.show(componentId, portId);
+		void focusCurrentHeading();
 	}
 </script>
 
@@ -274,7 +276,7 @@
 										store.project,
 										o
 									)}
-									{changeFieldLabel(store.project, o).toLowerCase()} is not valid: {scenarioValue.text}
+									{inSentence(changeFieldLabel(store.project, o))} is not valid: {scenarioValue.text}
 									{#if !finished.stale}
 										<button
 											type="button"

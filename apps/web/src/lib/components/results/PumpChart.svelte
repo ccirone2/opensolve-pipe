@@ -41,6 +41,7 @@
 	import type { ChartImageSource } from '$lib/utils/export/chart-image';
 	import { DISCLAIMER } from '$lib/components/links';
 	import { STALE_CHUNK_MESSAGE } from '$lib/utils/export/load';
+	import { inSentence } from '$lib/utils/labels';
 	import type { Chart as ChartInstance } from 'chart.js';
 	import { notLabelledNote, type NotLabelledPoint } from '$lib/utils/point-labels';
 	import type { PointLabelsDrawn } from '$lib/utils/pump-chart-config';
@@ -646,7 +647,7 @@
 					)
 					.join('; ')}`
 			: '';
-		const below = shown.filter((p) => p !== 'head').map((p) => PANEL_LABELS[p].toLowerCase());
+		const below = shown.filter((p) => p !== 'head').map((p) => inSentence(PANEL_LABELS[p]));
 		const panels = below.length ? `; below, on the same flow axis: ${below.join(', ')}` : '';
 		const bep = data.facts.bep;
 		const best = bep

@@ -193,6 +193,9 @@ describe('results pane', () => {
 		expect(ws.nav.current?.id).toBe('R2');
 		expect(screen.getByRole('tab', { name: 'Piping' })).toHaveAttribute('aria-selected', 'true');
 		expect(screen.getByRole('heading', { name: 'Port 1 is not connected' })).toBeInTheDocument();
+		// A phone hides Results, and the button with it: the focus goes to what is shown.
+		await tick();
+		expect(document.activeElement).toHaveAttribute('data-current-heading');
 	});
 
 	it('lists a control valve setpoint still at 0', () => {

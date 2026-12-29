@@ -102,3 +102,15 @@ Built on `web/library-scenarios` (slice 2) on `web/library-goal-seek`:
 
 Built on `web/library-trace-variable`, the owner's "build the part that isnt built" of 2026-12-19. A project library card whose entry an element of the case uses offers **Use in goal seek**: the library closes (modals are never stacked) and goal seek opens with its New variable form on that entry, its value chosen when it has one (a resistance entry's), so a trace's mention of an entry, which opens the library on it, leads to a goal-seek variable in two presses. An entry nothing uses offers none (the API refuses it). A trace's own "Use in goal seek" still prefills a goal. Proof: a component test from a trace's mention to the variable added, and one that an unused entry offers no button.
 
+## 12. As built (the review's low findings)
+
+Built on `claude/keen-euler-h7e39q`, the owner's "fix the remaining open items" of 2026-12-28, after a review of the merges of 2026-12-19 and 20:
+
+1. **Scenarios manager:** Show on an entry's change opens the library on that entry, in the scenario; it opened Settings.
+2. **Results:** every element that uses a changed entry in the case solved is marked "changed" in the tables, and its trace's "Changed by this scenario" lists the entry's change.
+3. **Goal seek:** a variable on an entry no element of the case uses any more, or whose every user has its own resistance among the variables, is flagged on its card and stops Run; the API refuses the second too (400, D16), where it ran a search that could not move. A roughness's lower bound must be above 0, published as `lowerAbove`. Use in goal seek with four variables already chosen says why it adds nothing, and is forgotten.
+4. **Export:** an entry's change has the entry's id, its values exact with their kind (D17), and a roughness on the material's cited one says "Default".
+5. **Ids:** a new entry never takes an id that a scenario's change or a goal-seek variable names, so neither attaches to an entry it was not made for.
+6. **Checks:** a `coefficient` with a `value` on one entry (only a link can hold both) is a problem the web says before the API refuses it.
+7. **Counts:** "Used by" in a scenario counts the elements that use the entry in that case; the base form's count leaves out the scenarios' own values, which saving does not change.
+8. **Errors and Compare**, found by the review of this slice by an agent that did not build it: "Reset to base" beside a refused entry value removed every entry's change of that field in the scenario, and now removes that one; a topology issue of an element offers the reset of an entry change it uses, and a refused entry value has Show; Compare's default rows of an entry's change are those of the elements that use the entry, not the fluid's.

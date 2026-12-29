@@ -40,7 +40,7 @@
 	let { variable, number, onchange, onremove, issue = null }: Props = $props();
 	const ws = useWorkspace();
 
-	const lapse = $derived(variableLapse(ws.project, variable));
+	const lapse = $derived(variableLapse(ws.project, variable, ws.goalSeekSetup.variables));
 	// Names from the labels project; a Cv's or Kv's kind, and an effective or actual area's,
 	// from the case shown (as its value).
 	const label = $derived(variableLabel(ws.labelsProject, withCaseKind(ws.project, variable)));

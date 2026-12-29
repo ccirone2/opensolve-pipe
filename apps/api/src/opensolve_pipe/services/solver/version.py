@@ -14,7 +14,7 @@ class MethodChange(TypedDict):
     changes: list[str]
 
 
-METHOD_VERSION = "1.6.7"
+METHOD_VERSION = "1.6.8"
 
 METHOD_CHANGELOG: list[MethodChange] = [
     {
@@ -1061,6 +1061,56 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "34), and by a run again with bridge steps (the corpus comparison and the corpus "
             "/system-curve and pump-group dumps, with either OpenBLAS kernel; the three fuzz "
             "profiles' 9,000 records are 1.6.6's).",
+        ],
+    },
+    {
+        "version": "1.6.8",
+        "date": "2026-12-28",
+        "changes": [
+            "A head loss that the energy grade lines cannot resolve is now reported from the "
+            "element's own law. The loss of a pipe connection, valve, equipment item, orifice "
+            "plate, relief valve or branch path, and a running pump's head, are the difference "
+            "of the energy grade lines at its ends. Beyond a nearly closed valve these reach "
+            "1e14 m and more, where one unit in the last place is centimetres to kilometres: a "
+            "pipe losing 2.193 m beyond a gate valve read 2.1875 m at Cv 1e-5, 2 m at Cv 1e-6 "
+            "and 0 m at Cv 1e-7, though its flow was right. The law's loss at the solved flow is "
+            "reported where the energy stop test's round-off allowance at the ends (4 x the "
+            "machine epsilon x the larger energy grade line in magnitude) exceeds the test's "
+            "1e-7 m, so only where an energy grade line exceeds about 1.13e8 m, where the law's "
+            "loss changes by less than that allowance over the flow tolerance of the stop tests "
+            "(the larger of the solve's Tolerance and 1e-9 x the largest flow), and where the "
+            "two agree within the stop test; the difference stands everywhere else, bit for bit. "
+            "The pressure loss, the static pressure drop, a relief valve's total-pressure "
+            "difference and set ratio and a pump's hydraulic and shaft power follow the loss "
+            "reported; the trace shows both values and why, and the methods summary names the "
+            "elements. Not changed, because nothing gives them more closely than the heads do: "
+            "the energy grade lines, hydraulic grade lines and pressures at the ports and what "
+            "is taken from one of them (NPSH available, a vena contracta pressure), the loss "
+            "across an active control valve or a closed element, the speed of a pump holding its "
+            "flow setpoint, a pump group's rises and the heads of its curve's pumps, and a "
+            "system curve's heads. A pump group's route and interstage head losses are pump "
+            "heads less the group's rise, so there they are no closer than the rise, as before, "
+            "though their last digits differ from 1.6.7's.",
+            "A system curve takes an active check valve whose cracking head is above the largest "
+            "floating-point number (1.6.7: no head opens it) to pass no flow, as one locked "
+            "closed. Where such valves alone leave the flow no way, the points have no way "
+            "through, their words naming those valves, where 1.6.7 found no steady state and "
+            "blamed the rule that a check valve passes no reverse flow (where an assigned flow "
+            "is shut in with the pump, the solve's own words that no steady state carries it "
+            "stand, as beside a valve locked closed); beside other ways, the flow limit is "
+            "theirs, where 1.6.7 took it as unlimited.",
+            "A system curve's floor is kept only where the exact sum of its cut is above zero "
+            "(exact on the setpoints and assigned flows as stored in double precision): "
+            "round-off of the sums could leave a floor of about 1e-18 m³/s where the exact one "
+            "is zero, and a point at zero flow was then read as one at the floor.",
+            "In a run again with bridge steps, a status rule decided within round-off in the "
+            "trial of a held pump's closed state no longer keeps the run's converged answer from "
+            "standing: that state is hypothetical, and where it holds the solve goes on from it "
+            "and applies every rule again. No network was found whose answer this changes.",
+            "Words only: a pump group's system duty check, where the curve's point keeps a "
+            "control valve open at its switch and the solve's rise lies beyond it, says that "
+            "these two are steady states and that the rises between them are not shown to hold, "
+            "where 1.6.7 said that the rises from the curve's to at least the duty's hold.",
         ],
     },
 ]

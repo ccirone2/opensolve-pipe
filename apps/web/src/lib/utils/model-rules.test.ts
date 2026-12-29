@@ -335,7 +335,16 @@ describe('goal seek (x-goal-variables, x-goal-quantities, x-goal-seek-rules)', (
 	it('reads the variables goal seek may vary, by target schema, from GoalSeekRequest', () => {
 		const published = extension('GoalSeekRequest', 'x-goal-variables') as Record<
 			string,
-			Record<string, { schema: string; path: string[]; scale: string; coefficients?: string[] }>
+			Record<
+				string,
+				{
+					schema: string;
+					path: string[];
+					scale: string;
+					coefficients?: string[];
+					lowerAbove?: number;
+				}
+			>
 		>;
 		expect(published).toBeDefined();
 		expect(Object.keys(GOAL_VARIABLE_FIELDS).sort()).toEqual(Object.keys(published).sort());
@@ -345,7 +354,8 @@ describe('goal seek (x-goal-variables, x-goal-quantities, x-goal-seek-rules)', (
 					schema: entry.schema,
 					path: entry.path,
 					scale: entry.scale,
-					coefficients: entry.coefficients ?? []
+					coefficients: entry.coefficients ?? [],
+					...(entry.lowerAbove === undefined ? {} : { lowerAbove: entry.lowerAbove })
 				});
 				// The number's bounding schema has it as a numeric property.
 				const key = entry.path[entry.path.length - 1]!;

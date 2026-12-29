@@ -1069,7 +1069,7 @@ describe('system curves (item 12)', () => {
 			limit(
 				at(2),
 				'both',
-				"the head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: closed, check valve 'V1' (passing no flow, with it open at zero flow) could hold any head across the pump at or above 12.5 m, and closed, check valve 'V1' (passing no flow, with it open at zero flow) any at or below it (a check valve passes no reverse flow), and no reservoir or reference node fixes the pressure between them and the pump"
+				"the head across the pump is undetermined: at this flow, both the flow limit and its floor, any head across the pump holds: closed, check valve 'V1' (passing no flow, with it open at zero flow) could hold any head across the pump at or above 12.5 m, and closed, check valve 'V1' (passing no flow, with it open at zero flow) any at or below it (a check valve passes no reverse flow), and no reservoir or reference node fixes the pressure between it and the pump"
 			)
 		];
 		const t = readSheet(exportOf(input), 'system-curves');

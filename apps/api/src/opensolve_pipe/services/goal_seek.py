@@ -1780,9 +1780,11 @@ def _resolve_variable(
     not_found: list[TopologyIssue],
     problems: list[TopologyIssue],
     built: BuiltNetwork | None = None,
+    taken: frozenset[str] = frozenset(),
 ) -> _Var | None:
     """``built``: the case's network (None where it has topology issues), for the start of a
-    resistance taken from a project library entry."""
+    resistance taken from a project library entry. ``taken``: the components whose own resistance
+    the request varies, in place of any library entry they refer to."""
     where = f"body.variables.{i}"
     element = _element_of(variable)
     override = _planning_override(variable)
@@ -1827,7 +1829,7 @@ def _resolve_variable(
         problems.append(_issue("VARIABLE_NOT_APPLICABLE", f"{where}: {message}", element))
         return None
     if isinstance(variable, PipeSpecVariable | ResistanceEntryVariable):
-        return _resolve_library_variable(i, variable, plan, project, case, applied, problems)
+        return _resolve_library_variable(i, variable, plan, project, case, applied, problems, taken)
     target = plan.target
     entry = plan.entry
     table: Mapping[str, Variable]
@@ -1954,11 +1956,14 @@ def _resolve_library_variable(
     case: Project,
     applied: AppliedScenario | None,
     problems: list[TopologyIssue],
+    taken: frozenset[str],
 ) -> _Var | None:
     """A variable on a project library entry (CLAUDE.md D22): every element that refers to the
     entry takes each value tried. An entry no element of the case uses cannot move a goal, so it
-    does not apply (400). The start is the case's value; a pipe spec that gives no roughness
-    starts at the roughness its pipes take (``_resolved_roughness``)."""
+    does not apply (400), nor does one whose every user has its own resistance varied by the
+    same request (``taken``), which each trial writes over its reference. The start is the
+    case's value; a pipe spec that gives no roughness starts at the roughness its pipes take
+    (``_resolved_roughness``)."""
     where = f"body.variables.{i}"
     target = plan.target
     entry = plan.entry
@@ -1966,12 +1971,17 @@ def _resolve_library_variable(
     assert entry is not None
     spec = isinstance(variable, PipeSpecVariable)
     what = "pipe spec" if spec else "resistance entry"
-    if not entry_users(case, _planning_override(variable)):
+    users = entry_users(case, _planning_override(variable))
+    if not users.keys() - taken:
+        why = (
+            f"every element that uses this {what} has its own resistance varied in its place"
+            if users
+            else f"no element uses this {what} in this case"
+        )
         problems.append(
             _issue(
                 "VARIABLE_NOT_APPLICABLE",
-                f"{where}: no element uses this {what} in this case, so no value of it can move "
-                "a goal",
+                f"{where}: {why}, so no value of it can move a goal",
                 None,
             )
         )
@@ -2969,8 +2979,13 @@ def prepare(request: GoalSeekRequest) -> Prepared:
         topology = exc
     not_found: list[TopologyIssue] = []
     problems: list[TopologyIssue] = []
+    taken = frozenset(
+        v.component_id
+        for v in request.variables
+        if isinstance(v, ComponentVariable) and v.field == "resistance"
+    )
     resolved = [
-        _resolve_variable(i, v, project, case, applied, not_found, problems, built)
+        _resolve_variable(i, v, project, case, applied, not_found, problems, built, taken)
         for i, v in enumerate(request.variables)
     ]
     targets = [

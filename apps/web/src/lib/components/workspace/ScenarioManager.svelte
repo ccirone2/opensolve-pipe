@@ -281,10 +281,14 @@
 		await focusCurrentHeading();
 	}
 
-	/** Show a change in Build: its scenario, then its element (a pipe opens its piping). */
+	/**
+	 * Show a change in Build: its scenario, then its element (a pipe opens its piping); a project
+	 * library entry's in the library, on that entry.
+	 */
 	async function showChange(scenarioId: string, override: Override) {
 		onclose();
 		ws.setCase(scenarioId);
+		if (ws.showEntry(override)) return;
 		const element = changeElement(store.project, override);
 		if (!element) {
 			ws.settingsOpen = true;

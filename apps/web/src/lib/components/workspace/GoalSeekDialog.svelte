@@ -34,6 +34,7 @@
 	import { goalSeekLimits } from '$lib/utils/model-rules';
 	import { componentById } from '$lib/utils/graph';
 	import { inletBore } from '$lib/utils/orifice';
+	import { targetKey } from '$lib/utils/scenarios';
 	import GoalCard from './goal-seek/GoalCard.svelte';
 	import GoalSeekResult from './goal-seek/GoalSeekResult.svelte';
 	import NewGoalForm from './goal-seek/NewGoalForm.svelte';
@@ -64,6 +65,20 @@
 			() => !!ws.goalSeekVariablePrefill && ws.goalSeekSetup.variables.length < limits.variables
 		)
 	);
+
+	/** Why a library entry's Use in goal seek opened no form: said until a variable is removed. */
+	let entryRefused = $state(
+		untrack(() => {
+			const entry = ws.goalSeekVariablePrefill;
+			if (!entry || addingVariable) return '';
+			const most = `a goal seek takes at most ${limits.variables} variables`;
+			return ws.goalSeekSetup.variables.some((v) => targetKey(v.target) === entry)
+				? `This library entry is a variable already, and ${most}.`
+				: `The library entry was not added: ${most}. Remove one first.`;
+		})
+	);
+	// Used once: a later Add variable opens on the first choice, not on that entry.
+	if (untrack(() => entryRefused)) ws.goalSeekVariablePrefill = null;
 
 	const problems = $derived(runProblems(setup, ws.project, store.calculating, ws.displayUnits));
 	const reason = $derived(running ? '' : (problems[0] ?? ''));
@@ -100,6 +115,11 @@
 
 	// The live region: the start and the outcome of a run while the dialog is open.
 	let announcement = $state('');
+	// Said once the region is there: a region drawn with its words is not read out.
+	$effect(() => {
+		const refused = untrack(() => entryRefused);
+		if (refused) void tick().then(() => (announcement = refused));
+	});
 	let lastStatus: string | undefined = untrack(() => store.goalSeek?.status);
 	let focusResult = false;
 	$effect.pre(() => {
@@ -208,6 +228,7 @@
 
 	async function removeVariable(variable: VariableDraft) {
 		setVariables(setup.variables.filter((v) => variableKey(v) !== variableKey(variable)));
+		entryRefused = '';
 		await tick();
 		addVariableButton?.focus();
 	}
@@ -332,6 +353,9 @@
 						>
 					{/if}
 				</div>
+				{#if entryRefused}
+					<p class="text-sm text-amber-900">{entryRefused}</p>
+				{/if}
 				{#each setup.variables as variable, i (variableKey(variable))}
 					<VariableCard
 						{variable}

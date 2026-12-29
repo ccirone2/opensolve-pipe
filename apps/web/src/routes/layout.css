@@ -193,25 +193,53 @@
 			@apply mb-0! flex min-h-ctl items-center self-stretch rounded-l-md border border-r-0 border-slate-300 bg-slate-100 px-2 leading-tight font-medium wrap-anywhere text-slate-800 transition-colors motion-reduce:transition-none;
 		}
 
-		.field > :nth-child(2):is(.input, select, [role='radiogroup']),
+		.field > :nth-child(2):is(.input, select),
 		.field > :nth-child(2) :is(.input, select) {
 			@apply rounded-l-none;
+		}
+
+		/* A segmented choice rounds itself with a utility, which wins over this layer. */
+		.field > :nth-child(2)[role='radiogroup'] {
+			@apply rounded-l-none!;
 		}
 
 		.field:not(:has(> [role='group'])):hover > .label {
 			@apply bg-slate-200;
 		}
 
-		.field:not(:has(> [role='group'])):focus-within > .label {
-			@apply border-blue-600 bg-blue-50 text-blue-800;
-		}
-
+		/* In this order: a changed field in use is blue, a refused one red, whatever else it is. */
 		.field:not(:has(> [role='group'])):has(.border-teal-600) > .label {
 			@apply border-teal-600 bg-teal-50 text-teal-900;
 		}
 
+		.field:not(:has(> [role='group'])):focus-within > .label {
+			@apply border-blue-600 bg-blue-50 text-blue-800;
+		}
+
 		.field:not(:has(> [role='group'])):has([aria-invalid='true']) > .label {
 			@apply border-red-600 bg-red-50 text-red-800;
+		}
+	}
+
+	/*
+	 * A phone's form (a 368 to 411 px screen): the prompt and the padding give the value the room of
+	 * "0.000486047", a roughness of six figures in inches, beside its unit box.
+	 */
+	@container (min-width: 21rem) and (max-width: 23.7rem) {
+		.field {
+			grid-template-columns: minmax(8rem, 9.25rem) minmax(0, 1fr);
+		}
+
+		.field .input {
+			@apply px-2;
+		}
+
+		.field:not(:has(> [role='group'])) > .label {
+			@apply px-1.5;
+		}
+
+		.field [data-unit] {
+			@apply min-w-16! px-1.5!;
 		}
 	}
 

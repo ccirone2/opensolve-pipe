@@ -119,11 +119,11 @@ export function anyHeadCurve(openHead = FAR_OPEN_HEAD): SystemCurveResponse {
 			npshAvailable: null,
 			reason: 'below_floor',
 			componentIds: ['K1'],
-			assignedFlowNodeIds: [],
+			assignedFlowNodeIds: ['D1'],
 			limitFlow: foot.flow,
 			passedFlow: 0,
 			message:
-				"no steady state carries this flow: every way from the pump's suction to its discharge, through the network or a reservoir or reference node, passes check valve 'K1', which passes no flow that way (a check valve passes no reverse flow), and the pump must pass at least 0.953924 m³/s"
+				"no steady state carries this flow: every way from the pump's suction to its discharge, through the network or a reservoir or reference node, passes check valve 'K1', which passes no flow that way (a check valve passes no reverse flow), and with the flows of assigned-flow node(s) 'D1', which take or supply their flows whatever the pressure, the pump must pass at least 0.953924 m³/s"
 		});
 	}
 	Object.assign(foot, {
@@ -153,11 +153,11 @@ export function anyRiseSystem(openHead = FAR_OPEN_HEAD): PumpGroupCurveResponse 
 			converged: false,
 			reason: 'below_floor',
 			componentIds: ['K1'],
-			assignedFlowNodeIds: [],
+			assignedFlowNodeIds: ['D1'],
 			limitFlow: duty.flow,
 			passedFlow: 0,
 			message:
-				"no steady state carries this flow: every way from the station's inlet to its outlet, through the network or a reservoir or reference node, passes check valve 'K1', which passes no flow that way (a check valve passes no reverse flow), and the station must pass at least 5.67812 m³/s"
+				"no steady state carries this flow: every way from the station's inlet to its outlet, through the network or a reservoir or reference node, passes check valve 'K1', which passes no flow that way (a check valve passes no reverse flow), and with the flows of assigned-flow node(s) 'D1', which take or supply their flows whatever the pressure, the station must pass at least 5.67812 m³/s"
 		});
 	}
 	const words = `the rise across the station is undetermined: at this flow, both the flow limit and its floor, any rise across the station holds: throttled, FCV 'F2' (passing exactly its setpoint flow) could hold any rise across the station at or above ${Number(openHead.toPrecision(6))} m, and closed, check valve 'K1' (passing no flow, with it open at zero flow) any at or below it (an FCV passes neither reverse flow nor more than its setpoint; a check valve passes no reverse flow), and no reservoir or reference node fixes the pressure between them and the station`;

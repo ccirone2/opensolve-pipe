@@ -787,13 +787,15 @@ export function libraryOverrideFields(
  * One value goal seek may vary on a target type (`x-goal-variables`): the schema whose property
  * bounds the number, the camelCase path from the target to the number (a resistance's is
  * ['resistance', 'value']: it varies one flow coefficient), its search scale, and for a
- * resistance the coefficients it may be varied as.
+ * resistance the coefficients it may be varied as; `lowerAbove`, a number its field admits that
+ * the lower bound must be above (0, for a roughness on its log scale).
  */
 export interface GoalVariableField {
 	schema: string;
 	path: readonly string[];
 	scale: 'linear' | 'log';
 	coefficients: readonly string[];
+	lowerAbove?: number;
 }
 
 const GOAL_SEEK_REQUEST = schema('GoalSeekRequest');
@@ -817,7 +819,8 @@ export const GOAL_VARIABLE_FIELDS: Readonly<
 			if (
 				!isRecord(entry) ||
 				typeof entry.schema !== 'string' ||
-				(entry.scale !== 'linear' && entry.scale !== 'log')
+				(entry.scale !== 'linear' && entry.scale !== 'log') ||
+				(entry.lowerAbove !== undefined && typeof entry.lowerAbove !== 'number')
 			) {
 				throw new Error(`openapi.json: x-goal-variables.${target}.${name}`);
 			}
@@ -829,7 +832,8 @@ export const GOAL_VARIABLE_FIELDS: Readonly<
 				coefficients:
 					entry.coefficients === undefined
 						? []
-						: stringList(entry.coefficients, `x-goal-variables.${target}.${name}.coefficients`)
+						: stringList(entry.coefficients, `x-goal-variables.${target}.${name}.coefficients`),
+				...(entry.lowerAbove === undefined ? {} : { lowerAbove: entry.lowerAbove })
 			};
 		}
 	}

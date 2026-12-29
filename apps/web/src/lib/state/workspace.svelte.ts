@@ -436,6 +436,15 @@ export class Workspace {
 		this.libraryOpen = true;
 	}
 
+	/** Open the library on the entry a scenario's change is of; false for a change of an element. */
+	showEntry(change: Override): boolean {
+		if (change.kind === 'pipeSpec') this.openLibrary({ list: 'pipe', show: change.specId });
+		else if (change.kind === 'resistanceEntry')
+			this.openLibrary({ list: 'resistance', show: change.resistanceId });
+		else return false;
+		return true;
+	}
+
 	closeLibrary(): void {
 		this.libraryOpen = false;
 		this.libraryFocus = null;

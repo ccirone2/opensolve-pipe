@@ -43,7 +43,8 @@ import {
 	valveStateLabel,
 	type ElementRef
 } from './results';
-import { overridesOf, scenariosOf } from './scenarios';
+import { entryChangeElements, isEntryChange } from './project-library';
+import { caseProject, overridesOf, scenariosOf } from './scenarios';
 import { formatNumber, type LabelOptions, type UnitCategory } from './units';
 
 /** What a comparison row shows. */
@@ -599,6 +600,26 @@ export function rowElement(project: Project, row: CompareRow): ElementRef | null
 /** At most this many default rows. */
 export const DEFAULT_ROW_LIMIT = 40;
 
+/** What Compare shows by default of an element a scenario changes (none: deleted, or a kind without). */
+function changedRows(project: Project, id: string): CompareRow[] {
+	const of = (...quantities: Quantity[]) =>
+		quantities.map((quantity) => ({ quantity, elementId: id }));
+	switch (componentById(project, id)?.type) {
+		case 'valve':
+			return of('valveFlow', 'valveState');
+		case 'relief_valve':
+			return of('reliefFlow', 'reliefState');
+		case 'equipment':
+			return of('equipmentFlow', 'equipmentPressureLoss');
+		case 'orifice':
+			return of('orificeFlow', 'orificePressureLoss');
+		case 'reservoir':
+		case 'reference_node':
+			return of('boundaryOutflow');
+	}
+	return connectionById(project, id) ? of('linkFlow', 'linkHeadLoss') : [];
+}
+
 /**
  * The default rows (proposal §6.12): the network's status; each pump's flow and head, its NPSH
  * margin ratio where the base case has an NPSH margin (the ratio in the margin's place, the owner's
@@ -607,7 +628,9 @@ export const DEFAULT_ROW_LIMIT = 40;
  * speed; each relief valve's flow, state and inlet pressure (proposal pressure-relief-valve.md
  * decision 20); each element a scenario changes (a valve's flow and state, an equipment item's flow and
  * pressure loss, an orifice plate's flow and permanent loss, a reservoir's or reference node's
- * outflow, a pipe's connection flow and head loss, the fluid's density and vapor pressure); each assigned-flow node's pressure; the lowest
+ * outflow, a pipe's connection flow and head loss, the fluid's density and vapor pressure; for a
+ * project library entry's change, of each element that uses the entry in that case); each
+ * assigned-flow node's pressure; the lowest
  * pressure and the highest velocity.
  * Pumps, relief valves and changed elements first, at most 40.
  */
@@ -643,41 +666,16 @@ export function defaultRows(
 			{ quantity: 'reliefInletPressure', elementId: id }
 		);
 	}
-	for (const o of changes) {
-		if (o.kind === 'component') {
-			const component = componentById(project, o.componentId);
-			if (component?.type === 'valve') {
-				rows.push(
-					{ quantity: 'valveFlow', elementId: o.componentId },
-					{ quantity: 'valveState', elementId: o.componentId }
-				);
-			} else if (component?.type === 'relief_valve') {
-				rows.push(
-					{ quantity: 'reliefFlow', elementId: o.componentId },
-					{ quantity: 'reliefState', elementId: o.componentId }
-				);
-			} else if (component?.type === 'equipment') {
-				rows.push(
-					{ quantity: 'equipmentFlow', elementId: o.componentId },
-					{ quantity: 'equipmentPressureLoss', elementId: o.componentId }
-				);
-			} else if (component?.type === 'orifice') {
-				rows.push(
-					{ quantity: 'orificeFlow', elementId: o.componentId },
-					{ quantity: 'orificePressureLoss', elementId: o.componentId }
-				);
-			} else if (component?.type === 'reservoir' || component?.type === 'reference_node') {
-				rows.push({ quantity: 'boundaryOutflow', elementId: o.componentId });
-			}
-		} else if (o.kind === 'pipe') {
-			if (connectionById(project, o.connectionId)) {
-				rows.push(
-					{ quantity: 'linkFlow', elementId: o.connectionId },
-					{ quantity: 'linkHeadLoss', elementId: o.connectionId }
-				);
-			}
-		} else {
-			rows.push({ quantity: 'fluidDensity' }, { quantity: 'fluidVaporPressure' });
+	for (const scenario of scenariosOf(project)) {
+		const own = overridesOf(scenario);
+		// An entry's change is one of every element that uses the entry in that case (D22).
+		const inCase = own.some(isEntryChange) ? caseProject(project, scenario.id) : project;
+		for (const o of own) {
+			if (o.kind === 'component') rows.push(...changedRows(project, o.componentId));
+			else if (o.kind === 'pipe') rows.push(...changedRows(project, o.connectionId));
+			else if (isEntryChange(o)) {
+				for (const id of entryChangeElements(inCase, o)) rows.push(...changedRows(project, id));
+			} else rows.push({ quantity: 'fluidDensity' }, { quantity: 'fluidVaporPressure' });
 		}
 	}
 	for (const component of project.components) {

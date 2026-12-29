@@ -14,6 +14,7 @@ import type {
 	BoundaryResult,
 	EquipmentRating,
 	Flag,
+	Override,
 	OverrideResult,
 	Project,
 	PumpGroupCurveResponse
@@ -1597,6 +1598,15 @@ function ratingCell(value: Record<string, unknown>, u: ExportContext['units']): 
 	return `${part(value.pressureLoss, 'pressure')} at ${part(value.flow, 'flow')}, ${part(value.density, 'density')}`;
 }
 
+/** A resistance entry's coefficient, every number exact: "Kv 650.25", "K 0.81234 at 75.125 mm". */
+function coefficientCell(value: Record<string, unknown>, u: ExportContext['units']): string {
+	const bore = value.referenceDiameter;
+	return (
+		`${String(value.kind)} ${String(value.value)}` +
+		(typeof bore === 'number' ? ` at ${u.value(bore, 'diameter')} ${u.label('diameter')}` : '')
+	);
+}
+
 /**
  * A whole relief valve capacity as text in the file's units, every number exact: "API 526 J
  * (0.00083032092 m²), Kd 0.65 (preliminary)", "API 520 effective area 447.0709 mm², Kd 0.65
@@ -1740,6 +1750,22 @@ export function projectLibraryTable(ctx: ExportContext): SheetSpec | null {
 	);
 }
 
+/** The id of what a change is made to: a component, a connection or a project library entry. */
+function changedId(o: Override): string | null {
+	switch (o.kind) {
+		case 'component':
+			return o.componentId;
+		case 'pipe':
+			return o.connectionId;
+		case 'pipeSpec':
+			return o.specId;
+		case 'resistanceEntry':
+			return o.resistanceId;
+		default:
+			return null;
+	}
+}
+
 /** Scenario changes (§2.6): the overrides the server applied, from its record. */
 export function scenarioChangesTable(ctx: ExportContext): SheetSpec {
 	const u = ctx.units;
@@ -1790,11 +1816,13 @@ export function scenarioChangesTable(ctx: ExportContext): SheetSpec {
 					if (value === null || value === undefined) {
 						return resistance
 							? 'Default'
-							: coefficient
-								? ISO_COEFFICIENT_TEXT
-								: overpressure
-									? asmeRuleWords()
-									: null;
+							: o.kind === 'pipeSpec' && o.field === 'roughness'
+								? "Default (the material's cited roughness)"
+								: coefficient
+									? ISO_COEFFICIENT_TEXT
+									: overpressure
+										? asmeRuleWords()
+										: null;
 					}
 					if (resistance) {
 						// A project library entry by its id and name in the case solved (exact text).
@@ -1806,6 +1834,13 @@ export function scenarioChangesTable(ctx: ExportContext): SheetSpec {
 						}
 						if (isRecord(value)) return `${String(value.kind)} ${String(value.value)}`;
 						return String(value);
+					}
+					if (o.kind === 'resistanceEntry') {
+						// Exact, with its kind: the value in the kind the entry has in the case solved, the
+						// whole coefficient in its own.
+						if (isRecord(value)) return coefficientCell(value, u);
+						const kind = resistanceEntryOf(solvedAs, o.resistanceId)?.kind;
+						return kind ? `${kind} ${String(value)}` : String(value);
 					}
 					if (o.kind === 'component' && o.field === 'rating') {
 						return isRecord(value) ? ratingCell(value, u) : String(value);
@@ -1838,7 +1873,7 @@ export function scenarioChangesTable(ctx: ExportContext): SheetSpec {
 				yield [
 					record.index + 1,
 					changeTargetLabel(c.names, o),
-					o.kind === 'component' ? o.componentId : o.kind === 'pipe' ? o.connectionId : null,
+					changedId(o),
 					o.kind === 'pipe' ? o.pipeIndex + 1 : null,
 					changeFieldLabel(solvedAs, o),
 					o.field,

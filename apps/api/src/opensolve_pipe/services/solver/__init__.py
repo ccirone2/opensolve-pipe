@@ -72,7 +72,8 @@ def solve_project(project: Project, options: SolveOptions | None = None) -> Solv
         tolerance=solver_options.tolerance,
         max_iterations=solver_options.max_iterations,
     )
-    state = _with_design_checks(project, build_solved_state(built, outer, p_atm, p_atm_source))
+    solved = build_solved_state(built, outer, p_atm, p_atm_source, solver_options.tolerance)
+    state = _with_design_checks(project, solved)
     if options is None or not options.include_system_curve or not state.converged:
         return state
     running = [pid for pid, pr in state.pump_results.items() if pr.status == "running"]

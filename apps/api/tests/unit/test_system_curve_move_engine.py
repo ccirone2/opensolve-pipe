@@ -13,7 +13,7 @@ moving part bounds the move. ``_lower_may_hold`` leaves a pocket put unless an e
 switch drags it, restores a PRV (PSV) held at zero flow against an anchored side, reopens relief
 valves (their rule is the check valve's, relative), and starts the cut's elements closed.
 ``_close_cut`` decides with ``_anchored``. A guarded switch keeps its head
-(``KeptSwitch``), and a pump group's duty that holds above it is evidence of the segment.
+(``KeptSwitch``), and a pump group's duty that holds above it is another steady state.
 
 Each new vertical asserts the open head in closed form and is pinned by /solve with the pump on a
 steep curve through the limit flow: 1 m below the foot no steady state carries the flow, 100 m
@@ -1466,15 +1466,17 @@ def prv_closed_loop() -> Project:
     return _net(comps, conns)
 
 
-def _kept_words(rise: float, name: str, duty: float, flow: float, way: str = "up") -> str:
-    """The system duty check of a duty beyond the point's rise (above it, ``way`` 'up'; below,
-    'down'), the valve kept at its switch."""
+def _kept_words(rise: float, name: str, duty: float, flow: float, side: str = "above") -> str:
+    """The system duty check of a duty beyond the point's rise (``side``), the valve kept at its
+    switch: it claims the two steady states it shows, the point and the case's solve, and no rise
+    between them (method 1.6.8; CLAUDE.md D10)."""
     return (
         f"the rest of the network with the station's flow {flow:.6g} m³/s forced from S to D "
         f"needs a rise of {rise:.6g} m with {name} open at its switch, against the solve's "
-        f"{duty:.6g} m (more than 0.5 % or 0.01 m apart): a control at its switch: heads from the "
-        f"curve's {way} to at least the duty's hold, so the rest of the network has more than one "
-        "steady state at this flow; the group system curve shows the one with the valve open"
+        f"{duty:.6g} m (more than 0.5 % or 0.01 m apart): a control at its switch: the solve's "
+        f"rise lies {side} the curve's, where the valve, throttled, could hold others, so the rest "
+        "of the network has more than one steady state at this flow, these two shown and the rises "
+        "between them not; the group system curve shows the one with the valve open"
     )
 
 
@@ -1485,7 +1487,7 @@ def test_a_duty_above_a_psv_kept_at_its_switch_is_evidence_of_the_segment() -> N
     VS lets the suction fall, but CV opens once T3 falls below R1's 10 m, so only rises up to
     30 + 2 h(0.02, 10 m) hold: 1.6.6 claimed every rise above the open one (an over-claim, pinned
     10 m past the top), which the guard now refuses. The duty, 15 m, holds above the kept rise:
-    evidence of the segment, and the check says so (the decided words), not that the rest has
+    another steady state, and the check says so (the decided words), not that the rest has
     one steady state."""
     net = psv_loop()
     state = solve_project(net, SolveOptions(include_system_curve=False))
@@ -1548,7 +1550,7 @@ def test_a_duty_below_an_fcv_kept_at_its_switch_is_evidence_of_the_segment() -> 
     active (throttled) and VD open. The duty's point keeps the head with V1 open at its switch,
     20 + 2 h(0.02, 10 m) − 2 h(0.005, 10 m) (``test_a_switch_whose_heads_lie_below_is_guarded_the_
     other_way``), and the duty's 15 m lies below it, inside the segment VD bounds (about 8.8 m):
-    the check says that heads from the curve's down to at least the duty's hold, and does not
+    the check says that the solve's rise is a steady state below the curve's, and does not
     agree (1.6.6 agreed on a vertical part, the 'upper' bound)."""
     net = fcv_drain()
     state = solve_project(net, SolveOptions(include_system_curve=False))
@@ -1566,7 +1568,7 @@ def test_a_duty_below_an_fcv_kept_at_its_switch_is_evidence_of_the_segment() -> 
     assert check is not None
     assert not check.agrees
     assert check.message == _kept_words(
-        point.head, "FCV 'V1'", group.duty.head, group.duty.flow, "down"
+        point.head, "FCV 'V1'", group.duty.head, group.duty.flow, "below"
     )
 
 
@@ -1614,7 +1616,7 @@ def test_a_check_the_kept_switch_decides_solves_no_first_start(
     check = group.system_duty_check
     assert check is not None
     assert not check.agrees
-    assert ": a control at its switch: heads from the curve's " in check.message
+    assert ": a control at its switch: the solve's rise lies " in check.message
 
 
 def test_the_group_methods_count_only_the_curves_points_solves_left_out(
@@ -1649,7 +1651,7 @@ def test_the_group_methods_count_only_the_curves_points_solves_left_out(
     group = group_system_curve(_beside_a_tie(psv_loop()), ["PU"], flow_max=0.048, num_points=3)
     check = group.system_duty_check
     assert check is not None
-    assert ": a control at its switch: heads from the curve's up to" in check.message  # premise
+    assert ": a control at its switch: the solve's rise lies above" in check.message  # premise
     assert sum(left_out) > 0  # the premise: the allowance is spent
     assert outside == ["aside"]  # the duty's point alone, outside the curve's allowance
     [item] = [i for i in group.methods.items if "search for a first crossing" in i]

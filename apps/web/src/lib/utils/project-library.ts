@@ -526,6 +526,28 @@ export function resistanceUsers(project: Project, entryId: string): LibraryUser[
 	return [...users, ...scenarioUsers(project, (o) => changeUsesEntry(o, entryId))];
 }
 
+/** Whether a scenario's change sets a project library entry's own value. */
+export function isEntryChange(o: Override): boolean {
+	return o.kind === 'pipeSpec' || o.kind === 'resistanceEntry';
+}
+
+/**
+ * The ids of the components and connections of the case `project` that use the entry a scenario's
+ * change `o` sets a value of; none for a change of an element's own value.
+ */
+export function entryChangeElements(project: Project, o: Override): string[] {
+	const users =
+		o.kind === 'pipeSpec'
+			? pipeSpecUsers(project, o.specId)
+			: o.kind === 'resistanceEntry'
+				? resistanceUsers(project, o.resistanceId)
+				: [];
+	const ids = users.flatMap((u) =>
+		u.kind === 'valve' ? [u.componentId] : u.kind === 'scenario' ? [] : [u.connectionId]
+	);
+	return [...new Set(ids)];
+}
+
 /** "Tank → Pump": a connection's ends by name (ids where the project has no such component). */
 function pipingName(project: Project, connectionId: string): string {
 	const connection = connectionById(project, connectionId);

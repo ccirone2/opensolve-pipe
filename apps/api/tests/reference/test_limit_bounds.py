@@ -39,8 +39,9 @@ reaches PU's suction through a PRV VP; PU feeds a demand D1 equal to the supply 
 beside an FCV V1 from a tank R0 (40 m). The floor and the limit are both Q0 = 0.021 m³/s (CVa
 and V1 pass nothing back), so every steady state has PU at Q0; the heads that hold there are H ≥
 H_low = 15.299 m, VP active at its setting at the bottom: bounded below, so not every head
-holds and the point claims no 'both'; heads below the solve's hold too, so it claims no 'lower'
-either, and keeps its head, H_kept = 21.763 m (CVa, V1 and VP open). Grid points below Q0 are
+holds and the point claims no 'both', and keeps the head its solve finds, which must be one of
+those (which one is the solver's path, pinned as such by ``tests/unit/test_limit_point_path.py``,
+never here). H_kept = 21.763 m is the one with CVa, V1 and VP all open. Grid points below Q0 are
 below_floor (CVa, S1), above it beyond_limit (V1, D1). Pinned by /solve: at H_kept − 2 m, − 4 m,
 H_low + 1 m and H_kept + 10 m PU runs at (Q0, H_t); at H_low − 1 m and H_kept − 10 m no steady
 state exists and the solve does not converge.
@@ -61,7 +62,8 @@ unset, SkylakeX here, and Haswell) with the same verdicts, heads within 10⁻¹�
 - BoundedBelow, 4: the suction's closure gives no floor (s − c < 0), so the grid points below Q0
   are not_converged ("no reservoir or reference node reaches assigned-flow node 'S1'", or the
   supply and the forced flow meeting in a part no reservoir reaches); its limit point and the grid
-  point at Q0 keep H_kept (to 10⁻¹⁴ m), the answer this slice must keep (a guard).
+  point at Q0 keep H_kept (to 10⁻¹⁴ m), a head on the ray, the answer this slice must keep (a
+  guard).
 
 The 18 that pass there are the pins and the own solves through /solve, which the slice does not
 change, BoundedBelow's limit point (the guard) and the closed forms' self-check.
@@ -213,6 +215,19 @@ def with_a_head_failures(point: dict[str, Any], want: float) -> list[str]:
     failures = []
     if not head_ok(point.get("head"), want):
         failures.append(f"head {point.get('head')!r} vs the closed form {want!r}")
+    got = {k: point.get(k, "missing") for k in WITH_A_HEAD}
+    if got != WITH_A_HEAD:
+        failures.append(f"{got}")
+    return [f"Q {point.get('flow')!r}: {f}" for f in failures]
+
+
+def on_the_ray_failures(point: dict[str, Any], low: float) -> list[str]:
+    """A point with a head where every head from ``low`` up holds: its head is one of them (at
+    ``low`` itself within D6), with none of the why-fields. Which one is not the closed form's."""
+    head = point.get("head")
+    failures = []
+    if head is None or not (head >= low or head_ok(head, low)):
+        failures.append(f"head {head!r} is not on the ray from {low!r}")
     got = {k: point.get(k, "missing") for k in WITH_A_HEAD}
     if got != WITH_A_HEAD:
         failures.append(f"{got}")
@@ -679,12 +694,13 @@ def bounded_grid_failures(points: list[dict[str, Any]], net: lb.BoundedBelow) ->
 
 
 @pytest.mark.parametrize("order", ORDERS)
-def test_bounded_below_limit_point_keeps_its_head(api: Api, order: dl.Order) -> None:
+def test_bounded_below_limit_point_has_a_head_that_holds(api: Api, order: dl.Order) -> None:
     """The default range: Q0 = 0.021 m³/s, the floor and the limit, lies between the grid flows
     0.0204 and 0.0216, so limitPoints holds one point, at Q0. The heads that hold there are H ≥
-    H_low = 15.299 m only (VP reaches its setting), so no 'both' may be claimed, and heads below
-    the solved one hold, so no 'lower' either: the point keeps the head its solve finds,
-    H_kept = 21.763 m (CVa, V1 and VP open; closed form), with none of the why-fields."""
+    H_low = 15.299 m only (VP reaches its setting), so no 'both' may be claimed: the point keeps
+    the head its solve finds (D10), with none of the why-fields. The closed form is the ray: that
+    head is on it, whichever it is, and /solve with PU on a steep curve through (Q0, that head)
+    runs there."""
     net = lb.BoundedBelow()
     assert net.kept_head() - net.low_head() > 5.0
     response = api.curve(net.project(order=order))
@@ -694,7 +710,10 @@ def test_bounded_below_limit_point_keeps_its_head(api: Api, order: dl.Order) -> 
     failures = []
     if not (flow_ok(at["flow"], net.q0) and flows[k - 1] < at["flow"] < flows[k]):
         failures.append(f"limit point flow {at['flow']!r} vs {net.q0!r}")
-    failures += with_a_head_failures(at, net.kept_head())
+    failures += on_the_ray_failures(at, net.low_head())
+    assert not failures, "\n".join(failures)
+    state = api.solve(net.project(duty_curve=dl.pin_curve(net.q0, at["head"]), order=order))
+    failures = pump_at(state, net.q0, at["head"])
     assert not failures, "\n".join(failures)
 
 
@@ -717,9 +736,11 @@ def test_bounded_below_grid_is_below_the_floor_and_beyond_the_limit(
 
 
 @pytest.mark.parametrize("order", ORDERS)
-def test_bounded_below_grid_point_on_the_limit_keeps_its_head(api: Api, order: dl.Order) -> None:
-    """Five points from 0 to 2 Q0, whose middle point is Q0 exactly: that grid point keeps
-    H_kept too (no 'both', no one-sided claim), so limitPoints is empty; the others are
+def test_bounded_below_grid_point_on_the_limit_has_a_head_that_holds(
+    api: Api, order: dl.Order
+) -> None:
+    """Five points from 0 to 2 Q0, whose middle point is Q0 exactly: that grid point has a head
+    on the ray too (no 'both', no one-sided claim), so limitPoints is empty; the others are
     below_floor and beyond_limit."""
     net = lb.BoundedBelow()
     q0 = net.q0
@@ -729,7 +750,7 @@ def test_bounded_below_grid_point_on_the_limit_keeps_its_head(api: Api, order: d
     check_grid(points, 0.0, 2.0 * q0, 5)
     assert points[2]["flow"] == q0
     assert response["limitPoints"] == []
-    failures = with_a_head_failures(points[2], net.kept_head())
+    failures = on_the_ray_failures(points[2], net.low_head())
     failures += bounded_grid_failures([p for i, p in enumerate(points) if i != 2], net)
     assert not failures, "\n".join(failures)
 

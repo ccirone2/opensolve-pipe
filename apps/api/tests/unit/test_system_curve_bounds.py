@@ -33,6 +33,7 @@ import os
 import subprocess
 import sys
 import time
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,53 @@ def test_grid_flows_beyond_the_least_cut_say_so() -> None:
 
 P_PR = 100_000.0
 """Pa: the PRV PR's setting (test input), 10.2 m of the helpers' fluid at z = 0."""
+
+
+def _floor_of_zero(setpoint: float) -> Project:
+    """R1 (10 m) -> TA (AF1, 0.01 m³/s out) -> TB (AF2, 0.02 m³/s out) -> PU -> TC (AF3, 0.01
+    m³/s out), fed beside the pump by R2 (20 m) through the FCV F1 (``setpoint``). The least
+    forced flow is AF3's demand less what F1 can pass."""
+    comps = [
+        reservoir("R1", level=10.0),
+        tee("TA"),
+        assigned_flow("AF1", 0.01),
+        tee("TB"),
+        assigned_flow("AF2", 0.02),
+        pump(),
+        tee("TC"),
+        assigned_flow("AF3", 0.01),
+        valve("F1", "fcv", setpoint=setpoint),
+        reservoir("R2", level=20.0),
+    ]
+    ends = [
+        (("R1", "port_1"), ("TA", "run_inlet")),
+        (("TA", "branch"), ("AF1", "port_1")),
+        (("TA", "run_outlet"), ("TB", "run_inlet")),
+        (("TB", "branch"), ("AF2", "port_1")),
+        (("TB", "run_outlet"), ("PU", "suction")),
+        (("PU", "discharge"), ("TC", "run_inlet")),
+        (("TC", "branch"), ("AF3", "port_1")),
+        (("R2", "port_1"), ("F1", "inlet")),
+        (("F1", "outlet"), ("TC", "run_outlet")),
+    ]
+    return project(comps, [connection(f"L{i}", a, b, length=10.0) for i, (a, b) in enumerate(ends)])
+
+
+def test_no_floor_is_left_by_rounding_where_the_exact_one_is_zero() -> None:
+    """F1 passes AF3's whole demand, 0.01 − 0.01 = 0 m³/s: no floor. In doubles the cut's sum
+    goes by way of (0.01 + 0.02 + 0.01) − (0.01 + 0.02), 1.7e-18 m³/s above 0.01, and 1.6.2 to
+    1.6.7 kept that as a floor, so that a point at zero flow was read as one at the floor. Where F1
+    passes less than the demand by one unit in the last place, the exact floor is above zero and
+    the floor stays, on F1."""
+    total, outside = math.fsum([0.01, 0.02, 0.01]), math.fsum([0.01, 0.02])
+    assert (total - outside) - 0.01 > 0.0  # the premise: the float sum is not zero
+    assert _bounds(_floor_of_zero(0.01)).floor is None
+    less = math.nextafter(0.01, 0.0)
+    assert Fraction(0.01) - Fraction(less) > 0
+    floor = _bounds(_floor_of_zero(less)).floor
+    assert floor is not None
+    assert floor.flow > 0.0
+    assert _elements(floor) == [("F1", less)]
 
 
 def _fcv_floor_behind_a_prv() -> Project:

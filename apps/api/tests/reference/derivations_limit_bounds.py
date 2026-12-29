@@ -166,19 +166,20 @@ h_La(Q0), h_set,VP(Q0)] (H_R1 − h_La below the setting), and the heads across 
 each with EGL(TD) = H_R0 + max(0, H − H_kept) and EGL(TS) = H_R1 + max(0, H_kept − H), VP active
 only at H_low. Below H_low none holds at Q0, and Q0 is the only flow any steady state has. So the
 floor's side is bounded: not every head holds, and the point is no 'both' (proposal §6.2 B1-4:
-"the refusal reference case is a truly bounded network"). Nor may it claim 'lower' from the head
-its solve finds, since heads below that hold down to H_low (D10, 1.6.3: no claim where a lower
-head may hold too), nor 'upper', since every head above holds (V1 closes). So the point keeps the
-one head its solve finds (D10: "a point with no claim keeps the head its solve found"): from the
-network's initial state that solve ends with CVa and V1 open at zero flow and VP open (measured
-at the slice's base, on both OpenBLAS kernels and in both component orders), the head
+"the refusal reference case is a truly bounded network"). Nor may it claim 'upper', since every head
+above holds (V1 closes), nor 'lower' from a head above H_low, since heads below that hold down to
+H_low (D10, 1.6.3: no claim where a lower head may hold too). So the point keeps the one head its
+solve finds (D10: "a point with no claim keeps the head its solve found"), and the closed form says
+of it only that it lies on the ray, H ≥ H_low: which head of the ray a solve lands on is its path,
+not the network's. (The API has no claim for a foot below the solved head, and the proposal leaves
+that to later slices.) One head of the ray, a mark for the pins below, is the one with CVa and V1
+open at zero flow and VP open,
 
     H_kept = H_R0 − H_R1 + h_La(Q0) + h_L1(Q0) + h_L2(Q0)               (``BoundedBelow.kept_head``)
 
-= 20 m + 3 h(Q0, 10 m) here, H_kept − H_low = h_set,VP(Q0) + h_La(Q0) − H_R1 = 6.5 m. (The whole
-truth is the ray from H_low; the API has no claim for a foot below the solved head, and the
-proposal leaves that to later slices.) Grid points: below Q0 below_floor (CVa, S1, limitFlow Q0,
-passedFlow 0); above Q0 beyond_limit (V1, D1, limitFlow Q0, passedFlow 0).
+= 20 m + 3 h(Q0, 10 m) here, H_kept − H_low = h_set,VP(Q0) + h_La(Q0) − H_R1 = 6.5 m. Grid points:
+below Q0 below_floor (CVa, S1, limitFlow Q0, passedFlow 0); above Q0 beyond_limit (V1, D1, limitFlow
+Q0, passedFlow 0).
 
 The pins (``pin_curve``; proposal §6.1: "each new vertical is pinned by a /solve on a steep curve"),
 the curves the derivations of slice B-engine use (``derivations_limit_verticals``): PU on a straight

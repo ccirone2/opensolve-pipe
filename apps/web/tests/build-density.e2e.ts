@@ -21,7 +21,7 @@ import {
 	type EnteredValues
 } from '../src/lib/utils/factory';
 import { canonicalJson } from '../src/lib/utils/json';
-import { buildPane, showPane, solve } from './support';
+import { buildPane, chooseCase, showPane, solve } from './support';
 
 /**
  * One of every kind of component, in a chain, with the values the kinds without defaults need;
@@ -489,7 +489,12 @@ async function expectReadable(page: Page, root: Locator, at: string): Promise<st
 				return {
 					label: i.labels?.[0]?.textContent?.trim() ?? i.id,
 					text,
-					room: i.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+					// Less its edges and padding (Chromium's clientWidth of an input leaves its padding out).
+					room:
+						i.getBoundingClientRect().width -
+						['borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight']
+							.map((edge) => parseFloat(style[edge as 'paddingLeft']))
+							.reduce((a, b) => a + b),
 					needs: canvas.measureText(text).width
 				};
 			});
@@ -507,7 +512,7 @@ async function expectReadable(page: Page, root: Locator, at: string): Promise<st
  * value of "1200 gpm" the room of "120".
  */
 const paneWidths = (project: string) =>
-	project === 'mobile' ? [320, 390] : [640, 800, 1024, 1280, 1920];
+	project === 'mobile' ? [320, 360, 368, 375, 390, 412] : [640, 800, 1024, 1280, 1920];
 
 test("a pump's manufacturer data is readable at every pane width", async ({ page }, info) => {
 	const project = everyKind();
@@ -564,16 +569,14 @@ test("the project library's and the design checks' values are readable at every 
 	project.settings.units = { ...IMPERIAL_UNITS };
 	project.components.push(createComponent('reservoir', project));
 	const source = 'Test input: made up';
-	// 59.5 in, and a roughness of 0.000486047 in; on a phone 0.002 in, since the longer one does not
-	// fit the one column of any form there (its input scrolls).
-	const roughness = info.project.name === 'mobile' ? 5.08e-5 : 1.23456e-5;
+	// 59.5 in, and a roughness of 0.000486047 in, as long as six figures make it.
 	project.pipeLibrary = [
 		{
 			id: 'PS1',
 			name: 'Header',
 			materialId: 'custom',
 			innerDiameter: 1.5113,
-			roughness,
+			roughness: 1.23456e-5,
 			source
 		}
 	];
@@ -595,6 +598,10 @@ test("the project library's and the design checks' values are readable at every 
 		const library = page.getByRole('dialog', { name: 'Project library' });
 		await library.getByRole('button', { name: /^Edit/ }).click();
 		expect(await expectReadable(page, library, `${width} px, pipe spec`)).toHaveLength(4);
+		// The same value changed in a scenario, whose 2 px edge takes room of its own.
+		const bore = library.getByRole('textbox', { name: /^Roughness/ });
+		await bore.evaluate((i) => i.classList.add('border-2'));
+		await expectReadable(page, library, `${width} px, pipe spec changed in a scenario`);
 		await library.getByRole('button', { name: 'Cancel' }).click();
 		await library.getByRole('tab', { name: /^Resistances/ }).click();
 		await library.getByRole('button', { name: /^Edit/ }).click();
@@ -618,21 +625,41 @@ test('each prompt beside its control is a box joined to it, coloured by the fiel
 	// layout.css, the owner's requests of 2026-12-20: the prompt was "disconnected" from its input;
 	// a joined box was chosen, in the app's own colours. A phone stacks its fields (label above),
 	// with no box.
-	await open(page, everyKind());
+	// Of two cases: Winter sets the reservoir's level and the pump's status.
+	const project = everyKind();
+	project.scenarios = [
+		{
+			id: 'S1',
+			name: 'Winter',
+			overrides: [
+				{ kind: 'component', componentId: 'R1', field: 'liquidLevel', value: 7 },
+				{ kind: 'component', componentId: 'P1', field: 'status', value: 'off' }
+			]
+		}
+	];
+	await open(page, project);
 	await showPane(page, 'Build');
 	await jumpTo(page, 'Reservoir R1');
 	const measure = () =>
 		page.evaluate(() => {
 			const pane = document.querySelector('section[aria-label="Build"]')!;
-			return [...pane.querySelectorAll<HTMLLabelElement>('.field > label.label')]
+			return [...pane.querySelectorAll<HTMLElement>('.field > .label')]
+				.map((label) => ({
+					label,
+					// A segmented choice's prompt is a span, its control the group beside it.
+					control:
+						label instanceof HTMLLabelElement
+							? label.control
+							: label.parentElement!.querySelector<HTMLElement>(':scope > [role="radiogroup"]')
+				}))
 				.filter(
-					(l) =>
-						l.checkVisibility() &&
-						l.getBoundingClientRect().width > 0 &&
-						!!l.control?.checkVisibility()
+					({ label, control }) =>
+						label.checkVisibility() &&
+						label.getBoundingClientRect().width > 0 &&
+						!!control?.checkVisibility()
 				)
-				.map((label) => {
-					const control = label.control!;
+				.map(({ label, control: found }) => {
+					const control = found!;
 					const own = getComputedStyle(label);
 					const box = getComputedStyle(control);
 					const l = label.getBoundingClientRect();
@@ -655,7 +682,16 @@ test('each prompt beside its control is a box joined to it, coloured by the fiel
 		});
 	const rows = await measure();
 	expect(rows.length, 'prompts in the reservoir’s form').toBeGreaterThan(2);
-	for (const row of rows) {
+	await jumpTo(page, 'Pump P1');
+	await page.evaluate(() =>
+		document.querySelectorAll('section[aria-label="Build"] details').forEach((d) => {
+			(d as HTMLDetailsElement).open = true; // the manufacturer data's long prompts
+		})
+	);
+	const pumpRows = await measure();
+	expect(pumpRows.map((r) => r.text)).toContain('Status'); // a segmented choice
+	await jumpTo(page, 'Reservoir R1');
+	for (const row of [...rows, ...pumpRows]) {
 		if (!row.beside) {
 			expect.soft(row.filled, `${row.text}: stacked, no box`).toBe(false);
 			continue;
@@ -692,6 +728,26 @@ test('each prompt beside its control is a box joined to it, coloured by the fiel
 				{ message: 'Liquid level refused: the control’s red edge, not the resting edge' }
 			)
 			.toBe(true);
+		const red = (await now()).edge;
+		// Changed in the case shown, the prompt is teal as its control; in use, blue all the same;
+		// refused, both are red.
+		await level.fill('5');
+		await level.press('Tab');
+		await chooseCase(page, 'Winter (2 changes)');
+		await expect
+			.poll(async () => {
+				const r = await now();
+				return r.edge === r.controlEdge && r.edge !== rest.edge && r.edge !== red;
+			})
+			.toBe(true);
+		const teal = await now();
+		await level.focus();
+		await expect.poll(async () => (await now()).fill).not.toBe(teal.fill);
+		await level.fill('abc');
+		await level.press('Tab');
+		await expect
+			.poll(async () => [(await now()).edge, (await now()).controlEdge])
+			.toEqual([red, red]);
 	}
 
 	// Two fields side by side start at one top, even when one has a note under it: a port's size

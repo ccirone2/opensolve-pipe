@@ -18,6 +18,10 @@ import {
 	entryStart,
 	foundValueTexts,
 	keptByScenarios,
+	reservedIds,
+	runProblems,
+	variableBounds,
+	variableLapse,
 	newVariable,
 	nowText,
 	toRequest,
@@ -390,5 +394,61 @@ describe('an entry whose kind the scenario changes', () => {
 		expect(foundValueTexts(response, { ...context, caseId: 'S1' })).toEqual([
 			'Resistance entry RS1 “Gate, open” Kv 700.25'
 		]);
+	});
+});
+
+describe('an entry variable the API would refuse', () => {
+	const RS1 = { kind: 'resistanceEntry', resistanceId: 'RS1' } as const;
+	const PS1 = { kind: 'pipeSpec', specId: 'PS1' } as const;
+	const draft = (target: VariableDraft['target'], field: string, more = {}): VariableDraft => ({
+		target,
+		field,
+		lower: 0.05,
+		upper: 0.2,
+		defaults: { lower: 0.05, upper: 0.2 },
+		...more
+	});
+	/** libraryProject's elements off their entries: L1's first pipe on PS2, V1 with a Cv of its own. */
+	function off(what: 'spec' | 'fitting'): Project {
+		const project = structuredClone(libraryProject());
+		const piping = project.connections[0]!.piping;
+		if (what === 'spec') piping.pipes[0]!.specId = 'PS2';
+		else piping.fittings.splice(1, 1); // RS1 is then V1's alone
+		return project;
+	}
+
+	it('lapses once no element of the case uses the entry, and Run says so', () => {
+		const bore = draft(PS1, 'innerDiameter');
+		expect(variableLapse(libraryProject(), bore)).toBeNull();
+		expect(variableLapse(off('spec'), bore)).toBe('No element of this case uses pipe spec PS1');
+		const setup = { goals: [], variables: [bore] };
+		const removal = 'Remove the goals and variables that no longer apply.';
+		expect(runProblems(setup, off('spec'), null as never, SI_UNITS)).toContain(removal);
+		expect(runProblems(setup, libraryProject(), null as never, SI_UNITS)).not.toContain(removal);
+	});
+
+	it("lapses where every user's own resistance is varied in its place", () => {
+		const entry = draft(RS1, 'value');
+		const own = draft({ kind: 'component', componentId: 'V1' }, 'resistance', {
+			coefficient: 'Cv'
+		});
+		expect(variableLapse(off('fitting'), entry, [entry, own])).toBe(
+			'Every element that uses resistance entry RS1 has its own resistance varied in its place'
+		);
+		expect(variableLapse(off('fitting'), entry, [entry])).toBeNull();
+		// A fitting still uses it.
+		expect(variableLapse(libraryProject(), entry, [entry, own])).toBeNull();
+	});
+
+	it('takes a lower bound of a roughness above 0 only, as published (lowerAbove)', () => {
+		const rough = draft(PS1, 'roughness', { lower: 1e-6, upper: 1e-3 });
+		const { lower, upper } = variableBounds(libraryProject(), rough);
+		expect(lower.exclusiveMinimum).toBe(0);
+		expect(upper.exclusiveMinimum).toBe(1e-6);
+	});
+
+	it('reserves the ids of the entries it names, so no new entry takes a lapsed row', () => {
+		const names = { goals: [], variables: [draft(PS1, 'innerDiameter'), draft(RS1, 'value')] };
+		expect(reservedIds(names)).toEqual(['PS1', 'RS1']);
 	});
 });

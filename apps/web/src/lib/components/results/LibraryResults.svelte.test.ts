@@ -8,7 +8,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { Project, SolvedState } from '$lib/api/types';
+import { TopologyError, ValidationError, type ApiError } from '$lib/api/client';
+import type { Override, Project, SolvedState } from '$lib/api/types';
 import WorkspaceView from '$lib/components/workspace/Workspace.svelte';
 import { flag, pumpTransferSolved, response, SAMPLE_TRACE } from '$lib/testing/results';
 import { testWorkspace } from '$lib/testing/workspace';
@@ -122,5 +123,118 @@ describe('the project library in the results', () => {
 		const dialog = within(await screen.findByRole('dialog', { name: 'Project library' }));
 		expect(dialog.getByText('Not used.')).toBeInTheDocument();
 		expect(dialog.queryByRole('button', { name: /in goal seek$/ })).toBeNull();
+	});
+
+	it("marks the elements that use an entry the scenario changed, and lists the entry's change", async () => {
+		const project = withEntry();
+		const valve = project.components.find((c) => c.id === 'V1');
+		if (valve?.type === 'valve') valve.resistance = { kind: 'library', id: 'RS1' };
+		const change = {
+			kind: 'resistanceEntry',
+			resistanceId: 'RS1',
+			field: 'value',
+			value: 200
+		} as const;
+		project.scenarios = [{ id: 'S1', name: 'Winter', overrides: [change] }];
+		const scenario = {
+			id: 'S1',
+			name: 'Winter',
+			description: '',
+			overrides: [
+				{
+					index: 0,
+					override: change,
+					state: 'applied',
+					value: 200,
+					baseValue: 250,
+					unit: '',
+					message: ''
+				}
+			]
+		} as never;
+		const ws = testWorkspace(project, {
+			solver: { solve: vi.fn(() => Promise.resolve(response(pumpTransferSolved(), { scenario }))) }
+		});
+		render(WorkspaceView, { workspace: ws });
+		ws.setCase('S1');
+		await ws.solve();
+		await fireEvent.click(await results().findByRole('tab', { name: /^Valves/ }));
+		const row = results().getByRole('row', { name: /Discharge isolation valve/ });
+		expect(row).toHaveTextContent('changed');
+		ws.inspect({ kind: 'component', id: 'V1' });
+		const block = await screen.findByRole('region', { name: 'Changed by this scenario' });
+		expect(block).toHaveTextContent(
+			'Resistance entry RS1 “Gate, open” · Cv: Cv 200 (base: Cv 250)'
+		);
+		// An element that does not use the entry has none.
+		ws.inspect({ kind: 'component', id: 'R1' });
+		await tick();
+		expect(screen.queryByRole('region', { name: 'Changed by this scenario' })).toBeNull();
+	});
+
+	/** Winter with changes of two entries, one refused by the server as `error` says. */
+	async function refused(error: () => ApiError, overrides: Override[]) {
+		const project = withEntry();
+		const valve = project.components.find((c) => c.id === 'V1');
+		if (valve?.type === 'valve') valve.resistance = { kind: 'library', id: 'RS1' };
+		project.resistanceLibrary!.push({
+			id: 'RS2',
+			name: 'Strainer',
+			source: 'test input: a made-up Cv',
+			kind: 'Cv',
+			value: 90
+		});
+		project.scenarios = [{ id: 'S1', name: 'Winter', overrides }];
+		const ws = testWorkspace(project, { solver: { solve: vi.fn(() => Promise.reject(error())) } });
+		render(WorkspaceView, { workspace: ws });
+		ws.setCase('S1');
+		await ws.solve();
+		await tick();
+		return ws;
+	}
+	const cv = (resistanceId: string, value: number): Override => ({
+		kind: 'resistanceEntry',
+		resistanceId,
+		field: 'value',
+		value
+	});
+
+	it("Reset to base of an entry's refused value keeps the other entries' changes, and Show opens it", async () => {
+		const ws = await refused(
+			() =>
+				new ValidationError(
+					'made-up',
+					['body.project.scenarios.0.overrides.0.value: made-up reason'],
+					400
+				),
+			[cv('RS1', 200), cv('RS2', 80)]
+		);
+		await fireEvent.click(results().getByRole('button', { name: 'Show' }));
+		expect(ws.libraryFocus).toEqual({ list: 'resistance', show: 'RS1' });
+		ws.closeLibrary();
+		await tick();
+		await fireEvent.click(results().getByRole('button', { name: 'Reset to base' }));
+		expect(ws.store.project.scenarios![0]!.overrides).toEqual([cv('RS2', 80)]);
+	});
+
+	it('a topology issue of an element offers the reset of the entry it uses, and of no other', async () => {
+		const ws = await refused(
+			() =>
+				new TopologyError('made-up', [
+					{
+						code: 'VALVE_RESISTANCE_OUT_OF_RANGE',
+						message: "valve 'V1': made-up reason",
+						componentIds: ['V1'],
+						connectionIds: [],
+						portIds: []
+					} as never
+				]),
+			[cv('RS2', 80), cv('RS1', 1e-200)]
+		);
+		expect(results().getByText(/^Set by this scenario:/)).toHaveTextContent(
+			'Set by this scenario: Resistance entry RS1 “Gate, open” · cv.'
+		);
+		await fireEvent.click(results().getByRole('button', { name: 'Reset to base' }));
+		expect(ws.store.project.scenarios![0]!.overrides).toEqual([cv('RS2', 80)]);
 	});
 });

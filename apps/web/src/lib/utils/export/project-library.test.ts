@@ -172,6 +172,52 @@ describe('a file with a project library', () => {
 		]);
 	});
 
+	it("writes an entry's change exactly, with its kind, its default said and its id", () => {
+		const input = fixtureInput(NAME, { units: 'si' });
+		const record = (override: Record<string, unknown>, value: unknown, baseValue: unknown) => ({
+			index: 9,
+			override: { ...override, value },
+			state: 'applied',
+			value,
+			baseValue,
+			unit: '',
+			message: ''
+		});
+		// Made-up records on the fixture's entries: RS1 a Cv there or not, read from the project.
+		const kind = input.project.resistanceLibrary!.find((r) => r.id === 'RS1')!.kind;
+		const rough = { kind: 'pipeSpec', specId: 'PS1', field: 'roughness' };
+		const value = { kind: 'resistanceEntry', resistanceId: 'RS1', field: 'value' };
+		const whole = { kind: 'resistanceEntry', resistanceId: 'RS2', field: 'coefficient' };
+		const coefficient = { kind: 'K', value: 0.8123456, referenceDiameter: 0.07512345 };
+		const records = [
+			record(rough, null, 1.234567e-5),
+			record(value, 351.23456, 300.98765),
+			record(whole, coefficient, { kind: 'Kv', value: 650.123456 })
+		];
+		const run = {
+			...input,
+			cases: input.cases.map((c) =>
+				c.id === 'S1'
+					? {
+							...c,
+							response: {
+								...c.response!,
+								scenario: { ...c.response!.scenario!, overrides: records }
+							}
+						}
+					: c
+			)
+		} as unknown as typeof input;
+		const t = readSheet(buildExport(run), 'scenario-changes');
+		expect(t.column('Element id')).toEqual(['PS1', 'RS1', 'RS2']);
+		expect(t.column('Value')).toEqual([
+			"Default (the material's cited roughness)",
+			`${kind} 351.23456`,
+			'K 0.8123456 at 0.07512345 m'
+		]);
+		expect(t.column('Base value')).toEqual([1.234567e-5, `${kind} 300.98765`, 'Kv 650.123456']);
+	});
+
 	it('guards a source that reads as a formula in CSV, as every text cell', () => {
 		const input = fixtureInput(NAME, { format: 'csv' });
 		input.project.pipeLibrary![0]!.source = '=HYPERLINK("x")';

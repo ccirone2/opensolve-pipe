@@ -39,9 +39,10 @@ tested for those elements closed (``_closed_at_limit``, docs/proposals/loose-end
 (``SystemCurvePointResult.message``), and the same as data (``.reason``: the
 case's code with the ids and numbers the message quotes, built with it, ``PointReason``):
 
-- no way through: a side of the pump reaches no reservoir or reference node, nor the pump's
-  other side, through elements that statuses set by the user leave open, so no steady state
-  carries a forced flow (at zero flow the head is undetermined); no other start is tried;
+- no way through: a side of the pump reaches no reservoir or reference node, nor the pump's other
+  side, through elements that statuses set by the user leave open (and check valves whose cracking
+  head is a finite number, ``never_opening``), so no steady state carries a forced flow (at zero
+  flow the head is undetermined); no other start is tried;
 - no steady state carries it: its flow is beyond the cut's limit, or below the floor that
   assigned flows set, and the elements across the cut are named with their rules (a series FCV
   above its setpoint, a check valve against the flow), with the assigned-flow nodes counted;
@@ -122,6 +123,7 @@ from .status import (
     _dead_band,
     active_state,
     closed_off_sections,
+    cracking_head_overflows,
     initial_controls,
     rerun_bound,
     run_outer_loop,
@@ -230,7 +232,7 @@ class SystemCurvePointResult:
     """Where the point has a head with a control valve in series at its switch whose claim the
     move engine refused, that valve (``KeptSwitch``); None otherwise. Not in the API, where a
     point with a head has no message: a pump group's system duty check reads it, where a duty
-    that holds above the kept head is evidence of the segment, not of a disagreement
+    that holds above the kept head is another steady state, not a disagreement
     (``pump_groups._system_duty_check``)."""
 
 
@@ -314,22 +316,55 @@ def curve_flows(flow_min: float, flow_max: float, count: int) -> list[float]:
     return [float(q) for q in np.linspace(flow_min, flow_max, count)]
 
 
+def never_opening(built: BuiltNetwork) -> list[str]:
+    """The check valves no head opens, in id order: active, but with a cracking head that is not
+    a finite number, so they start closed and their rule never opens them
+    (``status.cracking_head_overflows``). A system curve takes them as it takes a valve the user
+    locks closed: they pass no flow either way."""
+    return sorted(cid for cid, data in built.valves.items() if cracking_head_overflows(data))
+
+
 def has_way_through(built: BuiltNetwork, element: "str | Forced") -> bool:
-    """Whether a forced flow through the pump can pass for some statuses: both of its sides
-    reach a reservoir or reference node, or each other, through the network's links other than
-    the pump's own, leaving out those that a status set by the user closes (a pump 'off', a
-    valve 'isolated', 'locked_closed' or 'failed_closed'). Every other element can open. An
-    assigned-flow node is no way through: it fixes a flow, not a pressure (TSD §4.8), so a side
-    that reaches only such nodes has no head at the one flow they could take, and no steady
-    state at any other. For a pump station (``Forced``), the links inside it are held closed
-    (``BuiltNetwork.held_closed``) and never open, and its sides are its inlet's and outlet's."""
+    """Whether a forced flow through the pump can pass for some statuses: both of its sides reach a
+    reservoir or reference node, or each other, through the network's links other than the pump's
+    own, leaving out those that a status set by the user closes (a pump 'off', a valve 'isolated',
+    'locked_closed' or 'failed_closed') and the check valves no head opens (``never_opening``).
+    Every other element can open. An assigned-flow node is no way through: it fixes a flow, not a
+    pressure (TSD §4.8), so a side that reaches only such nodes has no head at the one flow they
+    could take, and no steady state at any other. For a pump station (``Forced``), the links inside
+    it are held closed (``BuiltNetwork.held_closed``) and never open, and its sides are its inlet's
+    and outlet's."""
+    return _passes(built, _forced(built, element), never_opening(built))
+
+
+def never_in_the_way(built: BuiltNetwork, element: "str | Forced") -> list[str]:
+    """Of the check valves no head opens (``never_opening``), those that leave a forced flow
+    without a way through (``has_way_through``), in id order: each that alone, able to open, would
+    give one; where none alone would, a least set that together would, the others left out in id
+    order, last first. Empty where there is a way, and where there would be none with all of them
+    able to open: what closes it is then a status the user set."""
+    forced, never = _forced(built, element), never_opening(built)
+    if not never or _passes(built, forced, never) or not _passes(built, forced, ()):
+        return []
+    alone = [cid for cid in never if _passes(built, forced, [n for n in never if n != cid])]
+    if alone:
+        return alone
+    needed = list(never)
+    for cid in reversed(never):
+        rest = [n for n in needed if n != cid]
+        if _passes(built, forced, [n for n in never if n not in rest]):
+            needed = rest
+    return needed
+
+
+def _passes(built: BuiltNetwork, forced: Forced, never: Collection[str]) -> bool:
+    """``has_way_through``, with the valves of ``never`` alone taken as ones no head opens."""
     net = built.network
-    forced = _forced(built, element)
     blocked = (
         {
             control.link
             for control in initial_controls(built, forced.pumps(0.0)).values()
-            if control.fixed and control.status is Status.CLOSED
+            if (control.fixed and control.status is Status.CLOSED) or control.component_id in never
         }
         | {forced.link_index}
         | built.held_closed
@@ -422,7 +457,8 @@ def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
     FCV the rules govern passes at most its setpoint forward and no reverse flow (``fcv_status``:
     open below it, active at it, closed on reverse flow); a check valve, PRV, PSV or pump they
     govern passes no reverse flow; a pipe, branch leg, open isolation valve or element a status
-    set by the user holds open passes any flow either way; one it holds closed passes none.
+    set by the user holds open passes any flow either way; one it holds closed passes none,
+    nor does a check valve no head opens (``never_opening``).
 
     Assigned flows (TSD §4.8) are fixed supplies and demands: a flow with them exists only if
     the net supply inside every node set S is at most the capacity leaving S (Gale, D., "A
@@ -437,7 +473,9 @@ def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
     supply inside S is also at least minus the capacity entering it. A demand on the discharge's
     side that a one-way element keeps every fixed head from feeding, or a supply on the suction's
     side that one keeps from draining, passes only through the pump. Without assigned flows no
-    floor is above zero, and none is computed.
+    floor is above zero, and none is computed. Whether there is one is decided exactly
+    (``_least_cuts``): where the exact least is zero or less there is none, though the two cuts'
+    sums below, in doubles, can leave some 1e-18 m³/s above zero (to 1.6.7 that was kept).
 
     1.6.2 to 1.6.6 tried two cuts only: the nodes the discharge reaches through unlimited ways
     and the nodes that reach the suction so (the smaller the limit), and for the floor the nodes
@@ -459,6 +497,7 @@ def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
     ahead: list[list[int]] = [[] for _ in range(hub + 1)]
     behind: list[list[int]] = [[] for _ in range(hub + 1)]
     limited: list[tuple[int, int, float, Control]] = []  # (from, to, capacity, element)
+    never = never_opening(built)
 
     def unlimited(a: int, b: int) -> None:
         ahead[a].append(b)
@@ -478,6 +517,8 @@ def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
                 unlimited(a, b)
                 unlimited(b, a)
             continue  # the forced pump, or closed by a status the user set
+        if control is not None and control.component_id in never:
+            continue
         if control is None:
             unlimited(a, b)
             unlimited(b, a)
@@ -553,6 +594,8 @@ def _bounds(built: BuiltNetwork, forced: Forced) -> FlowLimit:
             if across and lowest > 0.0:
                 elements = tuple(sorted(((c, cap) for cap, c in across), key=_by_id))
                 floor = FlowLimit(lowest, elements, len(side), counted(side))
+        elif least is None or least[0] <= 0:
+            floor = None  # exactly none: what the sums above left is their round-off
     best = FlowLimit(math.inf, (), 0, floor=floor)
     reached = reach(discharge, ahead)  # the discharge's side: limited arcs leave it
     reaching = reach(suction, behind)  # the suction's side: limited arcs enter it
@@ -927,9 +970,11 @@ def _names(controls: list[Control]) -> str:
 
 
 def _closing(built: BuiltNetwork, outer: OuterLoopResult, forced: Forced) -> list[Control]:
-    """The elements the status rules closed (not a status set by the user) with a port in the
-    closed-off or floating section of either side of the pump, in id order."""
+    """The elements the status rules closed (not a status set by the user, nor a check valve no
+    head opens, ``never_opening``) with a port in the closed-off or floating section of either
+    side of the pump, in id order."""
     net = built.network
+    never = never_opening(built)
     section, _ = closed_off_sections(built, outer.gga, outer.states)
     sides = {
         section[v]
@@ -940,6 +985,7 @@ def _closing(built: BuiltNetwork, outer: OuterLoopResult, forced: Forced) -> lis
         control
         for _, control in sorted(outer.controls.items())
         if not control.fixed
+        and control.component_id not in never
         and control.status is Status.CLOSED
         and control.link != forced.link_index
         and (
@@ -2916,6 +2962,21 @@ class AnchorProbes:
                 )
 
 
+def _never_words(never: Sequence[str]) -> str:
+    """'' or the check valves no head opens that are in the way (``never_in_the_way``), and why."""
+    if not never:
+        return ""
+    if len(never) == 1:
+        return (
+            f" and check valve '{never[0]}', whose cracking head is above the largest "
+            "floating-point number, so that no head opens it"
+        )
+    return (
+        f" and check valves {_quoted(never)}, whose cracking heads are above the largest "
+        "floating-point number, so that no head opens them"
+    )
+
+
 def _message(
     q: float,
     solved: _Solved,
@@ -2923,11 +2984,13 @@ def _message(
     warm: SystemCurveStart | None,
     opened: bool,
     w: Words = PUMP_WORDS,
+    never: Sequence[str] = (),
 ) -> tuple[str, PointReason]:
     """Why a point has no head, in words and as data (module docstring). ``warm``: the solution
     the point was first solved from, if any (it was always solved from the initial state too,
     unless its flow has no way through); ``opened``: also from the initial state with the
-    control valves open."""
+    control valves open; ``never``: the check valves no head opens that leave the flow no way
+    through (``never_in_the_way``)."""
     if solved.kind in ("switch", "not_converged"):
         assert solved.reason is not None  # built with the detail (``_read``)
         if solved.kind == "switch":
@@ -2937,12 +3000,12 @@ def _message(
         return (
             f"the flow has no way through: a side of the {w.noun} reaches no reservoir or "
             f"reference node, nor the {w.noun}'s other side, through elements that can open "
-            "(every element but those closed by a status the user set)"
+            f"(every element but those closed by a status the user set{_never_words(never)})"
         ) + (
             f"; at zero flow the {w.head} across the {w.noun} is undetermined"
             if q == 0.0
             else ", so no steady state carries it"
-        ), PointReason("no_way_through")
+        ), PointReason("no_way_through", tuple(never))
     closing = list(solved.closing)
     named = tuple(c.component_id for c in closing)  # as ``_names(closing)`` names them
     if solved.kind == "starved":
@@ -3095,6 +3158,7 @@ def system_curve_points(
         )
 
     way_through = has_way_through(built, forced)
+    never = never_in_the_way(built, forced)
     try:  # a curve reached after the request's budget ran out computes nothing, its bounds too
         check_budget()
         limit = flow_limit(built, forced) if way_through else FlowLimit(math.inf, (), 0)
@@ -3241,7 +3305,7 @@ def system_curve_points(
         else:
             words = forced.words
             message, reason = (
-                _message(q, solved, way_through, warm_start, opened, words)
+                _message(q, solved, way_through, warm_start, opened, words, never)
                 if not beyond or solved.kind == "switch"
                 else _below_message(limit.floor, words)
                 if below and limit.floor is not None

@@ -922,8 +922,9 @@ def _note_unresolved(
     of the merge review's fixes, F1 and F2). The first such decision of each element is kept, but
     a closed tie's record is not withdrawn where a later decision of its element was made within
     r not as one. Nothing is recorded in any other run, so every solve that converges without
-    bridge steps is unchanged, nor by the search's solves at fixed flows, which keep a record of
-    their own (``_first_running_point``; the merge review of slices A and C, finding 2)."""
+    bridge steps is unchanged, nor by the search's solves at fixed flows or a held pump's closed
+    trial, which keep records of their own (``_first_running_point``, the merge review of slices A
+    and C, finding 2; ``_closed_state_holds``, method 1.6.8)."""
     if bridges is None or not bridges.take:
         return
     cid = control.component_id
@@ -3106,9 +3107,9 @@ def _outer_loop(
 ) -> OuterLoopResult:
     """``run_outer_loop``'s loop. ``bridges``: whether every inner solve of the run, its search's
     solves at fixed flows and closed trials included, takes bridge steps, and the run's record
-    (``gga.BridgeSteps``; proposal solver-limits.md §5 SB-1), which its closed trials share and
-    to which its search's solves add their counts alone (``_first_running_point``); None for
-    neither.
+    (``gga.BridgeSteps``; proposal solver-limits.md §5 SB-1), to which its search's solves and its
+    closed trials add their counts alone (``_first_running_point``, ``_closed_state_holds``); None
+    for neither.
     ``forwarded``: filled with the retried pumps solved once more
     from their curve's highest point's flow (``_forward_flow``; method 1.6.6); None to take no
     such step (1.6.5's loop). ``spent``: the outer and Newton iterations of a run before this
@@ -4149,7 +4150,15 @@ def _closed_state_holds(
     held state, which does, is kept; where a solve fails, or the branches' losses still change
     after MAX_OUTER_ITERATIONS solves, closed is not shown to hold either. ``tied``: the pumps
     re-opened at the closed tie, whose rule re-opens them within its band (``_update_controls``),
-    in the trial as in the loop.
+    in the trial as in the loop. ``bridges``: the calling run's record; the trial takes bridge steps
+    as the run does, with a record of its own whose counts alone join it, as
+    ``_first_running_point``'s solves do (method 1.6.8): a rule decided within round-off in the
+    trial is a hypothetical state's. Where closed holds the loop goes on from it and applies every
+    rule again, in the run's record. Where it does not, the answer is the running state, whose own
+    rules the run has recorded; if what turned closed away was itself decided within round-off,
+    closed is only not shown to hold, as where its solve fails, and the held state, a steady state
+    by its own rules, is kept in the same way (no network was found where the trial alone decides
+    so: 246 stations tried in the slice's review).
 
     Returns the outcome (``ClosedTrial``), with the Newton iterations of all its solves. The
     trial updates only copies of the trackers, but the branch laws it solves with are the
@@ -4161,6 +4170,7 @@ def _closed_state_holds(
     settled = {bid: replace(t, history=list(t.history)) for bid, t in branches.items()}
     holds = False
     iterations = 0
+    steps = None if bridges is None else BridgeSteps(take=bridges.take)
     try:
         start: FloatArray | None = flows
         for solves in range(1, MAX_OUTER_ITERATIONS + 1):
@@ -4172,7 +4182,7 @@ def _closed_state_holds(
                 tolerance=tolerance,
                 max_iterations=max_iterations,
                 initial_flows=start,
-                bridges=bridges,
+                bridges=steps,
             )
             iterations += result.iterations
             if not result.converged:
@@ -4200,7 +4210,7 @@ def _closed_state_holds(
             set(held) - {pump_id},
             record,
             tied,
-            bridges=bridges,
+            bridges=steps,
         )
         test = record.get(pump_id)
         gain = None if test is None else test.gain
@@ -4208,6 +4218,9 @@ def _closed_state_holds(
         outcome = HeldPump(gain, True, tuple(sorted(set(changed))))
         return ClosedTrial(holds, outcome, result, settled, iterations)
     finally:
+        if bridges is not None and steps is not None:  # its counts alone (above)
+            bridges.available += steps.available
+            bridges.taken += steps.taken
         if not holds:  # the held state stands (or the solve stops): its branch laws again
             for tracker in branches.values():
                 _set_laws(built, tracker, tracker.solution)

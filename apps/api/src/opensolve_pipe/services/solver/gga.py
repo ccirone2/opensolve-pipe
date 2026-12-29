@@ -1007,10 +1007,11 @@ def singular_message(
 class BridgeSteps:
     """How the inner solves of one run of the outer loop meet a singular Newton step, and what
     they met (proposal solver-limits.md §5 SB-1; method 1.6.7). One record is shared by every
-    inner solve of the run, its closed trials included (``status.run_outer_loop``); a search's
-    solves at fixed flows keep one of their own, taking bridge steps as the run does, whose counts
+    inner solve of the run (``status.run_outer_loop``); a search's solves at fixed flows and a held
+    pump's closed trial keep one of their own, taking bridge steps as the run does, whose counts
     (``available``, ``taken``) are added to the run's and whose ``unresolved`` is dropped
-    (``status._first_running_point``; the merge review of slices A and C, finding 2)."""
+    (``status._first_running_point``, the merge review of slices A and C, finding 2;
+    ``status._closed_state_holds``, method 1.6.8)."""
 
     take: bool
     """Take the bridge step (``bridge_step``) where SuperLU finds the step singular and one is

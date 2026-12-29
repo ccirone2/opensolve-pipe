@@ -230,6 +230,46 @@ describe('setting up a goal seek', () => {
 		expect(within(card).getByText(/^Now 100 mm/)).toBeInTheDocument();
 	});
 
+	it("says why a library entry's Use in goal seek adds nothing at the most variables, and forgets it", async () => {
+		const { ws } = mount(libraryProject(), false, {
+			getLibrary: () => Promise.resolve(TEST_LIBRARY)
+		});
+		const bounds = { lower: 1, upper: 2, defaults: { lower: 1, upper: 2 } };
+		const level = (componentId: string, field: string) => ({
+			target: { kind: 'component', componentId } as const,
+			field,
+			...bounds
+		});
+		ws.goalSeekSetup = {
+			goals: [],
+			variables: [
+				level('R1', 'liquidLevel'),
+				level('R2', 'liquidLevel'),
+				level('R1', 'surfacePressure'),
+				level('R2', 'surfacePressure')
+			]
+		};
+		ws.varyEntryInGoalSeek('pipeSpec:PS1');
+		const d = within(await screen.findByRole('dialog', { name: 'Goal seek' }));
+		const why = /^The library entry was not added: a goal seek takes at most 4 variables\./;
+		expect(d.getByText(why, { selector: 'p:not([role])' })).toBeInTheDocument();
+		expect(d.queryByRole('group', { name: 'New variable' })).toBeNull();
+		// Said to a screen reader too, which starts on the dialog's Close.
+		await waitFor(() =>
+			expect(d.getAllByRole('status').map((s) => s.textContent)).toContainEqual(
+				expect.stringMatching(why)
+			)
+		);
+		await fireEvent.click(d.getAllByRole('button', { name: /^Remove/ })[0]!);
+		expect(d.queryByText(why, { selector: 'p:not([role])' })).toBeNull();
+		// Add variable then opens as it always does, not on that entry.
+		await fireEvent.click(d.getByRole('button', { name: 'Add variable' }));
+		const element = within(d.getByRole('group', { name: 'New variable' })).getByRole('combobox', {
+			name: 'Element'
+		}) as HTMLSelectElement;
+		expect(element.selectedOptions[0]?.textContent).not.toMatch(/PS1/);
+	});
+
 	it("opens on a trace's element, with the New goal form and the focus on its results", async () => {
 		screenWidth(false);
 		const { ws } = mount(pumpTransferExample(), false);

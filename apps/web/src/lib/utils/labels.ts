@@ -38,12 +38,13 @@ export function humanize(id: string): string {
 
 /**
  * A field's label inside a sentence ("change …"): its first word lowercased, unless that word is
- * an acronym or a symbol of two or more capitals and digits ("API 526 orifice letter" stays as it
- * is); the rest is kept, so a symbol later on keeps its case ("rated coefficient of discharge (K)").
+ * an acronym or a symbol: two or more capitals and digits, or capitals inside it ("API 526 orifice
+ * letter", "NPSHr"), or a resistance coefficient ("Cv", "Kv", "K"), which stay as they are; the
+ * rest is kept, so a symbol later on keeps its case ("rated coefficient of discharge (K)").
  */
 export function inSentence(label: string): string {
 	const first = /^\S+/.exec(label)?.[0] ?? '';
-	if (/^[A-Z0-9]{2,}$/.test(first)) return label;
+	if (/^[A-Z0-9]{2,}$|[A-Z].*[A-Z]|^(?:K|Cv|Kv)$/.test(first)) return label;
 	return label.charAt(0).toLowerCase() + label.slice(1);
 }
 

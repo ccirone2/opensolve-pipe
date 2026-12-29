@@ -9,6 +9,7 @@ import {
 	fittingFallbackName,
 	fluidChipText,
 	humanize,
+	inSentence,
 	npsLabel,
 	portLabel,
 	portOf,
@@ -25,6 +26,15 @@ describe('labels', () => {
 		expect(portLabel('port_12')).toBe('Port 12');
 		expect(portLabel('outlet_2')).toBe('Outlet 2 (branch leg)');
 		expect(portLabel('some_new_port')).toBe('Some new port');
+	});
+
+	it('puts a label inside a sentence, its symbols and abbreviations as they are', () => {
+		expect(inSentence('Inner diameter')).toBe('inner diameter');
+		expect(inSentence('API 526 orifice letter')).toBe('API 526 orifice letter');
+		expect(inSentence('NPSH margin')).toBe('NPSH margin');
+		expect(inSentence('NPSHr')).toBe('NPSHr');
+		expect(['K', 'Cv', 'Kv'].map(inSentence)).toEqual(['K', 'Cv', 'Kv']);
+		expect(inSentence('Resistance Cv')).toBe('resistance Cv');
 	});
 
 	it('names components and their ports', () => {

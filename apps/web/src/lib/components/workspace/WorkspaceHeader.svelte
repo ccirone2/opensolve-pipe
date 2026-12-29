@@ -193,9 +193,13 @@
 		if (solving || seeking) cancelSaid = '';
 	});
 
-	/** The manager on the tab last used (CLAUDE.md D24, proposal pump-lineups.md §8.1). */
+	/**
+	 * The manager on the tab last used (CLAUDE.md D24, proposal pump-lineups.md §8.1). The Scenarios
+	 * button takes the focus first: opened from the menu, whose item goes with it, the manager, and
+	 * a dialog its Show opens in its place, would have nothing to give the focus back to.
+	 */
 	function openManager() {
-		casesOpen = false;
+		closeCases(true);
 		ws.openManager();
 	}
 

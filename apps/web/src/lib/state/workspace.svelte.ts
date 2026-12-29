@@ -39,7 +39,7 @@ import type {
 import type { FieldChange } from '../components/ui/field-mode';
 import type { CompareRow } from '../utils/compare';
 import { flagText } from '../utils/flag-text';
-import { fittingFallbackName } from '../utils/labels';
+import { fittingFallbackName, inSentence } from '../utils/labels';
 import { pipeNominalSize } from '../utils/piping';
 import {
 	caseProject,
@@ -801,7 +801,7 @@ export class Workspace {
 						const own = draft.scenarios?.find((x) => x.id === s.id);
 						if (own) own.overrides = overridesOf(own).filter((o) => !matches(o));
 					},
-					(after) => `reset ${name.toLowerCase()} in ${caseNameIn(after, s.id)}`
+					(after) => `reset ${inSentence(name)} in ${caseNameIn(after, s.id)}`
 				);
 			},
 			setBy: scenario

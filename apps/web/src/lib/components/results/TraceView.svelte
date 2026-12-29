@@ -24,6 +24,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { useWorkspace } from '$lib/state/workspace.svelte';
 	import { componentById, connectionById } from '$lib/utils/graph';
+	import { inSentence } from '$lib/utils/labels';
 	import { mediaQuery, WIDE_SCREEN } from '$lib/utils/media.svelte';
 	import {
 		elementDescription,
@@ -169,7 +170,7 @@
 		if (isEntryChange(record.override))
 			return `${changeTargetLabel(solvedAs, record.override)} · ${label}`;
 		return record.override.kind === 'pipe'
-			? `Pipe ${record.override.pipeIndex + 1} ${label.toLowerCase()}`
+			? `Pipe ${record.override.pipeIndex + 1} ${inSentence(label)}`
 			: label;
 	};
 

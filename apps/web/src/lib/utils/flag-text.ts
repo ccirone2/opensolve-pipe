@@ -86,14 +86,16 @@ const QUOTED_ID = /'([\w-]+(?::[\w#-]+)?)'/g;
 /**
  * Text from the API, readable in the project: ids in quotes become names, and SI quantities are
  * shown in display units (a pressure keeps the gauge or absolute wording of the text; no marker
- * is added). Used for flags (messageText) and the convergence report's message.
+ * is added). The quantities are converted before the names go in, so a name's own numbers stay as
+ * the user typed them ("Riser 3 m"). Used for flags (messageText) and the convergence report's
+ * message.
  */
 export function readableText(text: string, project: Project, prefs: UnitPreferences): string {
-	const named = text.replace(QUOTED_ID, (whole, id: string) => {
+	const named = siText(text, prefs).replace(QUOTED_ID, (whole, id: string) => {
 		const name = nameOf(project, id);
 		return name ? `“${name}”` : whole;
 	});
-	return capitalize(siText(named, prefs));
+	return capitalize(named);
 }
 
 /**

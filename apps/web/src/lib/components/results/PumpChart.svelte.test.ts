@@ -1099,7 +1099,7 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 		await vi.waitFor(() => expect(charts).toHaveLength(2));
 		expect(axes(1)).toEqual(['x', 'yNpsh', 'yEfficiency', 'y']);
 		expect(screen.getByRole('img').getAttribute('aria-label')).toContain(
-			'below, on the same flow axis: efficiency, npsh'
+			'below, on the same flow axis: efficiency, NPSH'
 		);
 		view.unmount();
 		render(PumpChart, { result: rich(), name: 'Transfer pump', prefs: SI_UNITS });
@@ -1138,7 +1138,7 @@ describe('pump chart panels (proposal pump-chart.md §4)', () => {
 			await vi.waitFor(() => expect(charts).toHaveLength(2));
 			expect(axes(1)).toEqual(['x', 'yNpsh', 'yEfficiency', 'y']);
 			expect(screen.getByRole('img').getAttribute('aria-label')).toContain(
-				'below, on the same flow axis: efficiency, npsh'
+				'below, on the same flow axis: efficiency, NPSH'
 			);
 			await fireEvent.click(power);
 			expect(remove).toHaveBeenCalledWith(HIDDEN_PANELS_KEY);

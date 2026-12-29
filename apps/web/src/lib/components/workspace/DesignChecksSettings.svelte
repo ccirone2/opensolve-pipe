@@ -9,6 +9,7 @@
 <script lang="ts">
 	import type { DesignChecks } from '$lib/api/types';
 	import NumberField from '$lib/components/ui/NumberField.svelte';
+	import { inSentence } from '$lib/utils/labels';
 	import {
 		designCheckPresets,
 		intersectBounds,
@@ -62,29 +63,35 @@
 				if (on) c[key] = { source: { kind: 'user' } };
 				else delete c[key];
 			},
-			`${on ? 'turn on' : 'turn off'} the ${label.toLowerCase()} check`
+			`${on ? 'turn on' : 'turn off'} the ${inSentence(label)} check`
 		);
 	}
 
 	/** A limit typed by hand: the source becomes "user". */
 	function setLimit(key: CheckKey, field: string, value: number | null, label: string) {
-		setChecks((c) => {
-			const check = c[key] as Record<string, unknown> | undefined;
-			if (!check) return;
-			if (value === null) delete check[field];
-			else check[field] = value;
-			check.source = { kind: 'user' };
-		}, `change the ${label.toLowerCase()} check`);
+		setChecks(
+			(c) => {
+				const check = c[key] as Record<string, unknown> | undefined;
+				if (!check) return;
+				if (value === null) delete check[field];
+				else check[field] = value;
+				check.source = { kind: 'user' };
+			},
+			`change the ${inSentence(label)} check`
+		);
 	}
 
 	function applyPreset(key: CheckKey, preset: DesignCheckPreset, label: string) {
-		setChecks((c) => {
-			// The preset's own values and nothing else: the API refuses a preset source on others.
-			(c as Record<CheckKey, unknown>)[key] = {
-				...preset.values,
-				source: { kind: 'preset', preset: preset.id }
-			};
-		}, `use a preset for the ${label.toLowerCase()} check`);
+		setChecks(
+			(c) => {
+				// The preset's own values and nothing else: the API refuses a preset source on others.
+				(c as Record<CheckKey, unknown>)[key] = {
+					...preset.values,
+					source: { kind: 'preset', preset: preset.id }
+				};
+			},
+			`use a preset for the ${inSentence(label)} check`
+		);
 	}
 
 	/**

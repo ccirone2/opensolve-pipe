@@ -19,7 +19,7 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 
 	const chart = figure.getByRole('img');
 	await expect(chart).toHaveAccessibleName(
-		/below, on the same flow axis: efficiency, shaft power, npsh/
+		/below, on the same flow axis: efficiency, shaft power, NPSH/
 	);
 	const panels = figure.getByRole('group', { name: 'Show' });
 	for (const name of ['Efficiency', 'Shaft power', 'NPSH'])
@@ -47,7 +47,7 @@ test('draws the efficiency, power and NPSH panels and reads them at the duty', a
 
 	// Hiding a panel is remembered in this browser.
 	await panels.getByRole('button', { name: 'Shaft power' }).click();
-	await expect(chart).toHaveAccessibleName(/below, on the same flow axis: efficiency, npsh/);
+	await expect(chart).toHaveAccessibleName(/below, on the same flow axis: efficiency, NPSH/);
 	await figure.getByRole('button', { name: 'Show data table of the pump chart' }).click();
 	// Each curve table in its disclosure, opened first (proposal pumps-results-layout.md §9 S7).
 	await expect(await openCurveTable(figure, 'Efficiency curve at 100 % speed')).toBeVisible();

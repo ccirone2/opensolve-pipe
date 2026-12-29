@@ -232,7 +232,7 @@ describe('the project library in the results', () => {
 			[cv('RS2', 80), cv('RS1', 1e-200)]
 		);
 		expect(results().getByText(/^Set by this scenario:/)).toHaveTextContent(
-			'Set by this scenario: Resistance entry RS1 “Gate, open” · cv.'
+			'Set by this scenario: Resistance entry RS1 “Gate, open” · Cv.'
 		);
 		await fireEvent.click(results().getByRole('button', { name: 'Reset to base' }));
 		expect(ws.store.project.scenarios![0]!.overrides).toEqual([cv('RS2', 80)]);

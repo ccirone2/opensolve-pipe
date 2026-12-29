@@ -621,3 +621,74 @@ describe('a solve that diverged (NOT_CONVERGED, CLAUDE.md D7)', () => {
 		).toEqual([]);
 	});
 });
+
+describe("text from the API in the project's units and names", () => {
+	/** Heads in feet, lengths in metres and diameters in millimetres: three units for one "m". */
+	const mixed = { ...SI_UNITS, head: 'ft' as const };
+	const read = (text: string, project: Project = pumpProject) => readableText(text, project, mixed);
+
+	it('shows a head in the head unit, a length in the length unit, a diameter in its own', () => {
+		expect(read('the system head across it (30.48 m) exceeds its shutoff head (15.24 m)')).toBe(
+			'The system head across it (100 ft) exceeds its shutoff head (50 ft)'
+		);
+		// The worded forms of the convergence report, a system curve's point and a duty check.
+		expect(
+			read('its energy residual fell from 0.6096 m to 0.3048 m, each time to 0.5 of the last')
+		).toBe('Its energy residual fell from 2 ft to 1 ft, each time to 0.5 of the last');
+		expect(read("open at its switch, against the solve's 3.048 m")).toBe(
+			"Open at its switch, against the solve's 10 ft"
+		);
+		expect(read('the port at 12 m is above the liquid surface (12 m > 10 m)')).toBe(
+			'The port at 39.37 ft is above the liquid surface (12 m > 10 m)'
+		);
+		expect(
+			read('an inner diameter of 0.1 m and a length of 30 m give a head loss of 3.048 m')
+		).toBe('An inner diameter of 100 mm and a length of 30 m give a head loss of 10 ft');
+		expect(read('US Standard Atmosphere 1976 at the site elevation 250 m')).toBe(
+			'US Standard Atmosphere 1976 at the site elevation 250 m'
+		);
+	});
+
+	it('converts both ends of a range that quotes its unit once', () => {
+		// The API's own words: solver/fittings.py, branches.py, builder.py and pump_groups.py.
+		const table =
+			'diameter 0.7366 m is outside the sizes the Crane table covers (0.0508 to 0.6096 m; ';
+		expect(readableText(table, pumpProject, SI_UNITS)).toBe(
+			'Diameter 736.6 mm is outside the sizes the Crane table covers (50.8 to 609.6 mm; '
+		);
+		expect(readableText(table, pumpProject, IMPERIAL_UNITS)).toBe(
+			'Diameter 29 in is outside the sizes the Crane table covers (2 to 24 in; '
+		);
+		expect(read('Points: 9 rises from 3.048 to 30.48 m, evenly spaced')).toBe(
+			'Points: 9 rises from 10 to 100 ft, evenly spaced'
+		);
+		expect(read('flows x from 0.01 to 0.02 m³/s')).toBe('Flows x from 10 to 20 L/s');
+	});
+
+	it("shows a table's end and a pipe's bore as diameters", () => {
+		expect(
+			read(
+				"'run' pipe inner diameter 1.2 m is outside the schedule-40 sizes (0.00684 to 0.8759 m, NPS 1/8 to 36); K evaluated at the table's end, 0.8759 m, whose loss is 3.048 m"
+			)
+		).toBe(
+			"'run' pipe inner diameter 1200 mm is outside the schedule-40 sizes (6.84 to 875.9 mm, NPS 1/8 to 36); K evaluated at the table's end, 875.9 mm, whose loss is 10 ft"
+		);
+		expect(read("its default Crane K at the inlet pipe's 0.034687 m: diameter 0.034687 m is")).toBe(
+			"Its default Crane K at the inlet pipe's 34.69 mm: diameter 34.69 mm is"
+		);
+	});
+
+	it('leaves a power of a metre it has no unit for as quoted', () => {
+		expect(read('C² = 0.0025 m⁴')).toBe('C² = 0.0025 m⁴');
+	});
+
+	it("leaves a name's own numbers as the user typed them", () => {
+		const project = structuredClone(pumpProject);
+		const pump = project.components.find((c) => c.type === 'pump');
+		if (!pump) throw new Error('the example has a pump');
+		pump.name = 'Riser 3 m, 0.02 m³/s, bore 5 Pa';
+		expect(readableText(`pump '${pump.id}' loses 3.048 m`, project, IMPERIAL_UNITS)).toBe(
+			'Pump “Riser 3 m, 0.02 m³/s, bore 5 Pa” loses 10 ft'
+		);
+	});
+});

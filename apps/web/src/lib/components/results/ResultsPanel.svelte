@@ -46,6 +46,7 @@
 <script lang="ts">
 	import { tick, untrack, type Component as SvelteComponent } from 'svelte';
 	import type { Component, ControlValve } from '$lib/api/types';
+	import { focusCurrentHeading } from '$lib/components/panel/focus';
 	import SiteFooter from '$lib/components/SiteFooter.svelte';
 	import ControlName from '$lib/components/ui/ControlName.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -53,7 +54,7 @@
 	import ScrollRow from '$lib/components/ui/ScrollRow.svelte';
 	import { caseNameIn, useWorkspace } from '$lib/state/workspace.svelte';
 	import { freePorts, isBoundary } from '$lib/utils/graph';
-	import { componentName, portLabel } from '$lib/utils/labels';
+	import { componentName, inSentence, portLabel } from '$lib/utils/labels';
 	import { mediaQuery, WIDE_SCREEN } from '$lib/utils/media.svelte';
 	import {
 		assignedFlowTable,
@@ -320,7 +321,7 @@
 			.map((p) => {
 				const o = p.index === null ? null : (overridesOf(scenario)[p.index] ?? null);
 				return o
-					? `The value ${scenario.name} sets for ${changeTargetLabel(ws.store.project, o)} ${changeFieldLabel(ws.store.project, o).toLowerCase()} is not valid: ${p.text}`
+					? `The value ${scenario.name} sets for ${changeTargetLabel(ws.store.project, o)} ${inSentence(changeFieldLabel(ws.store.project, o))} is not valid: ${p.text}`
 					: p.text;
 			})
 			.filter((text) => !inputProblems.some((i) => i.text === text));
@@ -345,6 +346,15 @@
 		return override ? { override, text: match[3] ?? '' } : null;
 	}
 
+	/**
+	 * Show an element an issue names in Build. On a narrow screen that hides the button pressed, so
+	 * the focus goes to the heading of what is shown, as the trace's Show and the manager's do.
+	 */
+	function showInBuild(componentId: string, portId?: string) {
+		ws.show(componentId, portId);
+		void focusCurrentHeading();
+	}
+
 	/** Remove the active scenario's change of the same value (Reset to base). */
 	function resetChange(override: Override) {
 		const scenario = ws.activeScenario;
@@ -358,7 +368,7 @@
 			},
 			// Named as the step leaves it: an app-made name follows its pumps (CLAUDE.md D24).
 			(after) =>
-				`reset ${changeFieldLabel(ws.store.project, override).toLowerCase()} in ${caseNameIn(after, scenario.id)}`
+				`reset ${inSentence(changeFieldLabel(ws.store.project, override))} in ${caseNameIn(after, scenario.id)}`
 		);
 	}
 
@@ -836,7 +846,7 @@
 										<button
 											type="button"
 											class="ml-1 min-h-11 text-blue-800 underline underline-offset-2"
-											onclick={() => ws.show(link.componentId, link.portId)}
+											onclick={() => showInBuild(link.componentId, link.portId)}
 											>{link.label ?? componentName(ws.project, link.componentId)}</button
 										>
 									{/each}
@@ -848,7 +858,7 @@
 											Set by this scenario: {set
 												.map(
 													(o) =>
-														`${changeTargetLabel(ws.store.project, o)} · ${changeFieldLabel(ws.store.project, o).toLowerCase()}`
+														`${changeTargetLabel(ws.store.project, o)} · ${inSentence(changeFieldLabel(ws.store.project, o))}`
 												)
 												.join('; ')}.
 											<button
@@ -873,14 +883,14 @@
 										{@const o = issue.override}
 										<li>
 											The value {caseName} sets for {changeTargetLabel(ws.store.project, o)}
-											{changeFieldLabel(ws.store.project, o).toLowerCase()} is not valid: {issue.text}
+											{inSentence(changeFieldLabel(ws.store.project, o))} is not valid: {issue.text}
 											{#if !results.errorStale}
 												<span class="inline-flex flex-wrap gap-1">
 													{#if o.kind === 'component'}
 														<button
 															type="button"
 															class="btn btn-quiet px-2 text-blue-800"
-															onclick={() => ws.show(o.componentId)}>Show</button
+															onclick={() => showInBuild(o.componentId)}>Show</button
 														>
 													{:else if isEntryChange(o)}
 														<button
@@ -1004,7 +1014,7 @@
 										type="button"
 										class="btn btn-quiet shrink-0 px-2 text-blue-800 underline underline-offset-2"
 										aria-label="Show: {problem.text}"
-										onclick={() => ws.show(target, problem.portId)}>Show</button
+										onclick={() => showInBuild(target, problem.portId)}>Show</button
 									>
 								{/if}
 							</li>

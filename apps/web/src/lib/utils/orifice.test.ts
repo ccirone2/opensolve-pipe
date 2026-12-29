@@ -914,13 +914,13 @@ describe('flags in display units (§3.5, §4.3)', () => {
 		expect(text(range({ limit: 'reynoldsNumber', value: 1017.76, lower: 5000 }, message))).toBe(
 			"Re = 1018 in its inlet pipe is below ISO 5167-2's lowest Reynolds number at D and D/2 tappings (5000), so the discharge coefficient that sets the loss is held at its value there (not extrapolated)"
 		);
-		// Without details, the server's words with names and SI units shown by their symbol (a
-		// length far from the word "diameter" is a length).
+		// Without details, the server's words with names and SI units shown by their symbol,
+		// both in the diameter unit: "bore diameter" comes last before each in the sentence.
 		const bare = range(
 			{},
 			"orifice 'O1': its bore diameter 0.01 m is below ISO 5167-2's smallest, 0.0125 m"
 		);
-		expect(text(bare)).toBe("Its bore diameter 10 mm is below ISO 5167-2's smallest, 0.0125 m");
+		expect(text(bare)).toBe("Its bore diameter 10 mm is below ISO 5167-2's smallest, 12.5 mm");
 	});
 
 	it('tells flashing at the vena contracta, absolute, with or without a vapor pressure', () => {

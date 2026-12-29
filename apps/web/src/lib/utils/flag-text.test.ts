@@ -649,6 +649,39 @@ describe("text from the API in the project's units and names", () => {
 		);
 	});
 
+	it('converts both ends of a range that quotes its unit once', () => {
+		// The API's own words: solver/fittings.py, branches.py, builder.py and pump_groups.py.
+		const table =
+			'diameter 0.7366 m is outside the sizes the Crane table covers (0.0508 to 0.6096 m; ';
+		expect(readableText(table, pumpProject, SI_UNITS)).toBe(
+			'Diameter 736.6 mm is outside the sizes the Crane table covers (50.8 to 609.6 mm; '
+		);
+		expect(readableText(table, pumpProject, IMPERIAL_UNITS)).toBe(
+			'Diameter 29 in is outside the sizes the Crane table covers (2 to 24 in; '
+		);
+		expect(read('Points: 9 rises from 3.048 to 30.48 m, evenly spaced')).toBe(
+			'Points: 9 rises from 10 to 100 ft, evenly spaced'
+		);
+		expect(read('flows x from 0.01 to 0.02 m³/s')).toBe('Flows x from 10 to 20 L/s');
+	});
+
+	it("shows a table's end and a pipe's bore as diameters", () => {
+		expect(
+			read(
+				"'run' pipe inner diameter 1.2 m is outside the schedule-40 sizes (0.00684 to 0.8759 m, NPS 1/8 to 36); K evaluated at the table's end, 0.8759 m, whose loss is 3.048 m"
+			)
+		).toBe(
+			"'run' pipe inner diameter 1200 mm is outside the schedule-40 sizes (6.84 to 875.9 mm, NPS 1/8 to 36); K evaluated at the table's end, 875.9 mm, whose loss is 10 ft"
+		);
+		expect(read("its default Crane K at the inlet pipe's 0.034687 m: diameter 0.034687 m is")).toBe(
+			"Its default Crane K at the inlet pipe's 34.69 mm: diameter 34.69 mm is"
+		);
+	});
+
+	it('leaves a power of a metre it has no unit for as quoted', () => {
+		expect(read('C² = 0.0025 m⁴')).toBe('C² = 0.0025 m⁴');
+	});
+
 	it("leaves a name's own numbers as the user typed them", () => {
 		const project = structuredClone(pumpProject);
 		const pump = project.components.find((c) => c.type === 'pump');

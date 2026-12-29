@@ -14,7 +14,7 @@ Expected heads are closed forms of the open state: Darcy–Weisbach with fluids'
 factor, Crane's tee K from fluids, valves without a resistance ideal; never the solver's laws."""
 
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from fluids.constants import g
@@ -74,24 +74,53 @@ def pump() -> dict[str, Any]:
 
 # ------------------------------------------------------- a tee with no flow and a held leg
 
-H1, H2, H3, H_SET = 3.0, 17.0, 6.0, 27.0
-"""m: the suction reservoir, the PRV's outlet reservoir, the check valve's, the PRV's setting."""
-PRV_CURVE = [(0.0, 43.0), (0.03, 26.0), (0.06, 4.0)]
-LENGTHS = {"L1": 40.0, "L2": 54.0, "L3": 6.0, "L4": 45.0, "L5": 33.0, "L6": 38.0}
+
+class PrvLine(NamedTuple):
+    h1: float
+    """m: the suction reservoir."""
+    h2: float
+    """m: the PRV's outlet reservoir."""
+    h3: float
+    """m: the check valve's reservoir."""
+    setting: float
+    """m: the PRV's setting."""
+    curve: list[tuple[float, float]]
+    lengths: tuple[float, ...]
+    """m: L1 to L6."""
 
 
-def prv_line(loss_model: str) -> Project:
-    """R1 (3 m) -> PU -> tee T1; its branch -> PRV V1 (set at 27 m) -> R2 (17 m); R3 (6 m) ->
-    check valve V2 -> its run outlet. R2 is below the setting, so V1 cannot hold it and is fully
-    open; T1 is far above R3, so V2 is closed."""
+NO_FLOW = PrvLine(
+    3.0,
+    17.0,
+    6.0,
+    27.0,
+    [(0.0, 43.0), (0.03, 26.0), (0.06, 4.0)],
+    (40.0, 54.0, 6.0, 45.0, 33.0, 38.0),
+)
+"""Shut in, its tee's flows were exactly 0 on 1.6.8."""
+ROUND_OFF_FLOW = PrvLine(
+    8.0,
+    22.6,
+    6.0,
+    32.2,
+    [(0.0, 73.1), (0.02, 43.9), (0.04, 7.3)],
+    (47.0, 20.0, 46.0, 50.0, 34.0, 46.0),
+)
+"""Shut in, its tee's flows were some 1e-15 m³/s, Newton's round-off (the slice's review, A)."""
+
+
+def prv_line(at: PrvLine, loss_model: str) -> Project:
+    """R1 -> PU -> tee T1; its branch -> PRV V1 -> R2; R3 -> check valve V2 -> its run outlet. R2
+    is below V1's setting, so V1 cannot hold it and is fully open; T1 is above R3, so V2 is
+    closed."""
     comps = [
-        reservoir("R1", level=H1),
+        reservoir("R1", level=at.h1),
         pump(),
         tee("T1", loss_model=loss_model),
-        valve("V1", "prv", setpoint=H_SET * RHO * g),
-        reservoir("R2", level=H2),
+        valve("V1", "prv", setpoint=at.setting * RHO * g),
+        reservoir("R2", level=at.h2),
         valve("V2", "check"),
-        reservoir("R3", level=H3),
+        reservoir("R3", level=at.h3),
     ]
     ends = {
         "L1": (("R1", "port_1"), ("PU", "suction")),
@@ -101,15 +130,20 @@ def prv_line(loss_model: str) -> Project:
         "L5": (("R3", "port_1"), ("V2", "inlet")),
         "L6": (("V2", "outlet"), ("T1", "run_outlet")),
     }
-    conns = [connection(cid, a, b, length=LENGTHS[cid]) for cid, (a, b) in ends.items()]
-    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in PRV_CURVE]}]
+    conns = [
+        connection(cid, a, b, length=length)
+        for (cid, (a, b)), length in zip(ends.items(), at.lengths, strict=True)
+    ]
+    library = [{"id": "C1", "name": "C1", "points": [{"flow": q, "head": h} for q, h in at.curve]}]
     return make_project(comps, conns, pump_library=library, fluid=custom_fluid(RHO, MU))
 
 
 @pytest.mark.parametrize("loss_model", ["ideal", "crane"])
-def test_a_prv_beyond_a_tee_with_no_flow_opens(loss_model: str) -> None:
+@pytest.mark.parametrize("at", [NO_FLOW, ROUND_OFF_FLOW], ids=["no_flow", "round_off_flow"])
+def test_a_prv_beyond_a_tee_with_no_flow_opens(at: PrvLine, loss_model: str) -> None:
     """The whole flow turns into the branch: H1 + H(Q) = H2 + losses. The PRV shut, the pump would
-    hold the tee at 3 + 43 = 46 m, above both the setting and R2: no state its rule keeps."""
+    hold the tee at H1 + H(0), above both the setting and R2: no state its rule keeps."""
+    assert at.h1 + at.curve[0][1] > at.setting > at.h2 > at.h3  # the premise
 
     def tee_loss(q: float) -> float:
         if loss_model == "ideal":
@@ -118,15 +152,14 @@ def test_a_prv_beyond_a_tee_with_no_flow_opens(loss_model: str) -> None:
         k = K_branch_diverging_Crane(D_run=D, D_branch=D, Q_run=0.0, Q_branch=q, angle=90.0)
         return float(k) * v * v / (2.0 * g)
 
-    curve = PchipInterpolator(*zip(*PRV_CURVE, strict=True))
-    pipes = [LENGTHS[c] for c in ("L1", "L2", "L3", "L4")]
+    curve = PchipInterpolator(*zip(*at.curve, strict=True))
 
     def surplus(q: float) -> float:
-        lost = math.fsum(loss(q, length) for length in pipes) + tee_loss(q)
-        return H1 + float(curve(q)) - H2 - lost
+        lost = math.fsum(loss(q, length) for length in at.lengths[:4]) + tee_loss(q)
+        return at.h1 + float(curve(q)) - at.h2 - lost
 
-    expected = brentq(surplus, 1e-6, 0.06, xtol=1e-14)
-    state = solve_project(prv_line(loss_model), SolveOptions(include_system_curve=False))
+    expected = brentq(surplus, 1e-6, at.curve[-1][0], xtol=1e-14)
+    state = solve_project(prv_line(at, loss_model), SolveOptions(include_system_curve=False))
     assert state.converged, state.convergence.message
     result = state.pump_results["PU"]
     assert result.operating_flow == pytest.approx(expected, rel=0.005)

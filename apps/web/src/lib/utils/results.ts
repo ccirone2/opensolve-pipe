@@ -491,7 +491,9 @@ export function elementDescription(project: Project, element: ElementRef): strin
 	return component ? `${kindLabel(component)} · ${element.id}` : element.id;
 }
 
-const SI_QUANTITY = /(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?) (m³\/s|m\/s|Pa|m)(?![\w³²/])/g;
+/** A quantity with its unit, or a range with one unit for both ends ("0.0508 to 0.6096 m"). */
+const SI_QUANTITY =
+	/(?:(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?) to )?(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?) (m³\/s|m\/s|Pa|m)(?![\w²³⁴/])/g;
 
 const SI_CATEGORY: Readonly<Record<string, UnitCategory>> = {
 	'm³/s': 'flow',
@@ -501,20 +503,20 @@ const SI_CATEGORY: Readonly<Record<string, UnitCategory>> = {
 };
 
 /**
- * What a number of metres is, by the last of these words before it in its clause: a diameter (a
- * bore, a nominal size, a table's sizes), a length (a pipe's, an elevation, a liquid surface's),
+ * What a number of metres is, by the last of these words before it in its clause: a diameter (a bore, "the inlet
+ * pipe's 0.1 m", a nominal size, a table's sizes and its end), a length (a pipe's, an elevation, a liquid surface's),
  * or else a head, as nearly every "m" in the API's text is: an EGL, a loss, a rise, an NPSH, a
  * residual, a tolerance. The words of a head are here so that one nearer than a diameter's tells.
  */
 const METRE_WORDS =
-	/(?<diameter>D_\w|diameters?|bores?|sizes?|roughness)|(?<length>lengths?|elevations?|surfaces?)|(?<head>heads?|EGLs?|HGLs?|loss(?:es)?|rises?|NPSH\w?|residuals?|tolerances?|margin|peak)/gi;
+	/(?<diameter>D_\w|diameters?|bores?|sizes?|table's|pipe's (?=$)|roughness)|(?<length>lengths?|elevations?|surfaces?)|(?<head>heads?|EGLs?|HGLs?|loss(?:es)?|rises?|NPSH\w?|residuals?|tolerances?|margin|peak)/gi;
 
 /** How far back siText looks for a METRE_WORDS word, characters. */
 const METRE_REACH = 120;
 
 function metreCategory(text: string, index: number): UnitCategory {
 	const before = text.slice(Math.max(0, index - METRE_REACH), index);
-	const clause = before.slice(before.search(/[^;]*$/));
+	const clause = before.slice(before.lastIndexOf(';') + 1);
 	const groups = [...clause.matchAll(METRE_WORDS)].at(-1)?.groups;
 	return groups?.diameter ? 'diameter' : groups?.length ? 'length' : 'head';
 }
@@ -564,21 +566,23 @@ function shownNumber(text: string): number {
  */
 export function siText(text: string, prefs: UnitPreferences): string {
 	const f = new Formatter(prefs);
-	// Each quantity the text quotes, with its kind; null where it is kept as quoted.
-	const quantities = [...text.matchAll(SI_QUANTITY)].map((match) => {
-		const [, value = '', unit = ''] = match;
-		const si = Number(value);
+	// Each quantity the text quotes, with its kind, a range as its two ends; null where it is kept
+	// as quoted.
+	const matches = [...text.matchAll(SI_QUANTITY)].map((match) => {
+		const [, low, high = '', unit = ''] = match;
 		const category = unit === 'm' ? metreCategory(text, match.index) : SI_CATEGORY[unit];
-		if (!category || !Number.isFinite(si)) return null;
-		if (!Number.isFinite(fromSI(si, displayUnit(category, prefs)))) return null;
-		return { si, category };
+		const ends = (low === undefined ? [high] : [low, high]).map(Number);
+		if (!category || !ends.every(Number.isFinite)) return null;
+		if (!ends.every((si) => Number.isFinite(fromSI(si, displayUnit(category, prefs))))) return null;
+		return { ends, category };
 	});
+	const quantities = matches.flatMap((m) =>
+		m ? m.ends.map((si) => ({ si, category: m.category })) : []
+	);
 	const kept = new Set<UnitCategory>();
 	const read = new Map<string, string>();
-	const digits = quantities.map((quantity) => {
-		if (!quantity) return RESULT_DIGITS;
-		const { si, category } = quantity;
-		const others = quantities.flatMap((q) => (q?.category === category ? [q.si] : []));
+	const digits = quantities.map(({ si, category }) => {
+		const others = quantities.flatMap((q) => (q.category === category ? [q.si] : []));
 		/** The number shown, read back, as text: equal for one number however it is written. */
 		const show = (value: number, sig: number) => {
 			const key = `${category} ${value} ${sig}`;
@@ -599,12 +603,15 @@ export function siText(text: string, prefs: UnitPreferences): string {
 		return sig;
 	});
 	let index = 0;
+	let end = 0; // the next end's place in `quantities` and `digits`
 	return text.replace(SI_QUANTITY, (whole) => {
-		const quantity = quantities[index];
-		const sig = digits[index];
-		index += 1;
-		if (!quantity || kept.has(quantity.category)) return whole;
-		return f.value(quantity.si, quantity.category, { digits: sig });
+		const match = matches[index++];
+		if (!match) return whole;
+		const { ends, category } = match;
+		const figures = ends.map(() => digits[end++]);
+		if (kept.has(category)) return whole;
+		const high = f.value(ends.at(-1)!, category, { digits: figures.at(-1) });
+		return ends.length === 1 ? high : `${f.num(ends[0]!, category, figures[0])} to ${high}`;
 	});
 }
 

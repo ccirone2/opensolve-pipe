@@ -1599,4 +1599,4 @@ def test_method_1_6_9_entry_says_what_changes_and_what_does_not() -> None:
     assert "where the whole tee has no flow" in held_leg
     assert "Answers change only on networks where that happened" in held_leg
     assert "ended not converged" in shut_in
-    assert "A solve without a forced flow never takes this step." in shut_in
+    assert "In a solve only a pump's search for its first crossing" in shut_in

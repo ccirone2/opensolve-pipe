@@ -68,7 +68,7 @@ import {
 } from './project-library';
 import { movedRatioBound, RATIO_BOUND_ANY } from './orifice-bound';
 import { entryFor, unitOf } from './field-registry';
-import { portLabel, PUMP_CONTROL_STATE_LABELS } from './labels';
+import { inSentence, portLabel, PUMP_CONTROL_STATE_LABELS } from './labels';
 import {
 	componentGoalFields,
 	componentOverrideFields,
@@ -1975,7 +1975,7 @@ export function variableLapse(
 	) {
 		return variable.field === 'control.setpoint'
 			? `${component.name} has no flow control`
-			: `${component.name} has no ${fieldLabelFor(component, variable.field).toLowerCase()}`;
+			: `${component.name} has no ${inSentence(fieldLabelFor(component, variable.field))}`;
 	}
 	if (
 		variable.valveType &&

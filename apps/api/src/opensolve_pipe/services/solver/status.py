@@ -160,7 +160,14 @@ from ...models.components import (
 )
 from ...models.project import SolverOptions
 from ...models.results import Flag
-from .branches import BranchGeometry, BranchSolution, branch_solution, crane_k, path_k
+from .branches import (
+    PATTERN_ZERO_RTOL,
+    BranchGeometry,
+    BranchSolution,
+    branch_solution,
+    crane_k,
+    path_k,
+)
 from .budget import SolveDeadlineError, check_budget
 from .builder import BuiltNetwork, PumpControlData, ValveData
 from .elements import HeadOffsetLaw, ValveLaw
@@ -1271,6 +1278,8 @@ def _border_constraints(
     heads = result.heads
     ground = max(section.values()) + 1  # the variable of the known heads (value 0)
     cut_off = {v for nodes in result.disconnected_sections for v in nodes}
+    q_scale = float(np.max(np.abs(result.flows), initial=0.0))
+    no_flow = PATTERN_ZERO_RTOL * q_scale + CONTINUITY_ATOL  # ``branches.flow_pattern``'s
 
     def term(node: int) -> tuple[int, float]:
         """(variable, constant): H_node = x_variable + constant."""
@@ -1336,9 +1345,10 @@ def _border_constraints(
         band = _dead_band(built, tracker, result.flows, heads)
         if band is not None:
             low, high = band.limits
-        elif all(float(result.flows[tracker.geometry.legs[p]]) == 0.0 for p in others):
-            # No flow at all through the branch: no leg loses anything, so every port, the held
-            # one too, is at one EGL (method 1.6.9).
+        elif all(abs(float(result.flows[tracker.geometry.legs[p]])) <= no_flow for p in others):
+            # No flow through the branch, to the flow its pattern counts as none (Newton can leave
+            # some 1e-15 m³/s in it): no leg loses anything, so every port, the held one too, is
+            # at one EGL (method 1.6.9).
             at = [term(net.node_index[f"{bid}:{p}"])[1] for p in others]
             low, high = min(at), max(at)
         else:
@@ -4399,8 +4409,8 @@ def _reopen_shut_in(
     state was already solved (``history``), each alone. To 1.6.8 the solve ended there, so a
     system curve's point whose ways all closed in one pass (two FCVs that both ran in reverse)
     had no head, the network's own operating point among them. A control that holds a flow is no
-    forced flow: it leaves its active state (``_open_bad_valves``), so a solve without a forced
-    flow never comes here."""
+    forced flow: it leaves its active state (``_open_bad_valves``). So a solve of a network comes
+    here only inside a pump's search, whose solves force its flow (``_first_running_point``)."""
     if not result.undetermined_nodes or abs(result.undetermined_imbalance) <= QTOL:
         return []
     if not set(forced) & set(result.undetermined_links):

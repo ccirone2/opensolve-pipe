@@ -1120,11 +1120,11 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "A closed element beyond a Crane tee's leg held at zero flow is re-tested also where "
             "the whole tee has no flow: with no flow no leg loses anything, so the held leg's "
             "port is at the tee's energy grade line. To 1.6.8 such a leg gave the re-test no "
-            "bound, and a solve could converge on a state that a rule does not keep: a pump "
-            "dead-headed at zero flow against a PRV closed beyond the tee, with the pressure at "
-            "its inlet far above both its setting and its outlet. Such a PRV opens now, and the "
-            "pump runs. Answers change only on networks where that happened: of 6,000 random "
-            "networks solved for this change, 4.",
+            "bound, and a solve, or a system curve's point, could converge on a state that a "
+            "rule does not keep: a pump dead-headed at zero flow against a PRV closed beyond the "
+            "tee, with the pressure at its inlet far above both its setting and its outlet. Such "
+            "a PRV opens now, and the pump runs. Answers change only on networks where that "
+            "happened: of 6,000 random networks solved for this change, 5.",
             "A system curve's point (and a group system curve's) where the elements around the "
             "pump's side all closed in one pass, with an assigned flow shut in with the forced "
             "flow, is solved on: the closed elements that their own rules open as that part's "
@@ -1133,7 +1133,8 @@ METHOD_CHANGELOG: list[MethodChange] = [
             "already were. To 1.6.8 the point ended not converged, the network's own operating "
             "flow among them. A point after one that now has a head can start from it, and so, "
             "where a network has more than one steady state at a flow, show another of them than "
-            "before. A solve without a forced flow never takes this step.",
+            "before. In a solve only a pump's search for its first crossing, whose solves force "
+            "its flow, takes this step, and can find a crossing it missed.",
         ],
     },
 ]

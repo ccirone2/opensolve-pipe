@@ -50,6 +50,7 @@ import {
 	CONTROL_STATUS_LABELS,
 	FLUID_FALLBACK_NAMES,
 	humanize,
+	inSentence,
 	ISOLATION_STATUS_LABELS,
 	kindLabel,
 	npsLabel,
@@ -348,7 +349,7 @@ function capacityMismatch(component: Component, field: string): string | null {
 			: field === 'capacity.area'
 				? 'an API 520 effective area or a certified capacity'
 				: 'a certified capacity';
-	return `${component.name}'s capacity is given by ${CAPACITY_KIND_WORDS[component.capacity.kind]} (its ${fieldLabelFor(component, field).toLowerCase()} applies to ${applies})`;
+	return `${component.name}'s capacity is given by ${CAPACITY_KIND_WORDS[component.capacity.kind]} (its ${inSentence(fieldLabelFor(component, field))} applies to ${applies})`;
 }
 
 /** Why a value of an equipment item's rating does not apply: the item is rated another way. */
@@ -360,7 +361,7 @@ function ratingMismatch(component: Component, field: string): string | null {
 			: `by a ${component.rating.kind}`;
 	const applies =
 		field === 'rating.value' ? 'a rating by a Cv or Kv' : 'a rating by a pressure drop at a flow';
-	return `${component.name} is rated ${rated} (its ${fieldLabelFor(component, field).toLowerCase()} applies to ${applies})`;
+	return `${component.name} is rated ${rated} (its ${inSentence(fieldLabelFor(component, field))} applies to ${applies})`;
 }
 
 function resolve(project: Project, override: Override): Resolved | Ignored {
@@ -370,7 +371,7 @@ function resolve(project: Project, override: Override): Resolved | Ignored {
 			return { state: 'orphaned', message: `${override.componentId} was deleted` };
 		}
 		const entry = componentOverrideFields(component)[override.field];
-		const label = fieldLabelFor(component, override.field).toLowerCase();
+		const label = inSentence(fieldLabelFor(component, override.field));
 		if (!entry) {
 			return {
 				state: 'not_applicable',

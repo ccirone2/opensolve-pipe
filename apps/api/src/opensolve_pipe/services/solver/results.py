@@ -1736,10 +1736,13 @@ class _Mapper:
         """The state flag of an active check or control valve that ends closed with the
         section on one side of it closed off (no head there, so no valve result): the reason
         the section carries no flow. ``floating``: that side is a floating section instead,
-        whose level is undetermined."""
+        whose level is undetermined. None for an FCV set to 0 m³/s (within Qtol): closed, it
+        passes its setpoint, as ``valve_result`` has it where both sides have heads."""
         valve = data.component
         control = self.outer.controls[valve.id]
         if inside or control.status is not Status.CLOSED or valve.status != "active":
+            return
+        if isinstance(valve, ControlValve) and valve.valve_type == "fcv" and valve.setpoint <= QTOL:
             return
         other_side = (
             "the section on its other side has no fixed pressure level (UNDETERMINED_PRESSURE)"

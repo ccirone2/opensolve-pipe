@@ -253,3 +253,33 @@ def test_below_the_demand_the_other_way_feeds_it_and_beyond_the_limit_there_is_n
     assert points[1].head is None
     assert points[1].reason is not None
     assert points[1].reason.code == "beyond_limit"
+
+
+# ------------------------------------------------------- an FCV set to 0 beside a shut-in part
+
+
+@pytest.mark.parametrize(("setpoint", "flagged"), [(0.0, False), (0.01, True)])
+def test_an_fcv_set_to_0_beside_a_closed_off_section_meets_its_setpoint(
+    setpoint: float, flagged: bool
+) -> None:
+    """R1 (10 m) -> FCV V1 -> check valve V2 -> R2 (20 m): V2 is closed against R2, so nothing
+    fixes the pressure between the two and V1 closes. Set to 0 m³/s, V1 passes what it is set to
+    and no flag says otherwise, as on a line with heads on both sides; set to 0.01 it does not."""
+    comps = [
+        reservoir("R1", level=10.0),
+        valve("V1", "fcv", setpoint=setpoint),
+        valve("V2", "check"),
+        reservoir("R2", level=20.0),
+    ]
+    conns = [
+        connection("L1", ("R1", "port_1"), ("V1", "inlet"), length=10.0),
+        connection("L2", ("V1", "outlet"), ("V2", "inlet"), length=10.0),
+        connection("L3", ("V2", "outlet"), ("R2", "port_1"), length=10.0),
+    ]
+    state = solve_project(make_project(comps, conns, fluid=custom_fluid(RHO, MU)))
+    assert state.converged, state.convergence.message
+    assert all(link.flow == 0.0 for link in state.link_results.values())
+    codes = {f.code: f.component_id for f in state.flags}
+    assert "ISOLATED_SECTION" in codes  # the premise
+    assert codes.get("CHECK_VALVE_CLOSED") == "V2"
+    assert (codes.get("CONTROL_VALVE_SETPOINT_NOT_MET") == "V1") == flagged
